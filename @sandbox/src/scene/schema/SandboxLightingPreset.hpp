@@ -11,7 +11,8 @@ enum class SandboxLightingPreset : std::uint8_t {
     Noon = 1U,
     GoldenHour = 2U,
     Twilight = 3U,
-    Custom = 4U,
+    Night = 4U,
+    Custom = 5U,
 };
 
 [[nodiscard]] constexpr std::string_view sandboxLightingPresetIdentifier(SandboxLightingPreset preset) noexcept {
@@ -24,6 +25,8 @@ enum class SandboxLightingPreset : std::uint8_t {
         return "golden";
     case SandboxLightingPreset::Twilight:
         return "twilight";
+    case SandboxLightingPreset::Night:
+        return "night";
     case SandboxLightingPreset::Custom:
         return "custom";
     }
@@ -40,6 +43,8 @@ enum class SandboxLightingPreset : std::uint8_t {
         return "Golden";
     case SandboxLightingPreset::Twilight:
         return "Twilight";
+    case SandboxLightingPreset::Night:
+        return "Night";
     case SandboxLightingPreset::Custom:
         return "Custom";
     }
@@ -59,6 +64,9 @@ enum class SandboxLightingPreset : std::uint8_t {
     }
     if (identifier == "twilight") {
         return SandboxLightingPreset::Twilight;
+    }
+    if (identifier == "night") {
+        return SandboxLightingPreset::Night;
     }
     return std::nullopt;
 }

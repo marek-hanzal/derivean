@@ -1,4 +1,4 @@
-// Cohesive sandbox SDL input handler (275 lines): owns pointer lock, keyboard hotkeys, Surface Inspector
+// Cohesive sandbox SDL input handler (278 lines): owns pointer lock, keyboard hotkeys, Surface Inspector
 // click-to-pick routing, mouse wheel cruise scaling, and camera look deltas for SandboxApplication.
 #include "application/service/SandboxApplication.hpp"
 
@@ -90,23 +90,13 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
 
     if (!hasCommandModifiers && key >= SDLK_1 && key <= SDLK_9) {
         const auto sceneIndex = static_cast<std::size_t>(key - SDLK_1);
-        if (sceneIndex < sandboxSceneCount && world_.selectScene(sceneIndex)) {
-            surfaceInspectorVisible_ = false;
-            surfaceInspectionReport_.reset();
-            ++surfaceInspectionReportRevision_;
-            synchronizeInterface();
-            showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
+        if (sceneIndex < sandboxSceneCount) {
+            selectSceneInteractive(sceneIndex);
         }
         return;
     }
     if (!hasCommandModifiers && key == SDLK_0 && sandboxSceneCount >= 10U) {
-        if (world_.selectScene(9U)) {
-            surfaceInspectorVisible_ = false;
-            surfaceInspectionReport_.reset();
-            ++surfaceInspectionReportRevision_;
-            synchronizeInterface();
-            showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
-        }
+        selectSceneInteractive(9U);
         return;
     }
 
@@ -135,8 +125,7 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
         break;
     case SDLK_R:
         if (!hasCommandModifiers) {
-            reportWorldOutcome(world_.resetActiveScenePose());
-            synchronizeInterface();
+            resetActivePoseAndSynchronize();
         }
         break;
     case SDLK_T:
@@ -155,6 +144,16 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
     case SDLK_F12:
         if (!hasCommandModifiers) {
             triggerInteractiveScreenshot(hideUserInterface);
+        }
+        break;
+    case SDLK_COMMA:
+        if (!hasCommandModifiers) {
+            navigateChecklistByDelta(-1);
+        }
+        break;
+    case SDLK_PERIOD:
+        if (!hasCommandModifiers) {
+            navigateChecklistByDelta(1);
         }
         break;
     case SDLK_LEFTBRACKET:
@@ -200,10 +199,14 @@ void SandboxApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
         return;
     }
     if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESIZED ||
-        event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) {
+        event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
+        if (graphicsInitialized_) {
+            static_cast<void>(graphicsDevice_.refreshDisplayColorSpace());
+        }
         if (const auto viewport = render::device::readWindowViewport(window); viewport && userInterfaceInitialized_) {
             userInterface_.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
                                           render::device::computeWindowPixelDensity(*viewport));
+            synchronizeInterface();
         }
         return;
     }

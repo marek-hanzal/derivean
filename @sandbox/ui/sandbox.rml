@@ -7,30 +7,71 @@
     <div id="sceneDrawer">
         <div id="drawerHeader">
             <div class="eyebrowLabel">DERIVEAN SANDBOX</div>
-            <div id="drawerTitle">Showcase Islands</div>
+            <div id="drawerTitle">Lookdev &amp; QA Sandbox</div>
             <div id="drawerSubtitle" class="mutedText">Deterministic 3D terrain playground</div>
         </div>
 
-        <div class="controlGroup">
-            <div class="groupHeading">SEDIMENTARY &amp; KARST</div>
-            <button id="scene_jointed-arenite-pillars" class="sceneButton chosen">1 · Jointed Arenite Pillars</button>
-            <button id="scene_carbonate-cascade-terrace" class="sceneButton">2 · Carbonate Cascade Terrace</button>
-            <button id="scene_stratified-fluvial-canyon" class="sceneButton">3 · Stratified Fluvial Canyon</button>
+        <div id="drawerTabBar" class="buttonRow">
+            <button id="tab_islands" class="tabButton chosen">Islands (10)</button>
+            <button id="tab_checklist" class="tabButton">Checklist (0/13)</button>
         </div>
 
-        <div class="controlGroup">
-            <div class="groupHeading">ALPINE, IGNEOUS &amp; GLACIAL</div>
-            <button id="scene_prismatic-basalt-outcrop" class="sceneButton">4 · Prismatic Basalt Columns</button>
-            <button id="scene_orogenic-fold-belt" class="sceneButton">5 · Orogenic Fold Belt</button>
-            <button id="scene_glacial-cryosphere-trough" class="sceneButton">6 · Glacial Cryosphere Trough</button>
+        <div id="islandsTabContent">
+            <div class="controlGroup">
+                <div class="groupHeading">SEDIMENTARY &amp; KARST</div>
+                <button id="scene_jointed-arenite-pillars" class="sceneButton chosen">1 · Jointed Arenite Pillars</button>
+                <button id="scene_carbonate-cascade-terrace" class="sceneButton">2 · Carbonate Cascade Terrace</button>
+                <button id="scene_stratified-fluvial-canyon" class="sceneButton">3 · Stratified Fluvial Canyon</button>
+            </div>
+
+            <div class="controlGroup">
+                <div class="groupHeading">ALPINE, IGNEOUS &amp; GLACIAL</div>
+                <button id="scene_prismatic-basalt-outcrop" class="sceneButton">4 · Prismatic Basalt Columns</button>
+                <button id="scene_orogenic-fold-belt" class="sceneButton">5 · Orogenic Fold Belt</button>
+                <button id="scene_glacial-cryosphere-trough" class="sceneButton">6 · Glacial Cryosphere Trough</button>
+            </div>
+
+            <div class="controlGroup">
+                <div class="groupHeading">IMPACT, BIOSPHERE &amp; COAST</div>
+                <button id="scene_bolide-impact-field" class="sceneButton">7 · Bolide Impact Field</button>
+                <button id="scene_humus-canopy-floor" class="sceneButton">8 · Humus Canopy Floor</button>
+                <button id="scene_equatorial-transition-island" class="sceneButton">9 · Equatorial Transition Island</button>
+                <button id="scene_coral-shoal-lagoon" class="sceneButton">0 · Coral Shoal Lagoon</button>
+            </div>
         </div>
 
-        <div class="controlGroup">
-            <div class="groupHeading">IMPACT, BIOSPHERE &amp; COAST</div>
-            <button id="scene_bolide-impact-field" class="sceneButton">7 · Bolide Impact Field</button>
-            <button id="scene_humus-canopy-floor" class="sceneButton">8 · Humus Canopy Floor</button>
-            <button id="scene_equatorial-transition-island" class="sceneButton">9 · Equatorial Transition Island</button>
-            <button id="scene_coral-shoal-lagoon" class="sceneButton">0 · Coral Shoal Lagoon</button>
+        <div id="checklistTabContent" class="hidden">
+            <div id="checklistProgressBlock" class="controlGroup">
+                <div class="checklistHeaderRow">
+                    <div id="checklistProgressText" class="telemetryAccent">0 / 13 OK</div>
+                    <button id="checklist_resetAll" class="microButton">Reset</button>
+                </div>
+                <div id="checklistProgressTrack">
+                    <div id="checklistProgressFill"></div>
+                </div>
+                <div class="buttonRow">
+                    <button id="checklist_previous" class="actionChip">◀ Prev</button>
+                    <button id="checklist_next" class="actionChip">Next ▶</button>
+                </div>
+            </div>
+
+            <div id="checklistActiveCard">
+                <div id="checklistActiveTitle">1 / 13 · Greenland + Cumulus High</div>
+                <div id="checklistActiveTags" class="checklistTagLine">LOD · SVT · VSM · Clouds · Beer</div>
+                <div class="groupHeading watchHeading">WHAT TO WATCH</div>
+                <div id="checklistActiveWatchHint" class="watchHintText"></div>
+                <div id="checklistVariantsContainer" class="variantGrid hidden"></div>
+                <div class="buttonRow verdictRow">
+                    <button id="checklist_markOk" class="verdictChip okButton">[✓ OK]</button>
+                    <button id="checklist_markBug" class="verdictChip bugButton">[✗ BUG]</button>
+                    <button id="checklist_markPending" class="verdictChip pendingButton">[ ]</button>
+                </div>
+            </div>
+
+            <div class="controlGroup">
+                <div class="groupHeading">COMPOSITE SCENES (1-CLICK)</div>
+                <div id="checklistItemsContainer"></div>
+            </div>
         </div>
 
         <div class="controlGroup">
@@ -39,11 +80,15 @@
                 <button id="lighting_morning" class="actionChip chosen">Morning</button>
                 <button id="lighting_noon" class="actionChip">Noon</button>
                 <button id="lighting_golden" class="actionChip">Golden</button>
-                <button id="lighting_twilight" class="actionChip">Twilight</button>
             </div>
             <div class="buttonRow">
-                <button id="action_advanceSolarHour" class="actionChip">+1 Hour</button>
-                <button id="action_toggleLiveTime" class="actionChip">Live Time</button>
+                <button id="lighting_twilight" class="actionChip">Twilight</button>
+                <button id="lighting_night" class="actionChip">Night</button>
+                <button id="action_advanceSolarHour" class="actionChip">+1 Hr</button>
+            </div>
+            <div class="buttonRow">
+                <button id="action_toggleLiveTime" class="actionChip">Live: On</button>
+                <button id="action_toggleHighDynamicRange" class="actionChip">Display: SDR</button>
             </div>
         </div>
 
@@ -62,7 +107,7 @@
         <div class="controlGroup">
             <div class="groupHeading">EXPLORER</div>
             <div class="buttonRow">
-                <button id="action_toggleFlight" class="actionChip chosen">Fly Mode</button>
+                <button id="action_toggleFlight" class="actionChip chosen">Mode: Fly</button>
                 <button id="action_cycleFlashlight" class="actionChip">Light: Off</button>
             </div>
             <div class="buttonRow">
@@ -130,7 +175,7 @@
             <div id="surfaceInspectorFooter" class="telemetryMono"></div>
         </div>
 
-        <div id="controlsHintBar">Click 3D Look · WASD Move · 2×Space Fly · [ ] Speed · I Inspect · 1–0 Islands · F4 Clay · Tab Panel · F12 Shot · Esc Unlock</div>
+        <div id="controlsHintBar">Click 3D Look · WASD Move · 2×Space Fly · [ ] Speed · , / . Checklist Prev/Next · I Inspect · F4 Clay · Tab Panel · F12 Shot · Esc Unlock</div>
     </div>
 </body>
 </rml>

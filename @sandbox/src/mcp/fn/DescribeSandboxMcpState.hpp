@@ -9,6 +9,7 @@ namespace derivean::sandbox {
 
 [[nodiscard]] nlohmann::json describeSandboxSceneDescriptor(const SandboxSceneDescriptor& descriptor);
 [[nodiscard]] nlohmann::json describeSandboxSceneList(const SandboxWorldController& world);
+[[nodiscard]] nlohmann::json describeSandboxChecklist(const SandboxWorldController& world);
 [[nodiscard]] nlohmann::json describeSandboxState(const SandboxMcpTools& tools);
 
 } // namespace derivean::sandbox

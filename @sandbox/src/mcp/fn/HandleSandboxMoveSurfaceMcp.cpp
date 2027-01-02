@@ -1,6 +1,11 @@
+// Cohesive MCP handler for sandbox_move_surface (270 lines): validates allowed keys and applies explorer motion,
+// pose, lighting, weather preset, eclipse mode, HDR display preference, and drawer controls atomically.
+#include "device/fn/DisplayOutputMetadata.hpp"
+#include "interface/schema/SandboxDrawerTab.hpp"
 #include "mcp/fn/DescribeSandboxMcpState.hpp"
 #include "mcp/fn/SandboxMcpArgumentParsing.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
+#include "scene/schema/SandboxEclipseMode.hpp"
 #include "scene/schema/SandboxLightingPreset.hpp"
 #include "scene/schema/SandboxWeatherPreset.hpp"
 
@@ -30,8 +35,12 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         "teleportLongitudeDegrees",
         "lightingPreset",
         "weatherPreset",
+        "volumetricFogDensityMultiplier",
+        "eclipseMode",
         "flashlightMode",
         "clayGeometryMode",
+        "highDynamicRangePreference",
+        "drawerTab",
         "liveTimePlaying",
         "liveTimeStepSeconds",
         "sidebarVisible",
@@ -124,7 +133,7 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         }
         const auto parsed = parseSandboxLightingPreset(arguments.at("lightingPreset").get_ref<const std::string&>());
         if (!parsed) {
-            return makeSandboxToolError("Unknown lightingPreset; expected morning, noon, golden, or twilight.");
+            return makeSandboxToolError("Unknown lightingPreset; expected morning, noon, golden, twilight, or night.");
         }
         if (auto outcome = tools.world.setLightingPreset(*parsed); !outcome) {
             return makeSandboxToolError(outcome.error());
@@ -136,11 +145,57 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         }
         const auto parsed = parseSandboxWeatherPreset(arguments.at("weatherPreset").get_ref<const std::string&>());
         if (!parsed) {
-            return makeSandboxToolError(
-                "Unknown weatherPreset; expected clear, cumulus-high, alpine-low, or d6-overcast.");
+            return makeSandboxToolError("Unknown weatherPreset; expected clear, cumulus-high, alpine-low, d6-overcast, "
+                                        "cirrus, multi-layer-combo, or terrain-bounce.");
         }
         if (auto outcome = tools.world.setWeatherPreset(*parsed); !outcome) {
             return makeSandboxToolError(outcome.error());
+        }
+    }
+    if (const auto fogMultiplier = readSandboxFiniteNumber(arguments, "volumetricFogDensityMultiplier", errorMessage);
+        !errorMessage.empty()) {
+        return makeSandboxToolError(errorMessage);
+    } else if (fogMultiplier) {
+        if (auto outcome = tools.world.setVolumetricFogDensityMultiplier(static_cast<float>(*fogMultiplier));
+            !outcome) {
+            return makeSandboxToolError(outcome.error());
+        }
+    }
+    if (arguments.contains("eclipseMode")) {
+        if (!arguments.at("eclipseMode").is_string()) {
+            return makeSandboxToolError("eclipseMode must be a string.");
+        }
+        const auto parsed = parseSandboxEclipseMode(arguments.at("eclipseMode").get_ref<const std::string&>());
+        if (!parsed) {
+            return makeSandboxToolError("Unknown eclipseMode.");
+        }
+        if (auto outcome = tools.world.setEclipseMode(*parsed); !outcome) {
+            return makeSandboxToolError(outcome.error());
+        }
+    }
+    if (arguments.contains("highDynamicRangePreference")) {
+        if (!arguments.at("highDynamicRangePreference").is_string()) {
+            return makeSandboxToolError("highDynamicRangePreference must be a string.");
+        }
+        const auto parsed = render::device::parseHighDynamicRangePreference(
+            arguments.at("highDynamicRangePreference").get_ref<const std::string&>());
+        if (!parsed) {
+            return makeSandboxToolError("Unknown highDynamicRangePreference; expected auto or off.");
+        }
+        if (tools.setHighDynamicRangePreference) {
+            tools.setHighDynamicRangePreference(*parsed);
+        }
+    }
+    if (arguments.contains("drawerTab")) {
+        if (!arguments.at("drawerTab").is_string()) {
+            return makeSandboxToolError("drawerTab must be a string.");
+        }
+        const auto parsed = parseSandboxDrawerTab(arguments.at("drawerTab").get_ref<const std::string&>());
+        if (!parsed) {
+            return makeSandboxToolError("Unknown drawerTab; expected islands or checklist.");
+        }
+        if (tools.setActiveDrawerTab) {
+            tools.setActiveDrawerTab(*parsed);
         }
     }
     if (arguments.contains("flashlightMode")) {

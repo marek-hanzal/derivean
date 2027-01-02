@@ -19,6 +19,7 @@ constexpr const char* sandboxLogPrefix = "[sandbox]";
 void printSandboxUsage() {
     std::fprintf(stdout, "Usage: derivean-sandbox [options]\n"
                          "  --scene <id>           Start directly on the named showcase island\n"
+                         "  --checklist <id>       Start directly on the named QA Checklist composite scene\n"
                          "  --seed <uint64>        Deterministic Sandbox planet seed (default: 597)\n"
                          "  --refinements <1..6>   Spherical Voronoi subdivision level (default: 6)\n"
                          "  --mcp                  Enable local private-socket MCP server\n"
@@ -45,6 +46,8 @@ void printSandboxUsage() {
             optionsOut.hideUserInterface = true;
         } else if (argument == "--scene" && index + 1 < argumentCount) {
             optionsOut.initialSceneIdentifier = std::string(argumentValues[++index]);
+        } else if (argument == "--checklist" && index + 1 < argumentCount) {
+            optionsOut.initialChecklistIdentifier = std::string(argumentValues[++index]);
         } else if (argument == "--seed" && index + 1 < argumentCount) {
             std::uint64_t parsedSeed = 0U;
             if (!derivean::render::device::parseStrictUnsignedInteger64(argumentValues[++index], sandboxLogPrefix,

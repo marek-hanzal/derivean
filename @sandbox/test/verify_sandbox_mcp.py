@@ -17,6 +17,9 @@ from mcp_bridge import connect, instances  # noqa: E402
 EXPECTED_TOOLS = {
     "sandbox_get_state",
     "sandbox_list_scenes",
+    "sandbox_list_checklist",
+    "sandbox_select_checklist_item",
+    "sandbox_set_checklist_status",
     "sandbox_select_scene",
     "sandbox_move_surface",
     "sandbox_screenshot",
@@ -199,11 +202,119 @@ def verify_sandbox(executable_path, refinements):
         # 6. Reject invalid scene identifiers cleanly.
         client.call_tool("sandbox_select_scene", {"scene": "nonexistent-island"}, expect_error=True)
 
+        # 7. Verify deduplicated QA Checklist catalog, variant switching, UI render, and [✗ BUG] capture + repro.
+        checklist = client.call_tool("sandbox_list_checklist")
+        assert checklist["totalCount"] == 13 and len(checklist["items"]) == 13, checklist
+        checklist_ids = {item["identifier"] for item in checklist["items"]}
+        assert {
+            "greenland-cumulus-high",
+            "arenite-pillars-zero-growth-lod",
+            "alpine-peaks-orographic-fog",
+            "alpine-summit-horizon-hdr",
+            "clouds-matrix",
+            "coral-lagoon-coastal-arch",
+            "mountain-river-rapids",
+            "subpolar-fjord-night-aurora",
+            "twilight-horizon-belt-of-venus",
+            "solar-eclipse-blood-moon",
+            "high-contrast-cave-emissive",
+            "archetype-transition-zones",
+            "diurnal-seasonal-thermal-cycle",
+        }.issubset(checklist_ids), checklist_ids
+
+        # Activate Clouds Matrix -> D6 Overcast variant and capture with Checklist UI visible.
+        overcast_state = client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "clouds-matrix", "variant": "d6-overcast", "openChecklistTab": True},
+        )
+        assert overcast_state["activeDrawerTab"] == "checklist", overcast_state
+        assert overcast_state["weatherPreset"] == "d6-overcast", overcast_state
+        assert overcast_state["checklist"]["activeItemIdentifier"] == "clouds-matrix", overcast_state
+        assert overcast_state["checklist"]["activeVariantIdentifier"] == "d6-overcast", overcast_state
+        checklist_ui_shot = client.call_tool("sandbox_screenshot", {"hideUserInterface": False})
+        assert Path(checklist_ui_shot["path"]).read_bytes().startswith(b"\x89PNG"), checklist_ui_shot
+        assert checklist_ui_shot["nonBlank"] is True, checklist_ui_shot
+
+        # Verify Eclipse -> Diamond Ring & Subpolar Fjord Aurora Night & Diurnal/Seasonal Thermal Cycle.
+        diamond_state = client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "solar-eclipse-blood-moon", "variant": "diamond-ring"},
+        )
+        assert diamond_state["eclipseMode"] == "solar-diamond-ring", diamond_state
+
+        aurora_state = client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "subpolar-fjord-night-aurora"},
+        )
+        assert abs(aurora_state["surface"]["latitudeDegrees"] - 66.5) < 8.0, aurora_state
+        assert aurora_state["surface"]["solarElevationDegrees"] < -5.0, aurora_state
+
+        winter_state = client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "diurnal-seasonal-thermal-cycle", "variant": "winter-dawn"},
+        )
+        summer_state = client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "diurnal-seasonal-thermal-cycle", "variant": "summer-noon"},
+        )
+        assert (
+            summer_state["surface"]["surfaceSkinTemperatureKelvin"]
+            > winter_state["surface"]["surfaceSkinTemperatureKelvin"] + 5.0
+        ), (winter_state["surface"], summer_state["surface"])
+
+        # Verify HDR preference override (#858) restores baseline preference when leaving Force SDR.
+        sdr_state = client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "alpine-summit-horizon-hdr", "variant": "force-sdr"},
+        )
+        assert sdr_state["displayOutput"]["preference"] == "off", sdr_state
+        emissive_state = client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "high-contrast-cave-emissive", "variant": "sunlit-emissive"},
+        )
+        assert emissive_state["displayOutput"]["preference"] == "auto", emissive_state
+        sdr_again = client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "alpine-summit-horizon-hdr", "variant": "force-sdr"},
+        )
+        assert sdr_again["displayOutput"]["preference"] == "off", sdr_again
+        restored_island = client.call_tool("sandbox_select_scene", {"scene": "glacial-cryosphere-trough"})
+        assert restored_island["displayOutput"]["preference"] == "auto", restored_island
+
+        # Mark OK then BUG on a NON-ACTIVE item to verify scene activation + matching repro coordinates/island.
+        passed_list = client.call_tool(
+            "sandbox_set_checklist_status",
+            {"item": "greenland-cumulus-high", "status": "ok"},
+        )
+        assert passed_list["passedCount"] == 1 and passed_list["failedCount"] == 0, passed_list
+
+        client.call_tool("sandbox_select_checklist_item", {"item": "greenland-cumulus-high"})
+        bug_list = client.call_tool(
+            "sandbox_set_checklist_status",
+            {"item": "coral-lagoon-coastal-arch", "status": "bug", "captureOnBug": True},
+        )
+        assert bug_list["passedCount"] == 1 and bug_list["failedCount"] == 1, bug_list
+        assert bug_list["activeItemIdentifier"] == "coral-lagoon-coastal-arch", bug_list
+        bug_png_path = Path(bug_list["lastBugScreenshotPath"])
+        assert bug_png_path.is_file() and bug_png_path.read_bytes().startswith(b"\x89PNG"), bug_list
+        assert "Checklist: coral-lagoon-coastal-arch" in bug_list["lastBugReportText"], bug_list
+        assert "Island: coral-shoal-lagoon" in bug_list["lastBugReportText"], bug_list
+        assert "deg S" in bug_list["lastBugReportText"], bug_list
+        assert "--checklist coral-lagoon-coastal-arch" in bug_list["lastBugReportText"], bug_list
+        bug_png_path.unlink(missing_ok=True)
+
+        client.call_tool(
+            "sandbox_select_checklist_item",
+            {"item": "nonexistent-checklist-item"},
+            expect_error=True,
+        )
+
         print(
-            f"[sandbox-mcp-smoke] PASS scenes={scene_listing['sceneCount']} "
+            f"[sandbox-mcp-smoke] PASS scenes={scene_listing['sceneCount']} checklist={checklist['totalCount']} "
             f"shot1(luma={first_shot['meanLuminance']:.3f},std={first_shot['standardDeviationLuminance']:.3f}) "
             f"shot2(luma={second_shot['meanLuminance']:.3f},std={second_shot['standardDeviationLuminance']:.3f}) "
-            f"clay(luma={clay_shot['meanLuminance']:.3f},std={clay_shot['standardDeviationLuminance']:.3f})"
+            f"clay(luma={clay_shot['meanLuminance']:.3f},std={clay_shot['standardDeviationLuminance']:.3f}) "
+            f"checklistUi(luma={checklist_ui_shot['meanLuminance']:.3f})"
         )
     finally:
         if client is not None:

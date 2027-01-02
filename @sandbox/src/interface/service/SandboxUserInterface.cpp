@@ -1,9 +1,12 @@
 #include "interface/service/SandboxUserInterface.hpp"
 
+#include "checklist/constant/SandboxChecklistCatalog.hpp"
+#include "device/fn/DisplayOutputMetadata.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
 #include "interface/fn/SandboxInterfaceDispatch.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
+#include "scene/schema/SandboxWeatherPreset.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 
@@ -23,13 +26,21 @@ bool SandboxUserInterface::initialize(const render::device::GraphicsDevice& grap
                                       std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                                       float displayDensityScale, SandboxInterfaceCallbacks callbacks) {
     surfaceInspectorOverlayCache_ = {};
+    checklistUserInterfaceCache_ = {};
     callbacks_ = std::move(callbacks);
-    return host_.initialize(graphicsDevice, &fileBackend_, "derivean-sandbox", "sandbox.rml", viewportWidthPixels,
-                            viewportHeightPixels, displayDensityScale, this, false);
+    if (!host_.initialize(graphicsDevice, &fileBackend_, "derivean-sandbox", "sandbox.rml", viewportWidthPixels,
+                          viewportHeightPixels, displayDensityScale, this, false)) {
+        return false;
+    }
+    if (Rml::ElementDocument* document = host_.document(); document != nullptr) {
+        detail::populateChecklistItemsContainer(*document);
+    }
+    return true;
 }
 
 void SandboxUserInterface::shutdown() noexcept {
     surfaceInspectorOverlayCache_ = {};
+    checklistUserInterfaceCache_ = {};
     host_.shutdown();
 }
 
@@ -48,23 +59,34 @@ void SandboxUserInterface::setDrawerVisible(bool visible) {
     detail::assignElementClass(*document, "viewportHud", "expanded", !drawerVisible_);
 }
 
+void SandboxUserInterface::setActiveDrawerTab(SandboxDrawerTab tab) {
+    activeDrawerTab_ = tab;
+}
+
 void SandboxUserInterface::setPointerLockActive(bool locked) {
     if (Rml::ElementDocument* document = host_.document(); document != nullptr) {
         detail::assignElementClass(*document, "centerReticle", "hidden", !locked);
     }
 }
 
-void SandboxUserInterface::synchronizeWorldState(const SandboxWorldController& world) {
+void SandboxUserInterface::synchronizeWorldState(
+    const SandboxWorldController& world, const render::device::SwapchainColorSpaceConfiguration& displayColorSpace) {
     Rml::ElementDocument* document = host_.document();
     if (document == nullptr || !world.isInitialized()) {
         return;
     }
+
+    const auto& checklistState = world.checklistState();
+    activeChecklistItemIndex_ = checklistState.activeItemIndex;
+    detail::synchronizeSandboxChecklistDocument(*document, checklistState, activeDrawerTab_,
+                                                checklistUserInterfaceCache_);
+
     const std::size_t activeIndex = world.activeSceneIndex();
     for (std::size_t index = 0U; index < sandboxSceneCount; ++index) {
         const auto& descriptor = sandboxSceneCatalog[index];
         detail::assignElementClass(*document,
                                    std::string(detail::sceneButtonPrefix) + std::string(descriptor.identifier),
-                                   "chosen", index == activeIndex);
+                                   "chosen", !checklistState.checklistSceneActive && index == activeIndex);
     }
 
     const SandboxLightingPreset lighting = world.activeLightingPreset();
@@ -72,6 +94,7 @@ void SandboxUserInterface::synchronizeWorldState(const SandboxWorldController& w
     detail::assignElementClass(*document, "lighting_noon", "chosen", lighting == SandboxLightingPreset::Noon);
     detail::assignElementClass(*document, "lighting_golden", "chosen", lighting == SandboxLightingPreset::GoldenHour);
     detail::assignElementClass(*document, "lighting_twilight", "chosen", lighting == SandboxLightingPreset::Twilight);
+    detail::assignElementClass(*document, "lighting_night", "chosen", lighting == SandboxLightingPreset::Night);
 
     const SandboxWeatherPreset weather = world.activeWeatherPreset();
     detail::assignElementClass(*document, "weather_clear", "chosen", weather == SandboxWeatherPreset::Clear);
@@ -95,28 +118,48 @@ void SandboxUserInterface::synchronizeWorldState(const SandboxWorldController& w
     const bool clayMode = world.clayGeometryMode();
     detail::assignElementClass(*document, "action_toggleClayMode", "chosen", clayMode);
 
+    const bool automaticHighDynamicRange =
+        displayColorSpace.preference == render::device::HighDynamicRangePreference::Automatic;
+    detail::assignElementClass(*document, "action_toggleHighDynamicRange", "chosen", automaticHighDynamicRange);
+    detail::assignElementText(
+        *document, "action_toggleHighDynamicRange",
+        std::format("Display: {}", render::device::displayOutputModeShortBadge(displayColorSpace.activeOutputMode)));
+
     const std::uint32_t columnCount =
         world.snapshot()->columns() != nullptr ? world.snapshot()->columns()->columnCount() : 0U;
     detail::assignElementText(*document, "drawerSubtitle",
                               std::format("Seed {} · L{} ({} columns)", world.configuration().seed,
                                           world.configuration().surfaceRefinements, columnCount));
 
-    const SandboxSceneDescriptor& activeScene = world.activeSceneDescriptor();
-    detail::assignElementText(*document, "sceneCardTitle", std::string(activeScene.displayName));
-    detail::assignElementText(*document, "sceneCardSubtitle", std::string(activeScene.subtitle));
+    if (checklistState.checklistSceneActive) {
+        const auto& checklistItem = lookupSandboxChecklistItem(checklistState.activeItemIndex);
+        std::string titleText = std::format("Checklist {}/{} · {}", checklistState.activeItemIndex + 1U,
+                                            sandboxChecklistItemCount, checklistItem.displayName);
+        if (checklistState.activeVariantIndex < checklistItem.variants.size()) {
+            titleText += std::format(" [{}]", checklistItem.variants[checklistState.activeVariantIndex].label);
+        }
+        detail::assignElementText(*document, "sceneCardTitle", titleText);
+        detail::assignElementText(*document, "sceneCardSubtitle", std::string(checklistItem.watchHint));
+    } else {
+        const SandboxSceneDescriptor& activeScene = world.activeSceneDescriptor();
+        detail::assignElementText(*document, "sceneCardTitle", std::string(activeScene.displayName));
+        detail::assignElementText(*document, "sceneCardSubtitle", std::string(activeScene.subtitle));
+    }
 
     const glm::dvec3 direction =
         engine::surfaceExplorer::surfaceExplorerDirection(world.explorer(), world.planetRadiusMeters());
     const auto geographic =
         simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
     const double sunDegrees = world.solarElevationDegrees();
+    const double temperatureCelsius = world.surfaceSkinTemperatureKelvin() - 273.15;
     const std::string_view clayModeSuffix = clayMode ? std::string_view{" · CLAY"} : std::string_view{};
     detail::assignElementText(
         *document, "sceneCardMetrics",
-        std::format("{:.2f}°{} {:.2f}°{} · {} · Alt {:.1f} m · {:.0f} m/s · Sun {:.0f}° · {}{}",
+        std::format("{:.2f}°{} {:.2f}°{} · {} · Alt {:.1f} m · Sun {:.0f}° · {:.1f}°C · {} · {}{}",
                     std::abs(geographic.latitudeDegrees), geographic.latitudeDegrees >= 0.0 ? "N" : "S",
                     std::abs(geographic.longitudeDegrees), geographic.longitudeDegrees >= 0.0 ? "E" : "W",
-                    flying ? "FLY" : "WALK", world.explorer().altitudeMeters, world.cruiseMetersPerSecond(), sunDegrees,
+                    flying ? "FLY" : "WALK", world.explorer().altitudeMeters, sunDegrees, temperatureCelsius,
+                    render::device::displayOutputModeShortBadge(displayColorSpace.activeOutputMode),
                     sandboxWeatherPresetLabel(weather), clayModeSuffix));
 }
 
@@ -201,7 +244,7 @@ void SandboxUserInterface::updateSurfaceInspector(const engine::surfaceInspectio
 }
 
 void SandboxUserInterface::ProcessEvent(Rml::Event& event) {
-    detail::routeSandboxInterfaceClick(event, callbacks_);
+    detail::routeSandboxInterfaceClick(event, callbacks_, activeChecklistItemIndex_);
 }
 
 } // namespace derivean::sandbox

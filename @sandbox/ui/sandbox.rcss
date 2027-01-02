@@ -4,17 +4,23 @@ body {
     font-family: Inter; font-size: 12dp; line-height: 1.25; color: #e8eef3;
 }
 div { display: block; }
+.hidden { display: none; }
 #sceneDrawer {
-    position: absolute; left: 0; top: 0; bottom: 0; width: 280dp;
-    padding: 12dp 12dp 14dp 12dp; overflow-y: auto;
+    position: absolute; left: 0; top: 0; bottom: 0; width: 312dp;
+    padding: 10dp 11dp 14dp 11dp; overflow-y: auto;
     background-color: #0b1117f2; border-right: 1dp #22313e;
 }
 #sceneDrawer.hidden { display: none; }
-#drawerHeader { padding-bottom: 8dp; margin-bottom: 9dp; border-bottom: 1dp #1e2c38; }
+#drawerHeader { padding-bottom: 7dp; margin-bottom: 8dp; border-bottom: 1dp #1e2c38; }
 .eyebrowLabel { font-family: "JetBrains Mono"; font-size: 10dp; letter-spacing: 1.5dp; color: #88e0ce; }
-#drawerTitle { font-size: 16dp; font-weight: bold; color: #f4f8fb; margin-top: 2dp; }
+#drawerTitle { font-size: 15dp; font-weight: bold; color: #f4f8fb; margin-top: 2dp; }
 .mutedText { font-size: 11dp; color: #95a9b9; margin-top: 2dp; }
-.controlGroup { margin-bottom: 10dp; }
+#drawerTabBar { margin-bottom: 9dp; }
+button.tabButton {
+    flex: 1 1 120dp; height: 26dp; line-height: 24dp; padding: 0 6dp; text-align: center;
+    font-size: 11.5dp; font-weight: bold;
+}
+.controlGroup { margin-bottom: 9dp; }
 .groupHeading { font-family: "JetBrains Mono"; font-size: 9dp; letter-spacing: 1.2dp; color: #7b96a8; margin-bottom: 4dp; }
 button {
     display: block; cursor: pointer; font-size: 12dp; white-space: nowrap;
@@ -25,23 +31,83 @@ button.chosen { background-color: #163533; border-color: #55ab9d; color: #a7f5e4
 button.accent { background-color: #1c403c; border-color: #6bc4b4; color: #bafbed; }
 button.accent:hover { background-color: #275852; color: #ffffff; }
 button.sceneButton {
-    width: 100%; height: 26dp; line-height: 24dp; padding: 0 9dp; margin-bottom: 4dp; text-align: left;
+    width: 100%; height: 25dp; line-height: 23dp; padding: 0 9dp; margin-bottom: 4dp; text-align: left;
 }
 .buttonRow { display: flex; gap: 4dp; margin-bottom: 4dp; }
 button.actionChip {
     flex: 1 1 56dp; height: 24dp; line-height: 22dp; padding: 0 6dp; text-align: center; font-size: 11dp;
 }
+.checklistHeaderRow {
+    display: flex; align-items: center; justify-content: space-between; margin-bottom: 5dp;
+}
+button.microButton {
+    height: 20dp; line-height: 18dp; padding: 0 7dp; font-size: 10dp; color: #9eb3c2;
+}
+#checklistProgressTrack {
+    width: 100%; height: 5dp; border-radius: 3dp; background-color: #16222d; margin-bottom: 6dp; overflow: hidden;
+}
+#checklistProgressFill {
+    width: 0%; height: 100%; background-color: #58c9b5;
+}
+#checklistActiveCard {
+    padding: 8dp 9dp; margin-bottom: 9dp; border-radius: 6dp;
+    background-color: #101922; border: 1dp #283c4c;
+}
+#checklistActiveTitle { font-size: 12.5dp; font-weight: bold; color: #f2f8fc; }
+.checklistTagLine {
+    font-family: "JetBrains Mono"; font-size: 9.5dp; color: #79d8c7; margin-top: 2dp; margin-bottom: 5dp;
+}
+.watchHeading { margin-bottom: 2dp; }
+.watchHintText {
+    font-size: 11dp; line-height: 1.32; color: #c7d7e3; white-space: normal; margin-bottom: 6dp;
+}
+.variantGrid {
+    display: flex; flex-wrap: wrap; gap: 4dp; margin-bottom: 6dp;
+}
+button.variantChip {
+    height: 21dp; line-height: 19dp; padding: 0 7dp; font-size: 10.5dp;
+}
+.verdictRow { margin-bottom: 0; }
+button.verdictChip {
+    flex: 1 1 64dp; height: 24dp; line-height: 22dp; padding: 0 5dp; text-align: center;
+    font-family: "JetBrains Mono"; font-size: 10.5dp; font-weight: bold;
+}
+button.okButton.chosen, button.okButton:hover {
+    background-color: #143a2e; border-color: #4bd19e; color: #b5ffe0;
+}
+button.bugButton.chosen, button.bugButton:hover {
+    background-color: #421d1a; border-color: #ff7e6b; color: #ffd0c7;
+}
+button.pendingButton { flex: 0 0 38dp; }
+.checklistRow { display: flex; align-items: center; gap: 4dp; margin-bottom: 3dp; }
+button.checklistStatusButton {
+    flex: 0 0 32dp; height: 24dp; line-height: 22dp; padding: 0; text-align: center;
+    font-family: "JetBrains Mono"; font-size: 10dp; font-weight: bold; color: #8ea4b5;
+}
+button.checklistStatusButton.statusPassed {
+    background-color: #13362a; border-color: #42b88c; color: #9df7d4;
+}
+button.checklistStatusButton.statusFailed {
+    background-color: #3d1b18; border-color: #e87261; color: #ffc6bc;
+}
+button.checklistItemButton {
+    flex: 1 1 0; min-width: 0; height: 24dp; line-height: 22dp; padding: 0 7dp; text-align: left;
+    font-size: 11dp; overflow: hidden;
+}
+button.checklistItemButton.statusPassed { border-color: #2f6c5a; }
+button.checklistItemButton.statusFailed { border-color: #7c3830; }
 scrollbarvertical { width: 7dp; }
 scrollbarvertical slidertrack { background-color: #0e161d; }
 scrollbarvertical sliderbar { width: 5dp; min-height: 24dp; background-color: #364958; border-radius: 3dp; }
 scrollbarvertical sliderbar:hover { background-color: #8addca; }
-#viewportHud { position: absolute; left: 280dp; top: 0; right: 0; bottom: 0; pointer-events: none; }
+#viewportHud { position: absolute; left: 312dp; top: 0; right: 0; bottom: 0; pointer-events: none; }
 #viewportHud.expanded { left: 0; }
 .overlayCard {
     position: absolute; background-color: #0b1117cc; border: 1dp #2a3b48cc; border-radius: 6dp; padding: 8dp 12dp;
 }
-#sceneCard { left: 14dp; top: 14dp; }
+#sceneCard { left: 14dp; top: 14dp; max-width: 620dp; }
 #sceneCardTitle { font-size: 14dp; font-weight: bold; color: #f1f7fb; }
+#sceneCardSubtitle { white-space: normal; }
 #performanceCard { right: 14dp; top: 14dp; text-align: right; }
 .telemetryAccent { font-family: "JetBrains Mono"; font-size: 13dp; font-weight: bold; color: #8addca; }
 .telemetryMono { font-family: "JetBrains Mono"; font-size: 11dp; color: #a7bac9; margin-top: 2dp; }
@@ -64,7 +130,7 @@ scrollbarvertical sliderbar:hover { background-color: #8addca; }
 #notificationBanner.hidden { display: none; }
 #controlsHintBar {
     position: absolute; left: 14dp; right: 14dp; bottom: 12dp; text-align: center;
-    font-family: "JetBrains Mono"; font-size: 11dp; color: #c8d9e5cc;
+    font-family: "JetBrains Mono"; font-size: 10.5dp; color: #c8d9e5cc;
     background-color: #0b1117a8; border: 1dp #22313ea8; border-radius: 5dp; padding: 5dp 10dp;
 }
 #surfaceInspectionPinLayer {

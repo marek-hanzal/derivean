@@ -1,14 +1,21 @@
+// Cohesive Sandbox world controller header (271 lines): declares deterministic showcase planet, Checklist session,
+// meteorological/eclipse state, SurfaceRelief, explorer, and thermal-cycle accessors.
 #pragma once
 
+#include "checklist/schema/SandboxChecklistSessionState.hpp"
+#include "device/schema/DisplayOutputMode.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "scene/constant/SandboxSceneCatalog.hpp"
+#include "scene/schema/SandboxEclipseMode.hpp"
 #include "scene/schema/SandboxLightingPreset.hpp"
 #include "scene/schema/SandboxRenderStatistics.hpp"
 #include "scene/schema/SandboxRuntimeOptions.hpp"
 #include "scene/schema/SandboxWeatherPreset.hpp"
+#include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
+#include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
@@ -25,7 +32,9 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace derivean::sandbox {
 
@@ -47,6 +56,12 @@ class SandboxWorldController final {
                                      std::optional<double> yawOverrideRadians = {},
                                      std::optional<double> pitchOverrideRadians = {});
     [[nodiscard]] Result resetActiveScenePose();
+    [[nodiscard]] Result selectChecklistItem(std::size_t itemIndex, std::size_t variantIndex = 0U);
+    [[nodiscard]] Result setChecklistItemStatus(std::size_t itemIndex, SandboxChecklistStatus status);
+    void resetChecklistStatuses() noexcept;
+    void recordChecklistBugArtifact(std::string screenshotPath, std::string reportText);
+    [[nodiscard]] Result setVolumetricFogDensityMultiplier(float multiplier);
+    [[nodiscard]] Result setEclipseMode(SandboxEclipseMode mode);
     [[nodiscard]] Result teleportGeographic(double latitudeDegrees, double longitudeDegrees,
                                             std::optional<double> altitudeOverrideMeters = {});
 
@@ -176,6 +191,37 @@ class SandboxWorldController final {
         return atmosphericRendering_;
     }
 
+    [[nodiscard]] float volumetricFogDensityMultiplier() const noexcept {
+        return volumetricFogDensityMultiplier_;
+    }
+
+    [[nodiscard]] SandboxEclipseMode activeEclipseMode() const noexcept {
+        return activeEclipseMode_;
+    }
+
+    [[nodiscard]] const SandboxChecklistSessionState& checklistState() const noexcept {
+        return checklistState_;
+    }
+
+    [[nodiscard]] std::optional<render::device::HighDynamicRangePreference> requestedHighDynamicRangePreference()
+        const noexcept {
+        return requestedHighDynamicRangePreference_;
+    }
+
+    void clearRequestedHighDynamicRangePreference() noexcept {
+        requestedHighDynamicRangePreference_.reset();
+    }
+
+    [[nodiscard]] std::span<const engine::seismicMechanics::VolumetricPlumeInstance> activeVolumetricPlumes()
+        const noexcept {
+        return activeVolumetricPlumes_;
+    }
+
+    [[nodiscard]] std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> activeDynamicVoxels()
+        const noexcept {
+        return activeDynamicVoxels_;
+    }
+
     [[nodiscard]] const SandboxRenderStatistics& renderStatistics() const noexcept {
         return renderStatistics_;
     }
@@ -196,6 +242,12 @@ class SandboxWorldController final {
     std::size_t activeSceneIndex_ = 0U;
     SandboxLightingPreset activeLightingPreset_ = SandboxLightingPreset::Morning;
     SandboxWeatherPreset activeWeatherPreset_ = SandboxWeatherPreset::CumulusHigh;
+    float volumetricFogDensityMultiplier_ = 1.0f;
+    SandboxEclipseMode activeEclipseMode_ = SandboxEclipseMode::None;
+    SandboxChecklistSessionState checklistState_{};
+    std::optional<render::device::HighDynamicRangePreference> requestedHighDynamicRangePreference_{};
+    std::vector<engine::seismicMechanics::VolumetricPlumeInstance> activeVolumetricPlumes_{};
+    std::vector<engine::surfaceBolides::DynamicSurfaceVoxelInstance> activeDynamicVoxels_{};
     double localElapsedSeconds_ = 0.0;
     bool liveTimePlaying_ = true;
     double cruiseMetersPerSecond_ = engine::surfaceExplorer::flightMetersPerSecond;

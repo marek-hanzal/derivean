@@ -1,5 +1,6 @@
 #include "mcp/fn/ListSandboxMcpTools.hpp"
 
+#include "checklist/constant/SandboxChecklistCatalog.hpp"
 #include "scene/constant/SandboxSceneCatalog.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
@@ -17,10 +18,25 @@ nlohmann::json buildSandboxToolDefinitions() {
     for (const auto& descriptor : sandboxSceneCatalog) {
         sceneIdentifiers.push_back(descriptor.identifier);
     }
+    json checklistIdentifiers = json::array();
+    for (const auto& descriptor : sandboxChecklistCatalog) {
+        checklistIdentifiers.push_back(descriptor.identifier);
+    }
 
-    const json lightingEnum{{"type", "string"}, {"enum", {"morning", "noon", "golden", "twilight"}}};
-    const json weatherEnum{{"type", "string"}, {"enum", {"clear", "cumulus-high", "alpine-low", "d6-overcast"}}};
+    const json lightingEnum{{"type", "string"}, {"enum", {"morning", "noon", "golden", "twilight", "night"}}};
+    const json weatherEnum{
+        {"type", "string"},
+        {"enum",
+         {"clear", "cumulus-high", "alpine-low", "d6-overcast", "cirrus", "multi-layer-combo", "terrain-bounce"}},
+    };
+    const json eclipseEnum{
+        {"type", "string"},
+        {"enum", {"none", "solar-totality", "solar-diamond-ring", "lunar-blood-moon"}},
+    };
     const json flashlightEnum{{"type", "string"}, {"enum", {"off", "pocket", "searchlight", "flood"}}};
+    const json highDynamicRangeEnum{{"type", "string"}, {"enum", {"auto", "off"}}};
+    const json drawerTabEnum{{"type", "string"}, {"enum", {"islands", "checklist"}}};
+    const json checklistStatusEnum{{"type", "string"}, {"enum", {"pending", "ok", "bug"}}};
     const json axisNumber{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
 
     json toolList = json::array();
@@ -42,9 +58,31 @@ nlohmann::json buildSandboxToolDefinitions() {
     };
 
     registerTool("sandbox_get_state",
-                 "Read active 3D Sandbox showcase island, explorer pose, solar lighting, and render metrics.");
+                 "Read active 3D Sandbox showcase island, Checklist status, explorer pose, solar lighting, weather, "
+                 "HDR display mode, and render metrics.");
     registerTool("sandbox_list_scenes",
                  "List all deterministic 3D Sandbox showcase islands with coordinates and default poses.");
+    registerTool("sandbox_list_checklist",
+                 "List all deduplicated 1-click visual QA Checklist composite scenes, watch hints, variants, and "
+                 "progress counts.");
+    registerTool("sandbox_select_checklist_item",
+                 "Activate a deterministic QA Checklist composite preset (optional variant) on real planetary columns "
+                 "in one call.",
+                 json{
+                     {"item", {{"type", "string"}, {"enum", checklistIdentifiers}}},
+                     {"variant", {{"type", "string"}}},
+                     {"openChecklistTab", {{"type", "boolean"}, {"default", true}}},
+                 },
+                 json::array({"item"}));
+    registerTool("sandbox_set_checklist_status",
+                 "Mark a QA Checklist item pending, ok, or bug (bug captures a screenshot under .out/sandbox/checklist "
+                 "and builds a repro report).",
+                 json{
+                     {"item", {{"type", "string"}, {"enum", std::move(checklistIdentifiers)}}},
+                     {"status", checklistStatusEnum},
+                     {"captureOnBug", {{"type", "boolean"}, {"default", true}}},
+                 },
+                 json::array({"item", "status"}));
     registerTool("sandbox_select_scene",
                  "Teleport immediately to a showcase island with optional lighting preset and camera pose overrides.",
                  json{
@@ -59,7 +97,8 @@ nlohmann::json buildSandboxToolDefinitions() {
                  },
                  json::array({"scene"}));
     registerTool("sandbox_move_surface",
-                 "Move, walk, fly, turn, teleport, or adjust solar lighting and explorer controls in 3D Sandbox mode.",
+                 "Move, walk, fly, turn, teleport, or adjust solar lighting, weather, eclipse, HDR, and explorer "
+                 "controls in 3D Sandbox mode.",
                  json{
                      {"forward", axisNumber},
                      {"lateral", axisNumber},
@@ -81,8 +120,12 @@ nlohmann::json buildSandboxToolDefinitions() {
                      {"teleportLongitudeDegrees", {{"type", "number"}}},
                      {"lightingPreset", lightingEnum},
                      {"weatherPreset", weatherEnum},
+                     {"volumetricFogDensityMultiplier", {{"type", "number"}, {"minimum", 0}, {"maximum", 4}}},
+                     {"eclipseMode", eclipseEnum},
                      {"flashlightMode", flashlightEnum},
                      {"clayGeometryMode", {{"type", "boolean"}}},
+                     {"highDynamicRangePreference", highDynamicRangeEnum},
+                     {"drawerTab", drawerTabEnum},
                      {"liveTimePlaying", {{"type", "boolean"}}},
                      {"liveTimeStepSeconds", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 86400}}},
                      {"sidebarVisible", {{"type", "boolean"}}},

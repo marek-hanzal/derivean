@@ -1,15 +1,15 @@
-// Cohesive Sandbox world lifecycle, scene placement, solar clock, weather presets, and thermal-cycle sampler (283
+// Cohesive Sandbox world lifecycle, scene placement, solar clock, weather presets, and thermal-cycle sampler (298
 // lines).
 #include "scene/service/SandboxWorldController.hpp"
 
+#include "checklist/constant/SandboxChecklistCatalog.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "sandbox-planet/constant/SandboxPlanetLayout.hpp"
 #include "scene/fn/ApplySandboxWeatherPreset.hpp"
+#include "scene/fn/ResolveSandboxEclipseSky.hpp"
 #include "scene/fn/ResolveSandboxScenePose.hpp"
-#include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
-#include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
@@ -75,6 +75,15 @@ SandboxWorldController::Result SandboxWorldController::initialize(const SandboxR
         atmosphericRendering_ = baseAtmosphericRendering_;
     }
 
+    if (options.initialChecklistIdentifier) {
+        const auto resolvedChecklist = findSandboxChecklistItemIndexByIdentifier(*options.initialChecklistIdentifier);
+        if (!resolvedChecklist) {
+            return std::unexpected("Unknown initial sandbox checklist identifier: " +
+                                   *options.initialChecklistIdentifier);
+        }
+        return selectChecklistItem(*resolvedChecklist, 0U);
+    }
+
     std::size_t startingSceneIndex = 0U;
     if (options.initialSceneIdentifier) {
         const auto resolvedIndex = findSandboxSceneIndexByIdentifier(*options.initialSceneIdentifier);
@@ -133,6 +142,12 @@ SandboxWorldController::Result SandboxWorldController::selectScene(
 
     activeSceneIndex_ = sceneIndex;
     activeLightingPreset_ = lightingOverride.value_or(sceneDescriptor.defaultLightingPreset);
+    volumetricFogDensityMultiplier_ = 1.0f;
+    activeEclipseMode_ = SandboxEclipseMode::None;
+    checklistState_.checklistSceneActive = false;
+    requestedHighDynamicRangePreference_.reset();
+    activeVolumetricPlumes_.clear();
+    activeDynamicVoxels_.clear();
     const std::uint64_t astronomySeed = snapshot_->planetSeed != 0U ? snapshot_->planetSeed : configuration_.seed;
     localElapsedSeconds_ =
         resolveSandboxSolarElapsedSeconds(snapshot_->sample->time, astronomySeed, unitDirection, activeLightingPreset_);
@@ -144,6 +159,9 @@ SandboxWorldController::Result SandboxWorldController::selectScene(
 }
 
 SandboxWorldController::Result SandboxWorldController::resetActiveScenePose() {
+    if (checklistState_.checklistSceneActive) {
+        return selectChecklistItem(checklistState_.activeItemIndex, checklistState_.activeVariantIndex);
+    }
     return selectScene(activeSceneIndex_);
 }
 
@@ -195,8 +213,9 @@ SandboxWorldController::Result SandboxWorldController::setLightingPreset(Sandbox
     activeLightingPreset_ = preset;
     const glm::dvec3 unitDirection = engine::surfaceExplorer::surfaceExplorerDirection(explorer_, planetRadiusMeters());
     const std::uint64_t astronomySeed = snapshot_->planetSeed != 0U ? snapshot_->planetSeed : configuration_.seed;
-    localElapsedSeconds_ =
-        resolveSandboxSolarElapsedSeconds(snapshot_->sample->time, astronomySeed, unitDirection, preset);
+    const double currentSeasonalDayOffset = std::floor(std::max(0.0, localElapsedSeconds_) / 86'400.0);
+    localElapsedSeconds_ = resolveSandboxSolarElapsedSeconds(snapshot_->sample->time, astronomySeed, unitDirection,
+                                                             preset, currentSeasonalDayOffset);
     refreshGroundReadings();
     return {};
 }
@@ -242,14 +261,10 @@ render::world::SpaceSkyLayout SandboxWorldController::buildSpaceSkyLayout() cons
         return {};
     }
     const std::uint64_t astronomySeed = snapshot_->planetSeed != 0U ? snapshot_->planetSeed : configuration_.seed;
-    const double radiusMeters = planetRadiusMeters();
-    const auto earthshineState = render::world::extractPlanetEarthshineState(nullptr, meanSurfaceTemperatureKelvin_);
-    const auto skyObservation = engine::surfaceSession::evaluatePlanetSkyObservation(
-        snapshot_->sample->time, {}, true, false, localElapsedSeconds_, explorer_, relief_.get(), radiusMeters,
-        astronomySeed);
-    return render::world::buildPlanetSpaceSkyLayout(skyObservation.sky, skyObservation.moonObservation,
-                                                    skyObservation.solarEclipse, skyObservation.lunarEclipse,
-                                                    radiusMeters, earthshineState, atmosphericRendering_);
+    return resolveSandboxSpaceSky(snapshot_->sample->time, astronomySeed, localElapsedSeconds_, explorer_,
+                                  relief_.get(), planetRadiusMeters(), meanSurfaceTemperatureKelvin_,
+                                  atmosphericRendering_, activeEclipseMode_)
+        .layout;
 }
 
 std::optional<engine::surfaceThermalCycle::SurfaceThermalCycleContext> SandboxWorldController::

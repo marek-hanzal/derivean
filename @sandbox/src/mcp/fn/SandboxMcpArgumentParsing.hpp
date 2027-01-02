@@ -73,5 +73,9 @@ namespace derivean::sandbox::detail {
 }
 
 [[nodiscard]] nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, const SandboxMcpTools& tools);
+[[nodiscard]] nlohmann::json handleSandboxSelectChecklistItemMcp(const nlohmann::json& arguments,
+                                                                 const SandboxMcpTools& tools);
+[[nodiscard]] nlohmann::json handleSandboxSetChecklistStatusMcp(const nlohmann::json& arguments,
+                                                                const SandboxMcpTools& tools);
 
 } // namespace derivean::sandbox::detail

@@ -61,7 +61,12 @@ bool SandboxApplication::recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* c
         .atmosphericScaleHeightMeters = static_cast<float>(atmosphere.atmosphericScaleHeightMeters),
         .atmosphericOptics = atmosphere.atmosphericOptics,
         .viewport = stageViewport,
+        .exposureAdaptationDeltaSeconds = pendingImmediateExposureSnap_ ? 0.0f : -1.0f,
+        .dynamicVoxels = world_.activeDynamicVoxels(),
+        .volumetricPlumes = world_.activeVolumetricPlumes(),
         .liveSurfaceElapsedSeconds = world_.localElapsedSeconds(),
+        .enableGpuHistogramAutoExposure = true,
+        .volumetricFogDensityMultiplier = world_.volumetricFogDensityMultiplier(),
     };
     render::world::applySurfaceThermalCycleToDrawOptions(drawOptions, world_.thermalCycle(),
                                                          world_.thermalCycleActive());
@@ -112,6 +117,7 @@ bool SandboxApplication::submitCommandBufferAndFinalize(SDL_GPUCommandBuffer* co
         userInterface_.finishFrameSubmission(submitted);
     }
     if (submitted) {
+        pendingImmediateExposureSnap_ = false;
         world_.updateLocalSignedDistanceCollisionField(surfaceRenderer_.latestCollisionField());
     }
     return submitted;

@@ -86,6 +86,49 @@ namespace derivean::sandbox {
         optics.mieOpticalDepthAndMultiScatterWeight.w = std::min(optics.mieOpticalDepthAndMultiScatterWeight.w, 0.14f);
         return state;
     }
+    case SandboxWeatherPreset::Cirrus: {
+        // Isolate freezing-tropopause wispy ice-crystal cirrus sheets with zero lower cumulus deck.
+        optics.cloudDeckAltitudeCoverageAndExtinction = {0.0f, 0.0f, 0.0f, 0.0f};
+        optics.cloudAlbedoAndPhaseAsymmetry = {0.96f, 0.98f, 1.00f, 0.82f};
+        optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry = {
+            static_cast<float>(std::max(9200.0, safeGroundElevationMeters + 5600.0)),
+            0.52f,
+            0.66f,
+            0.78f,
+        };
+        optics.mieOpticalDepthAndMultiScatterWeight.x *= 0.65f;
+        optics.mieOpticalDepthAndMultiScatterWeight.y *= 0.65f;
+        optics.mieOpticalDepthAndMultiScatterWeight.z *= 0.65f;
+        return state;
+    }
+    case SandboxWeatherPreset::MultiLayerCombo: {
+        // Layer 0 low cumulus + automatic Layer 1 mid altocumulus/altostratus + Layer 2 high ice cirrus.
+        const float cloudBaseMeters = static_cast<float>(std::max(1450.0, safeGroundElevationMeters + 900.0));
+        constexpr float cloudThicknessMeters = 2000.0f;
+        optics.cloudDeckAltitudeCoverageAndExtinction = {cloudBaseMeters, cloudThicknessMeters, 0.56f, 0.0145f};
+        optics.cloudAlbedoAndPhaseAsymmetry = {0.97f, 0.985f, 1.00f, 0.84f};
+        optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry = {
+            std::max(9800.0f, cloudBaseMeters + cloudThicknessMeters + 4200.0f),
+            0.42f,
+            0.54f,
+            0.78f,
+        };
+        return state;
+    }
+    case SandboxWeatherPreset::TerrainBounce: {
+        // Broad low broken deck over high-albedo snowpack vs dark ocean to showcase #807 Ice Blink / Water Sky.
+        const float cloudBaseMeters = static_cast<float>(std::max(950.0, safeGroundElevationMeters + 650.0));
+        constexpr float cloudThicknessMeters = 1650.0f;
+        optics.cloudDeckAltitudeCoverageAndExtinction = {cloudBaseMeters, cloudThicknessMeters, 0.74f, 0.0155f};
+        optics.cloudAlbedoAndPhaseAsymmetry = {0.96f, 0.98f, 1.00f, 0.80f};
+        optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry = {
+            std::max(9800.0f, cloudBaseMeters + cloudThicknessMeters + 4400.0f),
+            0.16f,
+            0.18f,
+            0.78f,
+        };
+        return state;
+    }
     }
     return state;
 }

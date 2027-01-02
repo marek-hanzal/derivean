@@ -17,6 +17,7 @@ struct SandboxRuntimeOptions {
     std::uint64_t seed = engine::sandboxPlanet::defaultSandboxPlanetSeed;
     unsigned surfaceRefinements = engine::sandboxPlanet::defaultSandboxSurfaceRefinements;
     std::optional<std::string> initialSceneIdentifier;
+    std::optional<std::string> initialChecklistIdentifier;
 };
 
 } // namespace derivean::sandbox

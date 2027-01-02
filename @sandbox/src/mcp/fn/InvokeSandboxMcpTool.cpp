@@ -42,7 +42,8 @@ json handleSelectScene(const json& arguments, const SandboxMcpTools& tools) {
         }
         lightingOverride = parseSandboxLightingPreset(arguments.at("lightingPreset").get_ref<const std::string&>());
         if (!lightingOverride) {
-            return detail::makeSandboxToolError("Unknown lightingPreset; expected morning, noon, golden, or twilight.");
+            return detail::makeSandboxToolError(
+                "Unknown lightingPreset; expected morning, noon, golden, twilight, or night.");
         }
     }
 
@@ -53,8 +54,8 @@ json handleSelectScene(const json& arguments, const SandboxMcpTools& tools) {
         }
         weatherOverride = parseSandboxWeatherPreset(arguments.at("weatherPreset").get_ref<const std::string&>());
         if (!weatherOverride) {
-            return detail::makeSandboxToolError(
-                "Unknown weatherPreset; expected clear, cumulus-high, alpine-low, or d6-overcast.");
+            return detail::makeSandboxToolError("Unknown weatherPreset; expected clear, cumulus-high, alpine-low, "
+                                                "d6-overcast, cirrus, multi-layer-combo, or terrain-bounce.");
         }
     }
 
@@ -94,6 +95,9 @@ json handleSelectScene(const json& arguments, const SandboxMcpTools& tools) {
             return detail::makeSandboxToolError(clayOutcome.error());
         }
     }
+    if (tools.synchronizeDisplayPreference) {
+        tools.synchronizeDisplayPreference();
+    }
     return detail::makeSandboxToolSuccess(describeSandboxState(tools));
 }
 
@@ -115,6 +119,18 @@ nlohmann::json invokeSandboxMcpTool(const nlohmann::json& parameters, const Sand
             return detail::makeSandboxToolError(errorMessage);
         }
         return detail::makeSandboxToolSuccess(describeSandboxSceneList(tools.world));
+    }
+    if (toolName == "sandbox_list_checklist") {
+        if (!detail::validateSandboxAllowedKeys(arguments, {}, errorMessage)) {
+            return detail::makeSandboxToolError(errorMessage);
+        }
+        return detail::makeSandboxToolSuccess(describeSandboxChecklist(tools.world));
+    }
+    if (toolName == "sandbox_select_checklist_item") {
+        return detail::handleSandboxSelectChecklistItemMcp(arguments, tools);
+    }
+    if (toolName == "sandbox_set_checklist_status") {
+        return detail::handleSandboxSetChecklistStatusMcp(arguments, tools);
     }
     if (toolName == "sandbox_select_scene") {
         return handleSelectScene(arguments, tools);

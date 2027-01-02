@@ -1,5 +1,6 @@
 #pragma once
 
+#include "checklist/constant/SandboxChecklistCatalog.hpp"
 #include "interface/schema/SandboxInterfaceCallbacks.hpp"
 #include "scene/constant/SandboxSceneCatalog.hpp"
 #include "scene/schema/SandboxLightingPreset.hpp"
@@ -9,13 +10,20 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/StringUtilities.h>
+#include <charconv>
+#include <cstddef>
+#include <string>
 #include <string_view>
 
 namespace derivean::sandbox::detail {
 
+inline constexpr std::string_view drawerTabButtonPrefix = "tab_";
 inline constexpr std::string_view sceneButtonPrefix = "scene_";
 inline constexpr std::string_view lightingButtonPrefix = "lighting_";
 inline constexpr std::string_view weatherButtonPrefix = "weather_";
+inline constexpr std::string_view checklistItemButtonPrefix = "checklistItem_";
+inline constexpr std::string_view checklistStatusButtonPrefix = "checklistStatus_";
+inline constexpr std::string_view checklistVariantButtonPrefix = "checklistVariant_";
 
 inline void assignElementText(Rml::ElementDocument& document, const std::string& elementIdentifier,
                               const std::string& text) {
@@ -38,7 +46,8 @@ inline void assignElementClass(Rml::ElementDocument& document, const std::string
     }
 }
 
-inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterfaceCallbacks& callbacks) {
+inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterfaceCallbacks& callbacks,
+                                       std::size_t activeChecklistItemIndex) {
     if (event.GetId() != Rml::EventId::Click) {
         return;
     }
@@ -50,6 +59,40 @@ inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterface
         return;
     }
     const std::string_view identifier = target->GetId();
+
+    if (identifier.starts_with(drawerTabButtonPrefix)) {
+        const auto tab = parseSandboxDrawerTab(identifier.substr(drawerTabButtonPrefix.size()));
+        if (tab && callbacks.onSelectDrawerTab) {
+            callbacks.onSelectDrawerTab(*tab);
+        }
+        return;
+    }
+    if (identifier.starts_with(checklistItemButtonPrefix)) {
+        const auto itemIndex =
+            findSandboxChecklistItemIndexByIdentifier(identifier.substr(checklistItemButtonPrefix.size()));
+        if (itemIndex && callbacks.onSelectChecklistItem) {
+            callbacks.onSelectChecklistItem(*itemIndex);
+        }
+        return;
+    }
+    if (identifier.starts_with(checklistStatusButtonPrefix)) {
+        const auto itemIndex =
+            findSandboxChecklistItemIndexByIdentifier(identifier.substr(checklistStatusButtonPrefix.size()));
+        if (itemIndex && callbacks.onCycleChecklistItemStatus) {
+            callbacks.onCycleChecklistItemStatus(*itemIndex);
+        }
+        return;
+    }
+    if (identifier.starts_with(checklistVariantButtonPrefix)) {
+        const std::string_view suffix = identifier.substr(checklistVariantButtonPrefix.size());
+        std::size_t variantIndex = 0U;
+        const auto parseResult = std::from_chars(suffix.data(), suffix.data() + suffix.size(), variantIndex);
+        if (parseResult.ec == std::errc{} && parseResult.ptr == suffix.data() + suffix.size() &&
+            callbacks.onSelectChecklistVariant) {
+            callbacks.onSelectChecklistVariant(variantIndex);
+        }
+        return;
+    }
     if (identifier.starts_with(sceneButtonPrefix)) {
         const auto sceneIndex = findSandboxSceneIndexByIdentifier(identifier.substr(sceneButtonPrefix.size()));
         if (sceneIndex && callbacks.onSelectScene) {
@@ -71,7 +114,20 @@ inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterface
         }
         return;
     }
-    if (identifier == "action_advanceSolarHour" && callbacks.onAdvanceSolarHour) {
+
+    if (identifier == "checklist_previous" && callbacks.onNavigateChecklistDelta) {
+        callbacks.onNavigateChecklistDelta(-1);
+    } else if (identifier == "checklist_next" && callbacks.onNavigateChecklistDelta) {
+        callbacks.onNavigateChecklistDelta(1);
+    } else if (identifier == "checklist_markOk" && callbacks.onSetChecklistItemStatus) {
+        callbacks.onSetChecklistItemStatus(activeChecklistItemIndex, SandboxChecklistStatus::Passed);
+    } else if (identifier == "checklist_markBug" && callbacks.onSetChecklistItemStatus) {
+        callbacks.onSetChecklistItemStatus(activeChecklistItemIndex, SandboxChecklistStatus::Failed);
+    } else if (identifier == "checklist_markPending" && callbacks.onSetChecklistItemStatus) {
+        callbacks.onSetChecklistItemStatus(activeChecklistItemIndex, SandboxChecklistStatus::Pending);
+    } else if (identifier == "checklist_resetAll" && callbacks.onResetChecklistStatuses) {
+        callbacks.onResetChecklistStatuses();
+    } else if (identifier == "action_advanceSolarHour" && callbacks.onAdvanceSolarHour) {
         callbacks.onAdvanceSolarHour();
     } else if (identifier == "action_toggleLiveTime" && callbacks.onToggleLiveTime) {
         callbacks.onToggleLiveTime();
@@ -81,6 +137,8 @@ inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterface
         callbacks.onCycleFlashlight();
     } else if (identifier == "action_toggleClayMode" && callbacks.onToggleClayGeometryMode) {
         callbacks.onToggleClayGeometryMode();
+    } else if (identifier == "action_toggleHighDynamicRange" && callbacks.onToggleHighDynamicRangePreference) {
+        callbacks.onToggleHighDynamicRangePreference();
     } else if (identifier == "action_resetPose" && callbacks.onResetPose) {
         callbacks.onResetPose();
     } else if (identifier == "action_captureScreenshot" && callbacks.onCaptureScreenshot) {

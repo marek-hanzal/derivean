@@ -1,9 +1,12 @@
 #pragma once
 
+#include "device/schema/SwapchainColorSpaceConfiguration.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "interface-backend/schema/SurfaceInspectorOverlayCacheState.hpp"
 #include "interface-backend/service/EmbeddedInterfaceFileBackend.hpp"
 #include "interface-backend/service/RmlInterfaceHost.hpp"
+#include "interface/fn/SynchronizeSandboxChecklistUserInterface.hpp"
+#include "interface/schema/SandboxDrawerTab.hpp"
 #include "interface/schema/SandboxInterfaceCallbacks.hpp"
 #include "interface/schema/SandboxToastState.hpp"
 #include "resource/fn/SandboxResources.hpp"
@@ -13,14 +16,15 @@
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
+#include <cstddef>
 #include <cstdint>
 
 namespace derivean::sandbox {
 
-// RmlUi 6.3 overlay for @sandbox: collapsible island switcher drawer, lighting/explorer chips, telemetry & reticle.
+// RmlUi 6.3 overlay for @sandbox: collapsible island/checklist drawer, lighting/explorer chips, telemetry & reticle.
 class SandboxUserInterface final : public Rml::EventListener {
   public:
-    static constexpr float drawerWidthDensityPixels = 280.0f;
+    static constexpr float drawerWidthDensityPixels = 312.0f;
 
     SandboxUserInterface() noexcept : fileBackend_(&findEmbeddedSandboxResource, &render::findEmbeddedRenderResource) {
     }
@@ -37,8 +41,10 @@ class SandboxUserInterface final : public Rml::EventListener {
     void resizeViewport(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                         float displayDensityScale);
     void setDrawerVisible(bool visible);
+    void setActiveDrawerTab(SandboxDrawerTab tab);
     void setPointerLockActive(bool locked);
-    void synchronizeWorldState(const SandboxWorldController& world);
+    void synchronizeWorldState(const SandboxWorldController& world,
+                               const render::device::SwapchainColorSpaceConfiguration& displayColorSpace);
     void updatePerformanceMetrics(double framesPerSecond, double frameMilliseconds,
                                   const SandboxRenderStatistics& renderStatistics);
     void updateToast(const SandboxToastState& toastState);
@@ -83,6 +89,10 @@ class SandboxUserInterface final : public Rml::EventListener {
         return drawerVisible_;
     }
 
+    [[nodiscard]] SandboxDrawerTab activeDrawerTab() const noexcept {
+        return activeDrawerTab_;
+    }
+
     [[nodiscard]] std::uint32_t viewportWidthPixels() const noexcept {
         return host_.viewportWidthPixels();
     }
@@ -97,7 +107,10 @@ class SandboxUserInterface final : public Rml::EventListener {
     render::interfaceBackend::EmbeddedInterfaceFileBackend fileBackend_;
     render::interfaceBackend::RmlInterfaceHost host_{};
     render::interfaceBackend::SurfaceInspectorOverlayCacheState surfaceInspectorOverlayCache_{};
+    detail::SandboxChecklistUserInterfaceCache checklistUserInterfaceCache_{};
     bool drawerVisible_ = true;
+    SandboxDrawerTab activeDrawerTab_ = SandboxDrawerTab::ShowcaseIslands;
+    std::size_t activeChecklistItemIndex_ = 0U;
     SandboxInterfaceCallbacks callbacks_{};
 };
 

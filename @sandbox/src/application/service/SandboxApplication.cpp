@@ -1,6 +1,9 @@
-// Cohesive SandboxApplication lifecycle and subsystem orchestration (281 lines): owns signal registration,
+// Cohesive SandboxApplication lifecycle and subsystem orchestration (358 lines): owns signal registration,
 // GPU/window/UI/renderer initialization, top-level run dispatch, and deterministic teardown.
 #include "application/service/SandboxApplication.hpp"
+
+#include "checklist/constant/SandboxChecklistCatalog.hpp"
+#include "device/fn/DisplayOutputMetadata.hpp"
 
 #include <atomic>
 #include <csignal>
@@ -49,6 +52,9 @@ int SandboxApplication::run(const SandboxRuntimeOptions& options) {
         std::fprintf(stderr, "[sandbox] Failed to initialize Sandbox world: %s\n", initialized.error().c_str());
         return 1;
     }
+    if (world_.checklistState().checklistSceneActive) {
+        userInterface_.setActiveDrawerTab(SandboxDrawerTab::VisualChecklist);
+    }
     startupMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - processStartClock_).count();
 
@@ -93,21 +99,59 @@ bool SandboxApplication::initializeUserInterface(std::uint32_t viewportWidthPixe
         return true;
     }
     SandboxInterfaceCallbacks callbacks{};
+    callbacks.onSelectDrawerTab = [this](SandboxDrawerTab tab) {
+        userInterface_.setActiveDrawerTab(tab);
+        if (tab == SandboxDrawerTab::VisualChecklist && !world_.checklistState().checklistSceneActive) {
+            reportWorldOutcome(selectChecklistItem(world_.checklistState().activeItemIndex,
+                                                   world_.checklistState().activeVariantIndex, true));
+        } else {
+            synchronizeInterface();
+        }
+    };
     callbacks.onSelectScene = [this](std::size_t sceneIndex) {
-        if (auto outcome = world_.selectScene(sceneIndex); !outcome) {
+        selectSceneInteractive(sceneIndex);
+    };
+    callbacks.onSelectChecklistItem = [this](std::size_t itemIndex) {
+        if (auto outcome = selectChecklistItem(itemIndex, 0U, true); !outcome) {
             showToast(outcome.error(), true);
         } else {
-            surfaceInspectorVisible_ = false;
-            surfaceInspectionReport_.reset();
-            ++surfaceInspectionReportRevision_;
-            synchronizeInterface();
-            showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
+            const auto& item = lookupSandboxChecklistItem(itemIndex);
+            showToast("Checklist: " + std::string(item.displayName));
         }
+    };
+    callbacks.onSelectChecklistVariant = [this](std::size_t variantIndex) {
+        const std::size_t itemIndex = world_.checklistState().activeItemIndex;
+        if (auto outcome = selectChecklistItem(itemIndex, variantIndex, true); !outcome) {
+            showToast(outcome.error(), true);
+        } else {
+            const auto& item = lookupSandboxChecklistItem(itemIndex);
+            if (variantIndex < item.variants.size()) {
+                showToast(std::string(item.displayName) + " · " + std::string(item.variants[variantIndex].label));
+            }
+        }
+    };
+    callbacks.onSetChecklistItemStatus = [this](std::size_t itemIndex, SandboxChecklistStatus status) {
+        reportWorldOutcome(applyChecklistItemStatus(itemIndex, status, status == SandboxChecklistStatus::Failed));
+    };
+    callbacks.onCycleChecklistItemStatus = [this](std::size_t itemIndex) {
+        const SandboxChecklistStatus nextStatus =
+            nextCycledSandboxChecklistStatus(world_.checklistState().statusAt(itemIndex));
+        reportWorldOutcome(
+            applyChecklistItemStatus(itemIndex, nextStatus, nextStatus == SandboxChecklistStatus::Failed));
+    };
+    callbacks.onNavigateChecklistDelta = [this](int delta) {
+        navigateChecklistByDelta(delta);
+    };
+    callbacks.onResetChecklistStatuses = [this]() {
+        world_.resetChecklistStatuses();
+        synchronizeInterface();
+        showToast("Checklist statuses reset.");
     };
     callbacks.onSelectLightingPreset = [this](SandboxLightingPreset preset) {
         if (auto outcome = world_.setLightingPreset(preset); !outcome) {
             showToast(outcome.error(), true);
         } else {
+            pendingImmediateExposureSnap_ = true;
             synchronizeInterface();
         }
     };
@@ -140,13 +184,11 @@ bool SandboxApplication::initializeUserInterface(std::uint32_t viewportWidthPixe
         synchronizeInterface();
         showToast(world_.clayGeometryMode() ? "Clay mode: On" : "Clay mode: Off");
     };
+    callbacks.onToggleHighDynamicRangePreference = [this]() {
+        toggleHighDynamicRangePreference();
+    };
     callbacks.onResetPose = [this]() {
-        if (const auto outcome = world_.resetActiveScenePose(); !outcome) {
-            showToast(outcome.error(), true);
-        } else {
-            synchronizeInterface();
-            showToast("Reset camera pose for " + std::string(world_.activeSceneDescriptor().displayName));
-        }
+        resetActivePoseAndSynchronize();
     };
     callbacks.onCaptureScreenshot = [this]() {
         triggerInteractiveScreenshot(activeOptions_.hideUserInterface);
@@ -164,6 +206,9 @@ bool SandboxApplication::initializeUserInterface(std::uint32_t viewportWidthPixe
         return false;
     }
     userInterfaceInitialized_ = true;
+    if (world_.checklistState().checklistSceneActive) {
+        userInterface_.setActiveDrawerTab(SandboxDrawerTab::VisualChecklist);
+    }
     synchronizeInterface();
     return true;
 }
@@ -178,6 +223,7 @@ bool SandboxApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
         std::fprintf(stderr, "[sandbox] GraphicsDevice initialization failed: %s\n", SDL_GetError());
         return false;
     }
+    static_cast<void>(graphicsDevice_.configureSwapchainColorSpace(effectiveHighDynamicRangePreference()));
     surfaceRenderer_.setSharedWorkQueue(world_.sharedWorkQueue());
     if (!skyTextures_.initialize(graphicsDevice_) || !surfaceRenderer_.initialize(graphicsDevice_)) {
         std::fprintf(stderr, "[sandbox] Surface renderer initialization failed: %s\n", SDL_GetError());
@@ -218,6 +264,37 @@ SandboxMcpTools SandboxApplication::buildMcpTools(bool headlessMode) {
             [this](bool visible) {
                 userInterface_.setDrawerVisible(visible);
             },
+        .activeDrawerTab =
+            [this]() {
+                return userInterface_.activeDrawerTab();
+            },
+        .setActiveDrawerTab =
+            [this](SandboxDrawerTab tab) {
+                userInterface_.setActiveDrawerTab(tab);
+                synchronizeInterface();
+            },
+        .selectChecklistItem =
+            [this](std::size_t itemIndex, std::size_t variantIndex, bool openChecklistTab) {
+                return selectChecklistItem(itemIndex, variantIndex, openChecklistTab);
+            },
+        .setChecklistItemStatus =
+            [this](std::size_t itemIndex, SandboxChecklistStatus status, bool captureBugArtifacts) {
+                return applyChecklistItemStatus(itemIndex, status, captureBugArtifacts);
+            },
+        .displayColorSpace =
+            [this]() {
+                return effectiveDisplayColorSpaceConfiguration();
+            },
+        .setHighDynamicRangePreference =
+            [this](render::device::HighDynamicRangePreference preference) {
+                applyHighDynamicRangePreference(preference);
+            },
+        .synchronizeDisplayPreference =
+            [this]() {
+                pendingImmediateExposureSnap_ = true;
+                synchronizeEffectiveHighDynamicRangePreference();
+                synchronizeInterface();
+            },
         .captureScreenshot =
             [this](bool hideUserInterface) {
                 return captureMcpScreenshot(hideUserInterface || activeOptions_.hideUserInterface);
@@ -246,7 +323,7 @@ int SandboxApplication::runHeadlessMcp(const SandboxRuntimeOptions& /*options*/)
 
 void SandboxApplication::synchronizeInterface() {
     if (userInterfaceInitialized_) {
-        userInterface_.synchronizeWorldState(world_);
+        userInterface_.synchronizeWorldState(world_, effectiveDisplayColorSpaceConfiguration());
         userInterface_.updateSurfaceInspector(surfaceInspectionReport_ ? &*surfaceInspectionReport_ : nullptr,
                                               surfaceInspectorVisible_, surfaceInspectionReportRevision_, world_,
                                               activeOptions_.hideUserInterface);

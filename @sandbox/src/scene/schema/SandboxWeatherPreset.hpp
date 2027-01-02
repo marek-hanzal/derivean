@@ -11,6 +11,9 @@ enum class SandboxWeatherPreset : std::uint8_t {
     CumulusHigh = 1U,
     AlpineLow = 2U,
     OvercastD6 = 3U,
+    Cirrus = 4U,
+    MultiLayerCombo = 5U,
+    TerrainBounce = 6U,
 };
 
 [[nodiscard]] constexpr std::string_view sandboxWeatherPresetIdentifier(SandboxWeatherPreset preset) noexcept {
@@ -23,6 +26,12 @@ enum class SandboxWeatherPreset : std::uint8_t {
         return "alpine-low";
     case SandboxWeatherPreset::OvercastD6:
         return "d6-overcast";
+    case SandboxWeatherPreset::Cirrus:
+        return "cirrus";
+    case SandboxWeatherPreset::MultiLayerCombo:
+        return "multi-layer-combo";
+    case SandboxWeatherPreset::TerrainBounce:
+        return "terrain-bounce";
     }
     return "cumulus-high";
 }
@@ -37,6 +46,12 @@ enum class SandboxWeatherPreset : std::uint8_t {
         return "Alpine Low";
     case SandboxWeatherPreset::OvercastD6:
         return "D6 Overcast";
+    case SandboxWeatherPreset::Cirrus:
+        return "Cirrus";
+    case SandboxWeatherPreset::MultiLayerCombo:
+        return "Multi-Layer";
+    case SandboxWeatherPreset::TerrainBounce:
+        return "Terrain Bounce";
     }
     return "Cumulus High";
 }
@@ -52,8 +67,18 @@ enum class SandboxWeatherPreset : std::uint8_t {
     if (identifier == "alpine-low" || identifier == "alpineLow") {
         return SandboxWeatherPreset::AlpineLow;
     }
-    if (identifier == "d6-overcast" || identifier == "overcastD6" || identifier == "overcast") {
+    if (identifier == "d6-overcast" || identifier == "overcastD6" || identifier == "overcast" ||
+        identifier == "stratus-overcast") {
         return SandboxWeatherPreset::OvercastD6;
+    }
+    if (identifier == "cirrus") {
+        return SandboxWeatherPreset::Cirrus;
+    }
+    if (identifier == "multi-layer-combo" || identifier == "multiLayerCombo") {
+        return SandboxWeatherPreset::MultiLayerCombo;
+    }
+    if (identifier == "terrain-bounce" || identifier == "terrainBounce") {
+        return SandboxWeatherPreset::TerrainBounce;
     }
     return std::nullopt;
 }

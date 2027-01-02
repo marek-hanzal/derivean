@@ -1,7 +1,10 @@
 #pragma once
 
+#include "checklist/schema/SandboxChecklistStatus.hpp"
+#include "device/schema/DisplayOutputMode.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "device/service/OffscreenColorTarget.hpp"
+#include "interface/schema/SandboxDrawerTab.hpp"
 #include "interface/schema/SandboxToastState.hpp"
 #include "interface/service/SandboxUserInterface.hpp"
 #include "mcp/schema/SandboxMcpTools.hpp"
@@ -62,9 +65,24 @@ class SandboxApplication final {
     [[nodiscard]] bool renderToSwapchain(SDL_Window* window, bool hideUserInterface);
     [[nodiscard]] nlohmann::json captureMcpScreenshot(bool hideUserInterface);
     void triggerInteractiveScreenshot(bool hideUserInterface);
+    [[nodiscard]] bool captureChecklistBugScreenshot(std::size_t itemIndex, std::filesystem::path& outputPathOut);
 
     [[nodiscard]] SandboxMcpTools buildMcpTools(bool headlessMode);
     void synchronizeInterface();
+    [[nodiscard]] render::device::HighDynamicRangePreference effectiveHighDynamicRangePreference() const noexcept;
+    [[nodiscard]] render::device::SwapchainColorSpaceConfiguration effectiveDisplayColorSpaceConfiguration()
+        const noexcept;
+    void synchronizeEffectiveHighDynamicRangePreference();
+    void applyHighDynamicRangePreference(render::device::HighDynamicRangePreference preference);
+    void toggleHighDynamicRangePreference();
+    void selectSceneInteractive(std::size_t sceneIndex);
+    void resetActivePoseAndSynchronize();
+    [[nodiscard]] SandboxWorldController::Result selectChecklistItem(std::size_t itemIndex, std::size_t variantIndex,
+                                                                     bool switchToChecklistTab);
+    [[nodiscard]] SandboxWorldController::Result applyChecklistItemStatus(std::size_t itemIndex,
+                                                                          SandboxChecklistStatus status,
+                                                                          bool captureBugArtifacts);
+    void navigateChecklistByDelta(int delta);
     void reportWorldOutcome(const SandboxWorldController::Result& outcome);
     void showToast(std::string message, bool isError = false);
     void updateToastExpiry();
@@ -113,6 +131,10 @@ class SandboxApplication final {
     double smoothedFramesPerSecond_ = 60.0;
 
     std::uint64_t mcpScreenshotSequence_ = 0U;
+    std::uint64_t checklistBugScreenshotSequence_ = 0U;
+    render::device::HighDynamicRangePreference userHighDynamicRangePreference_ =
+        render::device::HighDynamicRangePreference::Automatic;
+    bool pendingImmediateExposureSnap_ = true;
     std::deque<std::filesystem::path> archivedMcpScreenshots_{};
 };
 
