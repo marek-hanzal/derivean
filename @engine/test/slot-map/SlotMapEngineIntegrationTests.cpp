@@ -4,6 +4,7 @@
 #include "stratified-continuum/fn/BuildDefaultStratifiedCatalog.hpp"
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
+#include "string-identifier/fn/StringIdentifierOperations.hpp"
 #include "surface-player-collision/service/JoltSurfaceWorldLayers.hpp"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -34,12 +35,19 @@ namespace {
     const JPH::BodyCreationSettings secondSettings(boxShape, JPH::RVec3(4.0, 2.0, 0.0), JPH::Quat::sIdentity(),
                                                    JPH::EMotionType::Static, 0);
 
+    const auto firstDiagnosticTag = stringIdentifier::makeCompileTimeStringIdentifier("collision-box-alpha");
+    const auto secondDiagnosticTag = stringIdentifier::makeCompileTimeStringIdentifier("collision-box-beta");
     const jolt::JoltBodyHandle firstHandle =
-        bodyPool.createAndAddBody(physicsSystem, firstSettings, JPH::EActivation::DontActivate);
+        bodyPool.createAndAddBody(physicsSystem, firstSettings, JPH::EActivation::DontActivate, firstDiagnosticTag);
     const jolt::JoltBodyHandle secondHandle =
-        bodyPool.createAndAddBody(physicsSystem, secondSettings, JPH::EActivation::DontActivate);
+        bodyPool.createAndAddBody(physicsSystem, secondSettings, JPH::EActivation::DontActivate, secondDiagnosticTag);
+    const jolt::JoltBodyPoolHotEntry* firstHotEntry = bodyPool.findHotEntry(firstHandle);
+    const jolt::JoltBodyPoolColdMetadata* firstColdMetadata = bodyPool.findColdMetadata(firstHandle);
     if (!firstHandle.isValid() || !secondHandle.isValid() || bodyPool.activeBodyCount() != 2U ||
-        bodyPool.findBodyIdentifier(firstHandle).IsInvalid() || bodyPool.entries().size() != 2U) {
+        bodyPool.findBodyIdentifier(firstHandle).IsInvalid() || bodyPool.entries().size() != 2U ||
+        bodyPool.coldMetadataEntries().size() != 2U || firstHotEntry == nullptr || firstColdMetadata == nullptr ||
+        firstColdMetadata->diagnosticTag != firstDiagnosticTag || firstColdMetadata->shape != boxShape ||
+        firstColdMetadata->creationSequence != 1U) {
         bodyPool.destroyAllBodies(physicsSystem);
         std::fprintf(stderr, "[FAIL] slotMap: JoltBodyPool createAndAddBody failed\n");
         return false;
@@ -50,7 +58,9 @@ namespace {
         return false;
     }
     if (!bodyPool.destroyBody(physicsSystem, firstHandle) || bodyPool.contains(firstHandle) ||
-        !bodyPool.findBodyIdentifier(firstHandle).IsInvalid() || bodyPool.activeBodyCount() != 1U) {
+        !bodyPool.findBodyIdentifier(firstHandle).IsInvalid() || bodyPool.findColdMetadata(firstHandle) != nullptr ||
+        bodyPool.activeBodyCount() != 1U || bodyPool.findColdMetadata(secondHandle) == nullptr ||
+        bodyPool.findColdMetadata(secondHandle)->diagnosticTag != secondDiagnosticTag) {
         bodyPool.destroyAllBodies(physicsSystem);
         std::fprintf(stderr, "[FAIL] slotMap: JoltBodyPool destroyBody failed\n");
         return false;

@@ -42,7 +42,7 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     double planetRadiusMeters, bool hasValidPlanetary,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, std::uint32_t& triangleHintInOut,
     engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache,
-    std::span<const CachedVoronoiColumnStratigraphy> cachedStratigraphyByColumn, bool skipBandARecipeAndStratigraphy,
+    std::span<const CachedVoronoiColumnStratigraphyHot> cachedStratigraphyByColumn, bool skipBandARecipeAndStratigraphy,
     BaselineColumnFluidState* baselineFluidOut,
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay) noexcept {
     using namespace engine::terrainArchetypes;

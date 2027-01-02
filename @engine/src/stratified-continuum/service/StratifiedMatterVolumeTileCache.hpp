@@ -1,7 +1,7 @@
 #pragma once
 
 #include "concurrency/constant/ConcurrencyConstants.hpp"
-#include "slot-map/schema/LeastRecentlyUsedSlotMap.hpp"
+#include "slot-map/schema/LeastRecentlyUsedSplitSlotMap.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/CompileRegionalStratifiedMatterVolume.hpp"
 #include "stratified-continuum/fn/InternalStratifiedMutationFootprintOverlap.hpp"
@@ -28,13 +28,35 @@
 namespace derivean::engine::stratifiedContinuum {
 
 // Thread-safe bounded LRU cache owning compiled and mutable planet-anchored StratifiedMatterVolume tiles,
-// backed by a bounded compact mutated-tile archive so resident memory stays strictly capped while preserving
-// live-mutated RLE spans and physical catch-up timestamps across distant exploration.
+// backed by hot/cold split generational SlotMaps so active bounds scans, clean-first eviction, and archived
+// explicit-tile filtering stay in compact hot cache lines without touching cold timestamps or full RLE volumes.
 class alignas(concurrency::cacheLineAlignmentBytes) StratifiedMatterVolumeTileCache final {
   public:
     struct ResidentStratifiedTileTag {};
 
     using ResidentTileHandle = slotMap::SlotHandle<ResidentStratifiedTileTag>;
+
+    struct ResidentTileSlotHot {
+        const StratifiedMatterVolumeTile* tilePointer = nullptr;
+        double maximumElevationMeters = -1.0e9;
+        StratifiedMatterVolumeTileKey key{};
+        bool active = false;
+        bool hasLiveMutation = false;
+    };
+
+    struct ResidentTileSlotCold {
+        std::shared_ptr<StratifiedMatterVolumeTile> tile;
+        double lastAdvancedPhysicalSeconds = 0.0;
+        std::uint64_t lastAdvancedQuantumIndex = 0U;
+    };
+
+    struct ArchivedTileSlotHot {
+        StratifiedMatterVolumeTileKey key{};
+        bool active = false;
+    };
+
+    static_assert(sizeof(ResidentTileSlotHot) == 32U);
+    static_assert(sizeof(ArchivedTileSlotHot) == 16U);
 
     explicit StratifiedMatterVolumeTileCache(
         std::size_t maximumResidentTiles = 32U, double defaultTileEdgeMeters = 128.0,
@@ -120,13 +142,6 @@ class alignas(concurrency::cacheLineAlignmentBytes) StratifiedMatterVolumeTileCa
     void clear() noexcept;
 
   private:
-    struct CacheSlot {
-        StratifiedMatterVolumeTileKey key{};
-        std::shared_ptr<StratifiedMatterVolumeTile> tile;
-        double lastAdvancedPhysicalSeconds = 0.0;
-        std::uint64_t lastAdvancedQuantumIndex = 0U;
-    };
-
     struct ArchivedStratifiedTileTag {};
 
     using ArchivedTileHandle = slotMap::SlotHandle<ArchivedStratifiedTileTag>;
@@ -138,7 +153,7 @@ class alignas(concurrency::cacheLineAlignmentBytes) StratifiedMatterVolumeTileCa
         std::span<const std::shared_ptr<const StratifiedMatterVolumeTile>> affectedTiles) noexcept;
     [[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTile> restoreArchivedTileAndRecordMutationLocked(
         const StratifiedMatterVolumeTileKey& tileKey);
-    void archiveMutatedSlotLocked(const CacheSlot& slot);
+    void archiveMutatedSlotLocked(const ResidentTileSlotCold& coldSlot);
     [[nodiscard]] std::shared_ptr<StratifiedMatterVolumeTile> takeArchivedTileLocked(
         const StratifiedMatterVolumeTileKey& tileKey);
     void publishMutatedTileLocked(ResidentTileHandle slotHandle,
@@ -150,10 +165,12 @@ class alignas(concurrency::cacheLineAlignmentBytes) StratifiedMatterVolumeTileCa
     double defaultTileEdgeMeters_ = 128.0;
     std::size_t maximumArchivedMutatedTiles_ = defaultMaximumArchivedMutatedTiles;
     alignas(concurrency::cacheLineAlignmentBytes) mutable std::mutex mutex_;
-    slotMap::LeastRecentlyUsedSlotMap<CacheSlot, ResidentStratifiedTileTag> residentSlots_{};
+    slotMap::LeastRecentlyUsedSplitSlotMap<ResidentTileSlotHot, ResidentTileSlotCold, ResidentStratifiedTileTag>
+        residentSlots_{};
     std::unordered_map<StratifiedMatterVolumeTileKey, ResidentTileHandle, StratifiedMatterVolumeTileKeyHash>
         indexMap_{};
-    slotMap::LeastRecentlyUsedSlotMap<ArchivedStratifiedMatterVolumeTile, ArchivedStratifiedTileTag>
+    slotMap::LeastRecentlyUsedSplitSlotMap<ArchivedTileSlotHot, ArchivedStratifiedMatterVolumeTile,
+                                           ArchivedStratifiedTileTag>
         archivedMutatedSlots_{};
     std::unordered_map<StratifiedMatterVolumeTileKey, ArchivedTileHandle, StratifiedMatterVolumeTileKeyHash>
         archivedMutatedMap_{};

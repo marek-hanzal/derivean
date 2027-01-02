@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 
 namespace derivean::engine::stratifiedContinuum {
 
@@ -17,16 +18,17 @@ StratifiedMatterVolumeTileCache::ResidentTileHandle StratifiedMatterVolumeTileCa
 std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::findResidentTileByHandle(
     ResidentTileHandle handle) const {
     const std::lock_guard lock{mutex_};
-    const CacheSlot* slot = residentSlots_.find(handle);
-    return slot != nullptr ? slot->tile : nullptr;
+    const ResidentTileSlotCold* coldSlot = residentSlots_.findCold(handle);
+    return coldSlot != nullptr ? coldSlot->tile : nullptr;
 }
 
 std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::findResidentTileByKey(
     const StratifiedMatterVolumeTileKey& tileKey) const {
     const std::lock_guard lock{mutex_};
     const auto iterator = indexMap_.find(tileKey);
-    const CacheSlot* slot = iterator != indexMap_.end() ? residentSlots_.find(iterator->second) : nullptr;
-    return slot != nullptr ? slot->tile : nullptr;
+    const ResidentTileSlotCold* coldSlot =
+        iterator != indexMap_.end() ? residentSlots_.findCold(iterator->second) : nullptr;
+    return coldSlot != nullptr ? coldSlot->tile : nullptr;
 }
 
 std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCache::findResidentTileCoveringDirection(
@@ -47,30 +49,32 @@ StratifiedTileOverlapSet StratifiedMatterVolumeTileCache::collectResidentTilesCo
         return candidateWeight > existingWeight || (candidateWeight == existingWeight && candidateKey < existingKey);
     };
     const std::lock_guard lock{mutex_};
-    for (const CacheSlot& slot : residentSlots_.values()) {
+    const std::span<const ResidentTileSlotHot> hotSlots = residentSlots_.hotSpan();
+    for (std::size_t denseIndex = 0U; denseIndex < hotSlots.size(); ++denseIndex) {
+        const ResidentTileSlotHot& hotSlot = hotSlots[denseIndex];
         glm::dvec2 localMeters{0.0, 0.0};
         double blendWeight = 0.0;
-        if (!slot.tile || !slot.tile->active ||
-            !projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight) ||
+        if (hotSlot.tilePointer == nullptr || !hotSlot.active ||
+            !projectDirectionToStratifiedTileMeters(*hotSlot.tilePointer, unitDirection, localMeters, blendWeight) ||
             blendWeight <= 1.0e-6) {
             continue;
         }
         std::size_t insertSlot = overlap.tileCount;
         if (insertSlot < maximumOverlappingStratifiedTiles) {
             ++overlap.tileCount;
-        } else if (!ranksBefore(blendWeight, slot.key, weights[maximumOverlappingStratifiedTiles - 1U],
+        } else if (!ranksBefore(blendWeight, hotSlot.key, weights[maximumOverlappingStratifiedTiles - 1U],
                                 overlap.tiles[maximumOverlappingStratifiedTiles - 1U]->key)) {
             continue;
         } else {
             insertSlot = maximumOverlappingStratifiedTiles - 1U;
         }
         for (; insertSlot > 0U &&
-               ranksBefore(blendWeight, slot.key, weights[insertSlot - 1U], overlap.tiles[insertSlot - 1U]->key);
+               ranksBefore(blendWeight, hotSlot.key, weights[insertSlot - 1U], overlap.tiles[insertSlot - 1U]->key);
              --insertSlot) {
             overlap.tiles[insertSlot] = overlap.tiles[insertSlot - 1U];
             weights[insertSlot] = weights[insertSlot - 1U];
         }
-        overlap.tiles[insertSlot] = slot.tile;
+        overlap.tiles[insertSlot] = residentSlots_.coldAtDenseIndex(denseIndex).tile;
         weights[insertSlot] = blendWeight;
     }
     return overlap;
@@ -81,11 +85,14 @@ bool StratifiedMatterVolumeTileCache::hasExplicitResidentTileCoveringDirection(c
         return false;
     }
     const std::lock_guard lock{mutex_};
-    for (const CacheSlot& slot : residentSlots_.values()) {
+    for (const ResidentTileSlotHot& hotSlot : residentSlots_.hotSpan()) {
+        if (hotSlot.tilePointer == nullptr || !hotSlot.active ||
+            hotSlot.key.cubeFaceIndex != explicitStratifiedTileCubeFaceIndex) {
+            continue;
+        }
         glm::dvec2 localMeters{0.0, 0.0};
         double blendWeight = 0.0;
-        if (slot.tile && slot.tile->active && slot.tile->key.cubeFaceIndex == explicitStratifiedTileCubeFaceIndex &&
-            projectDirectionToStratifiedTileMeters(*slot.tile, unitDirection, localMeters, blendWeight)) {
+        if (projectDirectionToStratifiedTileMeters(*hotSlot.tilePointer, unitDirection, localMeters, blendWeight)) {
             return true;
         }
     }
@@ -101,11 +108,13 @@ std::vector<std::shared_ptr<const StratifiedMatterVolumeTile>> StratifiedMatterV
         return overlapping;
     }
     const std::lock_guard lock{mutex_};
-    for (const CacheSlot& slot : residentSlots_.values()) {
-        if (slot.tile && slot.tile->active &&
-            chartBoundsOverlapStratifiedTile(*slot.tile, chartEast, chartUp, chartSouth, radiusMeters,
+    const std::span<const ResidentTileSlotHot> hotSlots = residentSlots_.hotSpan();
+    for (std::size_t denseIndex = 0U; denseIndex < hotSlots.size(); ++denseIndex) {
+        const ResidentTileSlotHot& hotSlot = hotSlots[denseIndex];
+        if (hotSlot.tilePointer != nullptr && hotSlot.active &&
+            chartBoundsOverlapStratifiedTile(*hotSlot.tilePointer, chartEast, chartUp, chartSouth, radiusMeters,
                                              minimumChartMeters, maximumChartMeters)) {
-            overlapping.push_back(slot.tile);
+            overlapping.push_back(residentSlots_.coldAtDenseIndex(denseIndex).tile);
         }
     }
     return overlapping;
@@ -140,8 +149,9 @@ bool StratifiedMatterVolumeTileCache::isResidentTileSnapshotCurrent(
     }
     const std::lock_guard lock{mutex_};
     const auto iterator = indexMap_.find(tileKey);
-    const CacheSlot* slot = iterator != indexMap_.end() ? residentSlots_.find(iterator->second) : nullptr;
-    return slot != nullptr && slot->tile.get() == expectedSnapshot;
+    const ResidentTileSlotHot* hotSlot =
+        iterator != indexMap_.end() ? residentSlots_.findHot(iterator->second) : nullptr;
+    return hotSlot != nullptr && hotSlot->tilePointer == expectedSnapshot;
 }
 
 bool StratifiedMatterVolumeTileCache::hasAnyResidentActiveTile() const noexcept {
@@ -166,13 +176,14 @@ std::uint64_t StratifiedMatterVolumeTileCache::queryTileLastAdvancedQuantum(
     const StratifiedMatterVolumeTileKey& tileKey) const noexcept {
     const std::lock_guard lock{mutex_};
     if (const auto iterator = indexMap_.find(tileKey); iterator != indexMap_.end()) {
-        if (const CacheSlot* slot = residentSlots_.find(iterator->second); slot != nullptr) {
-            return slot->lastAdvancedQuantumIndex;
+        if (const ResidentTileSlotCold* coldSlot = residentSlots_.findCold(iterator->second); coldSlot != nullptr) {
+            return coldSlot->lastAdvancedQuantumIndex;
         }
     }
     if (const auto archivedIterator = archivedMutatedMap_.find(tileKey);
         archivedIterator != archivedMutatedMap_.end()) {
-        if (const ArchivedStratifiedMatterVolumeTile* archived = archivedMutatedSlots_.find(archivedIterator->second);
+        if (const ArchivedStratifiedMatterVolumeTile* archived =
+                archivedMutatedSlots_.findCold(archivedIterator->second);
             archived != nullptr) {
             return archived->lastAdvancedQuantumIndex;
         }
@@ -184,13 +195,14 @@ double StratifiedMatterVolumeTileCache::queryTileLastAdvancedPhysicalSeconds(
     const StratifiedMatterVolumeTileKey& tileKey) const noexcept {
     const std::lock_guard lock{mutex_};
     if (const auto iterator = indexMap_.find(tileKey); iterator != indexMap_.end()) {
-        if (const CacheSlot* slot = residentSlots_.find(iterator->second); slot != nullptr) {
-            return slot->lastAdvancedPhysicalSeconds;
+        if (const ResidentTileSlotCold* coldSlot = residentSlots_.findCold(iterator->second); coldSlot != nullptr) {
+            return coldSlot->lastAdvancedPhysicalSeconds;
         }
     }
     if (const auto archivedIterator = archivedMutatedMap_.find(tileKey);
         archivedIterator != archivedMutatedMap_.end()) {
-        if (const ArchivedStratifiedMatterVolumeTile* archived = archivedMutatedSlots_.find(archivedIterator->second);
+        if (const ArchivedStratifiedMatterVolumeTile* archived =
+                archivedMutatedSlots_.findCold(archivedIterator->second);
             archived != nullptr) {
             return archived->lastAdvancedPhysicalSeconds;
         }
@@ -215,14 +227,15 @@ double StratifiedMatterVolumeTileCache::computeChartBoundsVerticalExpansionMeter
     }
     const std::lock_guard lock{mutex_};
     double expansionMeters = 0.0;
-    for (const CacheSlot& slot : residentSlots_.values()) {
-        if (!slot.tile || !slot.tile->active ||
-            !chartBoundsOverlapStratifiedTile(*slot.tile, chartEast, chartUp, chartSouth, radiusMeters,
+    for (const ResidentTileSlotHot& hotSlot : residentSlots_.hotSpan()) {
+        if (hotSlot.tilePointer == nullptr || !hotSlot.active ||
+            !chartBoundsOverlapStratifiedTile(*hotSlot.tilePointer, chartEast, chartUp, chartSouth, radiusMeters,
                                               minimumChartMeters, maximumChartMeters)) {
             continue;
         }
-        const double downwardExtent = std::max(0.0, referenceMinimumBedMeters - slot.tile->minimumElevationMeters);
-        const double upwardExtent = std::max(0.0, slot.tile->maximumElevationMeters - referenceMaximumBedMeters);
+        const double downwardExtent =
+            std::max(0.0, referenceMinimumBedMeters - hotSlot.tilePointer->minimumElevationMeters);
+        const double upwardExtent = std::max(0.0, hotSlot.maximumElevationMeters - referenceMaximumBedMeters);
         expansionMeters = std::max({expansionMeters, downwardExtent + 2.0, upwardExtent + 2.0});
     }
     return expansionMeters;

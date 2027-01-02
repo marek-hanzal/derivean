@@ -1,5 +1,6 @@
-// Cohesive single-flight generational LRU tile cache store (294 lines): coordinates shared-lock batch reads, pinned
-// slow-path tile solves, epoch-filtered LRU eviction, and active-tile statistics for one TileData tier.
+// Cohesive single-flight generational hot/cold split LRU tile cache store (317 lines): coordinates shared-lock batch
+// reads, pinned slow-path tile solves, epoch-filtered hot-only LRU eviction, and active-tile statistics for one
+// TileData tier.
 #pragma once
 
 #include "concurrency/constant/ConcurrencyConstants.hpp"
@@ -10,7 +11,7 @@
 #include "regional-landscape/schema/RegionalLandscapeTileKey.hpp"
 #include "regional-landscape/service/InternalSingleFlightTileStoreHelpers.hpp"
 #include "regional-landscape/service/RegionalLandscapeCache.hpp"
-#include "slot-map/schema/LeastRecentlyUsedSlotMap.hpp"
+#include "slot-map/schema/LeastRecentlyUsedSplitSlotMap.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,11 +29,25 @@
 
 namespace derivean::engine::regionalLandscape::detail {
 
-// Thread-safe single-flight LRU tile store backed by contiguous generational SlotMaps instead of std::list +
-// std::shared_ptr control blocks: steady-state multi-threaded batch sampling runs under one shared_lock with zero
-// atomic refcount traffic, zero heap node allocations, and pin-safe eviction immune to dangling pointers.
+// Thread-safe single-flight LRU tile store backed by a contiguous hot/cold split generational SlotMap:
+// - 16-byte hot entries (tileKey + activePinCount) keep eviction scans and pin bookkeeping strictly in L1 cache;
+// - heavy TileData payloads and solve provenance live in a parallel cold array indexed by the exact same SlotHandle;
+// - steady-state multi-threaded batch sampling runs under one shared_lock with zero atomic refcount traffic.
 template <typename TileData> class SingleFlightLruTileStore {
   public:
+    struct ActiveTileHotEntry {
+        RegionalLandscapeTileKey tileKey{};
+        std::uint32_t activePinCount = 0U;
+    };
+
+    struct ActiveTileColdEntry {
+        TileData tileData{};
+        double lastSolveMilliseconds = 0.0;
+        std::uint64_t publishSequence = 0U;
+    };
+
+    static_assert(sizeof(ActiveTileHotEntry) == 16U);
+
     SingleFlightLruTileStore(std::size_t maximumActiveTiles, TileData uniformZeroPrototype)
         : maximumActiveTiles_(std::max<std::size_t>(maximumActiveTiles, 1U)),
           uniformZeroTile_(std::move(uniformZeroPrototype)) {
@@ -81,8 +96,8 @@ template <typename TileData> class SingleFlightLruTileStore {
         std::shared_lock<std::shared_mutex> sharedLock(cacheMutex_);
         for (std::uint32_t entryIndex = 0U; entryIndex < blendSet.count; ++entryIndex) {
             const ActiveTileHandle handle = resolvedHandles[entryIndex];
-            const ActiveTileEntry* entry = handle.isValid() ? activeTiles_.find(handle) : nullptr;
-            tilePointers[entryIndex] = entry != nullptr ? &entry->tileData : &uniformZeroTile_;
+            const ActiveTileColdEntry* coldEntry = handle.isValid() ? activeTiles_.findCold(handle) : nullptr;
+            tilePointers[entryIndex] = coldEntry != nullptr ? &coldEntry->tileData : &uniformZeroTile_;
         }
         return combineTiles(tilePointers);
     }
@@ -100,12 +115,6 @@ template <typename TileData> class SingleFlightLruTileStore {
     using ActiveTileHandle = slotMap::SlotHandle<ActiveTileTag>;
     using InFlightRegistry = SingleFlightSolveRegistry<ActiveTileHandle>;
 
-    struct ActiveTileEntry {
-        RegionalLandscapeTileKey tileKey{};
-        TileData tileData{};
-        std::uint32_t activePinCount = 0U;
-    };
-
     void touchSlotEpochRelaxed(std::uint32_t slotIndex, std::uint64_t currentEpoch) const noexcept {
         std::atomic_ref<std::uint64_t> epochReference(slotTouchEpochs_[slotIndex].value);
         if (epochReference.load(std::memory_order_relaxed) != currentEpoch) {
@@ -121,12 +130,12 @@ template <typename TileData> class SingleFlightLruTileStore {
             const RegionalLandscapeTileKey& tileKey = blendSet.entries[entryIndex].tileKey;
             if (const auto activeIterator = activeHandleByKey_.find(tileKey);
                 activeIterator != activeHandleByKey_.end()) {
-                const ActiveTileEntry* entry = activeTiles_.find(activeIterator->second);
-                if (entry == nullptr) {
+                const ActiveTileColdEntry* coldEntry = activeTiles_.findCold(activeIterator->second);
+                if (coldEntry == nullptr) {
                     return false;
                 }
                 touchSlotEpochRelaxed(activeIterator->second.slotIndex, currentEpoch);
-                tilePointersOut[entryIndex] = &entry->tileData;
+                tilePointersOut[entryIndex] = &coldEntry->tileData;
                 continue;
             }
             if (uniformZeroKeys_.contains(tileKey)) {
@@ -142,9 +151,9 @@ template <typename TileData> class SingleFlightLruTileStore {
         while (activeTiles_.size() > maximumActiveTiles_) {
             ActiveTileHandle victimHandle{};
             std::uint64_t oldestTouchEpoch = std::numeric_limits<std::uint64_t>::max();
-            activeTiles_.forEachFromLeastRecentlyUsed(
-                [&](ActiveTileHandle candidateHandle, const ActiveTileEntry& candidateEntry) noexcept {
-                    if (candidateEntry.activePinCount > 0U) {
+            activeTiles_.forEachHotFromLeastRecentlyUsed(
+                [&](ActiveTileHandle candidateHandle, const ActiveTileHotEntry& candidateHotEntry) noexcept {
+                    if (candidateHotEntry.activePinCount > 0U) {
                         return;
                     }
                     const std::uint64_t candidateEpoch =
@@ -158,8 +167,9 @@ template <typename TileData> class SingleFlightLruTileStore {
             if (!victimHandle.isValid()) {
                 break;
             }
-            if (const ActiveTileEntry* victimEntry = activeTiles_.find(victimHandle); victimEntry != nullptr) {
-                activeHandleByKey_.erase(victimEntry->tileKey);
+            if (const ActiveTileHotEntry* victimHotEntry = activeTiles_.findHot(victimHandle);
+                victimHotEntry != nullptr) {
+                activeHandleByKey_.erase(victimHotEntry->tileKey);
             }
             static_cast<void>(activeTiles_.erase(victimHandle));
         }
@@ -169,8 +179,9 @@ template <typename TileData> class SingleFlightLruTileStore {
     void unpinBatchHandles(std::span<const ActiveTileHandle> handles) const noexcept {
         std::unique_lock<std::shared_mutex> uniqueLock(cacheMutex_);
         for (const ActiveTileHandle handle : handles) {
-            if (ActiveTileEntry* entry = activeTiles_.find(handle); entry != nullptr && entry->activePinCount > 0U) {
-                --entry->activePinCount;
+            if (ActiveTileHotEntry* hotEntry = activeTiles_.findHot(handle);
+                hotEntry != nullptr && hotEntry->activePinCount > 0U) {
+                --hotEntry->activePinCount;
             }
         }
         if (activeTiles_.size() > maximumActiveTiles_) {
@@ -182,21 +193,31 @@ template <typename TileData> class SingleFlightLruTileStore {
                                                                  TileData&& solvedTile, double solveMilliseconds,
                                                                  std::uint32_t totalPinReferences) const {
         const std::uint64_t nextEpoch = accessEpoch_.fetch_add(1U, std::memory_order_relaxed) + 1U;
+        const std::uint64_t nextPublishSequence = ++publishSequenceCounter_;
         ActiveTileHandle publishedHandle{};
         if (const auto existing = activeHandleByKey_.find(tileKey); existing != activeHandleByKey_.end()) {
             publishedHandle = existing->second;
-            if (ActiveTileEntry* existingEntry = activeTiles_.find(publishedHandle); existingEntry != nullptr) {
-                existingEntry->tileData = std::move(solvedTile);
-                existingEntry->activePinCount += totalPinReferences;
+            ActiveTileHotEntry* existingHot = activeTiles_.findHot(publishedHandle);
+            ActiveTileColdEntry* existingCold = activeTiles_.findCold(publishedHandle);
+            if (existingHot != nullptr && existingCold != nullptr) {
+                existingHot->activePinCount += totalPinReferences;
+                existingCold->tileData = std::move(solvedTile);
+                existingCold->lastSolveMilliseconds = solveMilliseconds;
+                existingCold->publishSequence = nextPublishSequence;
                 static_cast<void>(activeTiles_.touchMostRecentlyUsed(publishedHandle));
                 touchSlotEpochRelaxed(publishedHandle.slotIndex, nextEpoch);
             }
         } else {
-            publishedHandle = activeTiles_.emplaceMostRecentlyUsed(ActiveTileEntry{
-                .tileKey = tileKey,
-                .tileData = std::move(solvedTile),
-                .activePinCount = totalPinReferences,
-            });
+            publishedHandle = activeTiles_.emplaceMostRecentlyUsed(
+                ActiveTileHotEntry{
+                    .tileKey = tileKey,
+                    .activePinCount = totalPinReferences,
+                },
+                ActiveTileColdEntry{
+                    .tileData = std::move(solvedTile),
+                    .lastSolveMilliseconds = solveMilliseconds,
+                    .publishSequence = nextPublishSequence,
+                });
             try {
                 if (slotTouchEpochs_.size() < activeTiles_.slotCount()) {
                     slotTouchEpochs_.resize(activeTiles_.slotCount(),
@@ -224,10 +245,10 @@ template <typename TileData> class SingleFlightLruTileStore {
             if (const auto activeIterator = activeHandleByKey_.find(tileKey);
                 activeIterator != activeHandleByKey_.end()) {
                 const ActiveTileHandle handle = activeIterator->second;
-                if (ActiveTileEntry* entry = activeTiles_.find(handle); entry != nullptr) {
+                if (ActiveTileHotEntry* hotEntry = activeTiles_.findHot(handle); hotEntry != nullptr) {
                     static_cast<void>(activeTiles_.touchMostRecentlyUsed(handle));
                     touchSlotEpochRelaxed(handle.slotIndex, accessEpoch_.load(std::memory_order_relaxed));
-                    ++entry->activePinCount;
+                    ++hotEntry->activePinCount;
                     ++statistics_.cacheHits;
                     return handle;
                 }
@@ -280,12 +301,14 @@ template <typename TileData> class SingleFlightLruTileStore {
     std::size_t maximumActiveTiles_ = 1U;
     TileData uniformZeroTile_{};
     alignas(concurrency::cacheLineAlignmentBytes) mutable std::shared_mutex cacheMutex_;
-    mutable slotMap::LeastRecentlyUsedSlotMap<ActiveTileEntry, ActiveTileTag> activeTiles_{};
+    mutable slotMap::LeastRecentlyUsedSplitSlotMap<ActiveTileHotEntry, ActiveTileColdEntry, ActiveTileTag>
+        activeTiles_{};
     mutable std::vector<concurrency::CacheLineAlignedSlot<std::uint64_t>> slotTouchEpochs_{};
     mutable std::unordered_map<RegionalLandscapeTileKey, ActiveTileHandle, RegionalLandscapeTileKeyHash>
         activeHandleByKey_{};
     mutable UniformZeroTileKeyCache uniformZeroKeys_{};
     mutable InFlightRegistry inFlightRegistry_{};
+    mutable std::uint64_t publishSequenceCounter_ = 0U;
     alignas(concurrency::cacheLineAlignmentBytes) mutable std::atomic<std::uint64_t> accessEpoch_{1U};
     alignas(concurrency::cacheLineAlignmentBytes) mutable concurrency::CacheLineStripedCounter<> fastPathCacheHits_{};
     alignas(concurrency::cacheLineAlignmentBytes) mutable RegionalLandscapeCacheStatistics statistics_{};

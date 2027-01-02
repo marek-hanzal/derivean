@@ -1,4 +1,4 @@
-// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (300 lines): coordinates chart re-anchor reprojection,
+// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (301 lines): coordinates chart re-anchor reprojection,
 // progressive/full ring dirty scheduling, live-flow patching, and GPU span emission.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
@@ -58,7 +58,8 @@ void resetColumnContextClipmap(ColumnContextClipmapState& clipmapState) {
     clipmapState.recipeInternTable.fill(OpenAddressedInternSlot{});
     clipmapState.gpuStratigraphyRecords.clear();
     clipmapState.stratigraphyInternTable.fill(OpenAddressedInternSlot{});
-    clipmapState.cachedVoronoiStratigraphy.clear();
+    clipmapState.cachedVoronoiStratigraphyHot.clear();
+    clipmapState.cachedVoronoiStratigraphyCold.clear();
     clipmapState.cachedColumnInternedStratigraphyIndex.clear();
     clipmapState.cachedStratigraphyPlanetSeed = 0U;
     clipmapState.cachedStratigraphyBaseRevision = 0U;

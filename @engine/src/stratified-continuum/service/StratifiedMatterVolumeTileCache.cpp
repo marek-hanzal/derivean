@@ -1,5 +1,6 @@
-// Cohesive StratifiedMatterVolumeTileCache mutation and LRU residence management (272 lines): coordinates
-// mutex-protected slot replacement, clean-first eviction, copy-on-write mutation publication, and invalidation.
+// Cohesive StratifiedMatterVolumeTileCache mutation and LRU residence management (298 lines): coordinates
+// mutex-protected hot/cold split slot replacement, clean-first eviction, copy-on-write mutation publication, and
+// invalidation.
 #include "stratified-continuum/service/StratifiedMatterVolumeTileCache.hpp"
 
 #include "stratified-continuum/fn/EvaluateStratifiedMatterVolumeTile.hpp"
@@ -10,6 +11,20 @@
 #include <utility>
 
 namespace derivean::engine::stratifiedContinuum {
+namespace {
+
+[[nodiscard]] StratifiedMatterVolumeTileCache::ResidentTileSlotHot makeResidentTileSlotHot(
+    const StratifiedMatterVolumeTile& tile) noexcept {
+    return StratifiedMatterVolumeTileCache::ResidentTileSlotHot{
+        .tilePointer = &tile,
+        .maximumElevationMeters = tile.maximumElevationMeters,
+        .key = tile.key,
+        .active = tile.active,
+        .hasLiveMutation = tile.hasLiveMutation,
+    };
+}
+
+} // namespace
 
 StratifiedMatterVolumeTileCache::StratifiedMatterVolumeTileCache(std::size_t maximumResidentTiles,
                                                                  double defaultTileEdgeMeters,
@@ -27,10 +42,10 @@ StratifiedMatterVolumeTileCache::StratifiedMatterVolumeTileCache(std::size_t max
 void StratifiedMatterVolumeTileCache::refreshAggregateBoundsLocked() noexcept {
     bool anyActive = false;
     double maximumMeters = -std::numeric_limits<double>::infinity();
-    for (const CacheSlot& slot : residentSlots_.values()) {
-        if (slot.tile && slot.tile->active) {
+    for (const ResidentTileSlotHot& hotSlot : residentSlots_.hotSpan()) {
+        if (hotSlot.tilePointer != nullptr && hotSlot.active) {
             anyActive = true;
-            maximumMeters = std::max(maximumMeters, slot.tile->maximumElevationMeters);
+            maximumMeters = std::max(maximumMeters, hotSlot.maximumElevationMeters);
         }
     }
     hasActiveTile_.store(anyActive, std::memory_order_release);
@@ -50,14 +65,17 @@ bool StratifiedMatterVolumeTileCache::storeTileLocked(
     }
     if (const auto iterator = indexMap_.find(key); iterator != indexMap_.end()) {
         const ResidentTileHandle existingHandle = iterator->second;
-        if (CacheSlot* existingSlot = residentSlots_.find(existingHandle); existingSlot != nullptr) {
-            const bool displacedActiveTile = existingSlot->tile && existingSlot->tile->active;
+        ResidentTileSlotHot* existingHot = residentSlots_.findHot(existingHandle);
+        ResidentTileSlotCold* existingCold = residentSlots_.findCold(existingHandle);
+        if (existingHot != nullptr && existingCold != nullptr) {
+            const bool displacedActiveTile = existingHot->tilePointer != nullptr && existingHot->active;
             if (displacedActiveTile && displacedActiveTilesOut != nullptr) {
-                displacedActiveTilesOut->push_back(existingSlot->tile);
+                displacedActiveTilesOut->push_back(existingCold->tile);
             }
-            existingSlot->lastAdvancedPhysicalSeconds = tile->lastAdvancedPhysicalSeconds;
-            existingSlot->lastAdvancedQuantumIndex = tile->lastAdvancedQuantumIndex;
-            existingSlot->tile = std::move(tile);
+            *existingHot = makeResidentTileSlotHot(*tile);
+            existingCold->lastAdvancedPhysicalSeconds = tile->lastAdvancedPhysicalSeconds;
+            existingCold->lastAdvancedQuantumIndex = tile->lastAdvancedQuantumIndex;
+            existingCold->tile = std::move(tile);
             static_cast<void>(residentSlots_.touchMostRecentlyUsed(existingHandle));
             refreshAggregateBoundsLocked();
             return displacedActiveTile;
@@ -65,43 +83,45 @@ bool StratifiedMatterVolumeTileCache::storeTileLocked(
         indexMap_.erase(iterator);
     }
 
-    const auto isCleanEvictableSlot = [](const CacheSlot& slot) noexcept {
-        return !slot.tile || !slot.tile->hasLiveMutation;
+    const auto isCleanEvictableSlot = [](const ResidentTileSlotHot& hotSlot) noexcept {
+        return hotSlot.tilePointer == nullptr || !hotSlot.hasLiveMutation;
     };
     bool evictedActiveTile = false;
     // Evict least-recently-used clean tiles first so resident live-mutated tiles stay warm; when resident
     // capacity is saturated solely with mutated tiles, spill the oldest mutated tile into the compact archive.
     while (residentSlots_.size() >= maximumResidentTiles_ && !residentSlots_.empty()) {
-        ResidentTileHandle victimHandle = residentSlots_.findLeastRecentlyUsedHandleMatching(isCleanEvictableSlot);
+        ResidentTileHandle victimHandle = residentSlots_.findLeastRecentlyUsedHandleMatchingHot(isCleanEvictableSlot);
         if (!victimHandle.isValid()) {
             victimHandle = residentSlots_.leastRecentlyUsedHandle();
         }
-        const CacheSlot* victimSlot = residentSlots_.find(victimHandle);
-        if (victimSlot == nullptr) {
+        const ResidentTileSlotHot* victimHot = residentSlots_.findHot(victimHandle);
+        const ResidentTileSlotCold* victimCold = residentSlots_.findCold(victimHandle);
+        if (victimHot == nullptr || victimCold == nullptr) {
             break;
         }
-        const StratifiedMatterVolumeTileKey victimKey = victimSlot->key;
-        if (victimSlot->tile && victimSlot->tile->active) {
+        const StratifiedMatterVolumeTileKey victimKey = victimHot->key;
+        if (victimHot->tilePointer != nullptr && victimHot->active) {
             evictedActiveTile = true;
             if (displacedActiveTilesOut != nullptr) {
-                displacedActiveTilesOut->push_back(victimSlot->tile);
+                displacedActiveTilesOut->push_back(victimCold->tile);
             }
         }
-        if (victimSlot->tile && victimSlot->tile->hasLiveMutation) {
-            archiveMutatedSlotLocked(*victimSlot);
+        if (victimHot->tilePointer != nullptr && victimHot->hasLiveMutation) {
+            archiveMutatedSlotLocked(*victimCold);
         }
         indexMap_.erase(victimKey);
         static_cast<void>(residentSlots_.erase(victimHandle));
     }
 
+    const ResidentTileSlotHot insertedHot = makeResidentTileSlotHot(*tile);
     const double lastAdvancedPhysicalSeconds = tile->lastAdvancedPhysicalSeconds;
     const std::uint64_t lastAdvancedQuantumIndex = tile->lastAdvancedQuantumIndex;
-    const ResidentTileHandle insertedHandle = residentSlots_.emplaceMostRecentlyUsed(CacheSlot{
-        .key = key,
-        .tile = std::move(tile),
-        .lastAdvancedPhysicalSeconds = lastAdvancedPhysicalSeconds,
-        .lastAdvancedQuantumIndex = lastAdvancedQuantumIndex,
-    });
+    const ResidentTileHandle insertedHandle = residentSlots_.emplaceMostRecentlyUsed(
+        insertedHot, ResidentTileSlotCold{
+                         .tile = std::move(tile),
+                         .lastAdvancedPhysicalSeconds = lastAdvancedPhysicalSeconds,
+                         .lastAdvancedQuantumIndex = lastAdvancedQuantumIndex,
+                     });
     try {
         indexMap_.emplace(key, insertedHandle);
     } catch (...) {
@@ -125,9 +145,10 @@ std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCach
     {
         const std::lock_guard lock{mutex_};
         if (const auto iterator = indexMap_.find(key); iterator != indexMap_.end()) {
-            if (const CacheSlot* residentSlot = residentSlots_.find(iterator->second); residentSlot != nullptr) {
+            if (const ResidentTileSlotCold* residentCold = residentSlots_.findCold(iterator->second);
+                residentCold != nullptr) {
                 static_cast<void>(residentSlots_.touchMostRecentlyUsed(iterator->second));
-                return residentSlot->tile;
+                return residentCold->tile;
             }
         }
         if (auto restored = restoreArchivedTileAndRecordMutationLocked(key)) {
@@ -138,8 +159,9 @@ std::shared_ptr<const StratifiedMatterVolumeTile> StratifiedMatterVolumeTileCach
     {
         const std::lock_guard lock{mutex_};
         if (const auto iterator = indexMap_.find(key); iterator != indexMap_.end()) {
-            if (const CacheSlot* residentSlot = residentSlots_.find(iterator->second); residentSlot != nullptr) {
-                return residentSlot->tile;
+            if (const ResidentTileSlotCold* residentCold = residentSlots_.findCold(iterator->second);
+                residentCold != nullptr) {
+                return residentCold->tile;
             }
         }
         if (auto restored = restoreArchivedTileAndRecordMutationLocked(key)) {
@@ -187,23 +209,25 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTile(
 void StratifiedMatterVolumeTileCache::publishMutatedTileLocked(ResidentTileHandle slotHandle,
                                                                std::shared_ptr<StratifiedMatterVolumeTile> updatedTile,
                                                                const StratifiedTileDirtyBounds& dirtyBounds) {
-    CacheSlot* slot = residentSlots_.find(slotHandle);
-    if (slot == nullptr) {
+    ResidentTileSlotHot* hotSlot = residentSlots_.findHot(slotHandle);
+    ResidentTileSlotCold* coldSlot = residentSlots_.findCold(slotHandle);
+    if (hotSlot == nullptr || coldSlot == nullptr || !updatedTile) {
         return;
     }
-    slot->lastAdvancedPhysicalSeconds = updatedTile->lastAdvancedPhysicalSeconds;
-    slot->lastAdvancedQuantumIndex = updatedTile->lastAdvancedQuantumIndex;
-    slot->tile = std::move(updatedTile);
+    *hotSlot = makeResidentTileSlotHot(*updatedTile);
+    coldSlot->lastAdvancedPhysicalSeconds = updatedTile->lastAdvancedPhysicalSeconds;
+    coldSlot->lastAdvancedQuantumIndex = updatedTile->lastAdvancedQuantumIndex;
+    coldSlot->tile = std::move(updatedTile);
     static_cast<void>(residentSlots_.touchMostRecentlyUsed(slotHandle));
     refreshAggregateBoundsLocked();
     if (dirtyBounds.hasVisualOrCollisionChange) {
         const std::uint64_t nextRevision = mutationRevision_.load(std::memory_order_relaxed) + 1U;
         if (dirtyBounds.fullTileDirty) {
             mutationFootprintHistory_.recordLocalizedFootprint(
-                buildFullStratifiedTileMutationFootprint(*slot->tile, nextRevision));
+                buildFullStratifiedTileMutationFootprint(*coldSlot->tile, nextRevision));
         } else {
             mutationFootprintHistory_.recordLocalizedFootprint(
-                buildStratifiedTileMutationFootprint(*slot->tile, dirtyBounds, nextRevision));
+                buildStratifiedTileMutationFootprint(*coldSlot->tile, dirtyBounds, nextRevision));
         }
         mutationRevision_.store(nextRevision, std::memory_order_release);
     }
@@ -222,13 +246,14 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTileWithDirtyBounds(
         {
             const std::lock_guard lock{mutex_};
             const auto iterator = indexMap_.find(tileKey);
-            const CacheSlot* slot = iterator != indexMap_.end() ? residentSlots_.find(iterator->second) : nullptr;
-            if (slot == nullptr || !slot->tile) {
+            const ResidentTileSlotCold* coldSlot =
+                iterator != indexMap_.end() ? residentSlots_.findCold(iterator->second) : nullptr;
+            if (coldSlot == nullptr || !coldSlot->tile) {
                 return false;
             }
-            snapshotTile = slot->tile;
-            slotLastAdvancedPhysicalSeconds = slot->lastAdvancedPhysicalSeconds;
-            slotLastAdvancedQuantumIndex = slot->lastAdvancedQuantumIndex;
+            snapshotTile = coldSlot->tile;
+            slotLastAdvancedPhysicalSeconds = coldSlot->lastAdvancedPhysicalSeconds;
+            slotLastAdvancedQuantumIndex = coldSlot->lastAdvancedQuantumIndex;
         }
         // Copy-on-write snapshot mutated outside mutex_ so concurrent rendering and collision readers never stall.
         auto updatedTile = std::make_shared<StratifiedMatterVolumeTile>(*snapshotTile);
@@ -244,11 +269,12 @@ bool StratifiedMatterVolumeTileCache::mutateResidentTileWithDirtyBounds(
         {
             const std::lock_guard lock{mutex_};
             const auto iterator = indexMap_.find(tileKey);
-            const CacheSlot* slot = iterator != indexMap_.end() ? residentSlots_.find(iterator->second) : nullptr;
-            if (slot == nullptr || !slot->tile) {
+            const ResidentTileSlotHot* hotSlot =
+                iterator != indexMap_.end() ? residentSlots_.findHot(iterator->second) : nullptr;
+            if (hotSlot == nullptr || hotSlot->tilePointer == nullptr) {
                 return false;
             }
-            if (slot->tile != snapshotTile) {
+            if (hotSlot->tilePointer != snapshotTile.get()) {
                 continue;
             }
             publishMutatedTileLocked(iterator->second, std::move(updatedTile), dirtyBounds);

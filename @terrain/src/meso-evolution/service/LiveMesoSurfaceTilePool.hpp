@@ -1,7 +1,10 @@
 #pragma once
 
 #include "async-readback/schema/AsyncGpuReadbackRingTelemetry.hpp"
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
+#include "meso-evolution/schema/LiveMesoCachedTileSlotCold.hpp"
+#include "meso-evolution/schema/LiveMesoCachedTileSlotHot.hpp"
 #include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "meso-evolution/schema/MesoEvolutionRecipe.hpp"
 #include "meso-evolution/schema/PlanetaryMesoSeedGrid.hpp"
@@ -68,8 +71,8 @@ class LiveMesoSurfaceTilePool final {
     [[nodiscard]] LiveMesoSurfaceTilePoolBindings bindings() const noexcept;
 
     [[nodiscard]] bool hasInFlightReadbacks() const noexcept {
-        for (const AsyncReadbackRingSlot& ringSlot : readbackRingSlots_) {
-            if (ringSlot.inFlight) {
+        for (const AsyncReadbackRingSlotHot& ringHotSlot : readbackRingHotSlots_) {
+            if (ringHotSlot.inFlight) {
                 return true;
             }
         }
@@ -87,8 +90,8 @@ class LiveMesoSurfaceTilePool final {
         if (pendingTileCount_ > 0U || hasInFlightReadbacks()) {
             return true;
         }
-        for (const CachedTileSlot& slot : slots_) {
-            if (slot.valid && (slot.pendingDownload || slot.bakedInCurrentUnsubmittedFrame)) {
+        for (const LiveMesoCachedTileSlotHot& hotSlot : hotSlots_) {
+            if (hotSlot.valid && (hotSlot.pendingDownload || hotSlot.bakedInCurrentUnsubmittedFrame)) {
                 return true;
             }
         }
@@ -118,46 +121,32 @@ class LiveMesoSurfaceTilePool final {
     [[nodiscard]] engine::surfaceInspection::LiveMesoInspectionSampler makeInspectionSampler() const noexcept;
 
   private:
-    struct CachedTileSlot {
-        PlanetaryMesoTileKey tileKey{};
-        MesoEvolutionRecipe compiledRecipe{};
-        std::uint64_t lastUsedFrame = 0U;
-        std::uint64_t activeGeneration = 0U;
-        SDL_GPUBuffer* readbackGpuBuffer = nullptr;
-        // Per 64x64 cell conservative envelope stored in hybrid 8x8 Morton-tiled layout (8x8 macro-tiles in 2D Morton
-        // order, stride-1 linear intra-tile rows) for L1/L2 locality across 2x2 bilinear queries and rectangular brick
-        // envelope scans: x = minimumDeltaMeters, y = centerDeltaMeters, z = maximumDeltaMeters,
-        // w = centerSignedElevationMeters.
-        std::array<glm::vec4, liveMesoReadbackDimension * liveMesoReadbackDimension> cpuElevationEnvelope64x64{};
-        bool valid = false;
-        bool hasCompiledRecipe = false;
-        bool hasSubaerialEvolution = false;
-        bool hasCpuElevation = false;
-        bool hasGpuReadback = false;
-        bool bakedInCurrentUnsubmittedFrame = false;
-        bool pendingDownload = false;
-    };
-
     struct PendingTileReadbackEntry {
         std::uint32_t tileSlotIndex = 0U;
         std::uint64_t expectedGeneration = 0U;
     };
 
-    struct AsyncReadbackRingSlot {
-        SDL_GPUTransferBuffer* downloadTransferBuffer = nullptr;
+    struct AsyncReadbackRingSlotHot {
         SDL_GPUFence* pendingFence = nullptr;
-        std::array<PendingTileReadbackEntry, liveMesoTileSlotCount> entries{};
-        std::uint32_t entryCount = 0U;
         bool inFlight = false;
     };
+
+    struct AsyncReadbackRingSlotCold {
+        SDL_GPUTransferBuffer* downloadTransferBuffer = nullptr;
+        std::array<PendingTileReadbackEntry, liveMesoTileSlotCount> entries{};
+        std::uint32_t entryCount = 0U;
+    };
+
+    static_assert(sizeof(AsyncReadbackRingSlotHot) == 16U);
 
     [[nodiscard]] bool ensurePlanetaryGpuResourcesInitialized() noexcept;
     [[nodiscard]] bool ensureBakeScratchTexturesAllocated();
     void releaseIdleBakeScratchTextures() noexcept;
     void refreshAllocatedGpuBytes() noexcept;
-    void harvestReadbackRingSlot(AsyncReadbackRingSlot& ringSlot) noexcept;
+    void harvestReadbackRingSlot(std::uint32_t ringSlotIndex) noexcept;
     void refreshReadbackInFlightTelemetry() noexcept;
-    void seedCpuElevationCacheFromGrid(CachedTileSlot& slot, const PlanetaryMesoSeedGrid& seedGrid) const noexcept;
+    void seedCpuElevationCacheFromGrid(LiveMesoCachedTileSlotHot& hotSlot, LiveMesoCachedTileSlotCold& coldSlot,
+                                       const PlanetaryMesoSeedGrid& seedGrid) const noexcept;
     [[nodiscard]] bool sampleCpuEnvelopeChannel(double chartEastMeters, double chartSouthMeters, int channelIndex,
                                                 double& valueOut) const noexcept;
     [[nodiscard]] bool uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* commandBuffer, std::uint32_t slotIndex,
@@ -198,8 +187,12 @@ class LiveMesoSurfaceTilePool final {
     SDL_GPUBuffer* dirtyClipmapBitmaskGpuBuffer_ = nullptr;
     SDL_GPUTransferBuffer* dirtyClipmapBitmaskTransferBuffer_ = nullptr;
 
-    std::array<CachedTileSlot, liveMesoTileSlotCount> slots_{};
-    std::array<AsyncReadbackRingSlot, liveMesoAsyncReadbackRingSlotCount> readbackRingSlots_{};
+    // Compact cache-line-aligned hot slot arrays traversed on every frame (224 B + 48 B = 3 cache lines total).
+    alignas(engine::concurrency::cacheLineAlignmentBytes)
+        std::array<LiveMesoCachedTileSlotHot, liveMesoTileSlotCount> hotSlots_{};
+    alignas(engine::concurrency::cacheLineAlignmentBytes)
+        std::array<AsyncReadbackRingSlotHot, liveMesoAsyncReadbackRingSlotCount> readbackRingHotSlots_{};
+
     std::uint32_t nextReadbackRingSlotIndex_ = 0U;
     asyncReadback::AsyncGpuReadbackRingTelemetry readbackTelemetry_{};
     std::array<std::uint32_t, liveMesoTileSlotCount> activeQuadrantSlotIndices_{0xFFFFFFFFU, 0xFFFFFFFFU, 0xFFFFFFFFU,
@@ -224,6 +217,11 @@ class LiveMesoSurfaceTilePool final {
     bool bakeScratchTexturesAllocated_ = false;
     bool active_ = false;
     bool hasActiveChartFrame_ = false;
+
+    // Cold per-tile payloads (264+ KiB recipes, physical summaries, GPU readback buffers, 64x64 envelopes) and cold
+    // async ring transfer metadata kept strictly out-of-line from hot per-frame scans.
+    std::array<LiveMesoCachedTileSlotCold, liveMesoTileSlotCount> coldSlots_{};
+    std::array<AsyncReadbackRingSlotCold, liveMesoAsyncReadbackRingSlotCount> readbackRingColdSlots_{};
 };
 
 } // namespace derivean::terrain::meso_evolution

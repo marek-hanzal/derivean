@@ -94,8 +94,9 @@ int main(int argumentCount, char** argumentValues) try {
     const bool surfaceInspection = !runSurfaceInspection || derivean::engine::test::checkSurfaceInspection();
     const bool causalAttribution =
         !shouldRunSuite("causalAttribution") || derivean::engine::test::checkCausalAttributionAndReliefSharing();
-    const bool regionalLandscape =
-        !shouldRunSuite("regionalLandscape") || derivean::engine::test::runRegionalLandscapeTests();
+    const bool runRegionalLandscape =
+        shouldRunSuite("regionalLandscape") || selectedSuites.contains("regional-landscape");
+    const bool regionalLandscape = !runRegionalLandscape || derivean::engine::test::runRegionalLandscapeTests();
     const bool stratifiedContinuum =
         !shouldRunSuite("stratifiedContinuum") || derivean::engine::test::checkStratifiedContinuum();
     const bool stratifiedDaytimeCoupling =

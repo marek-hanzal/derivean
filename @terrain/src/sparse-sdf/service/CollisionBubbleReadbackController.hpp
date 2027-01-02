@@ -1,8 +1,11 @@
 #pragma once
 
 #include "async-readback/schema/AsyncGpuReadbackRingTelemetry.hpp"
+#include "concurrency/constant/ConcurrencyConstants.hpp"
 #include "predictive-streaming/schema/PredictiveStreamingMotion.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/schema/CollisionBubbleReadbackSlotCold.hpp"
+#include "sparse-sdf/schema/CollisionBubbleReadbackSlotHot.hpp"
 #include "sparse-sdf/schema/CollisionBubbleUniforms.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
@@ -52,8 +55,8 @@ class CollisionBubbleReadbackController final {
     }
 
     [[nodiscard]] bool hasInFlightReadback() const noexcept {
-        for (const ReadbackSlot& slot : slots_) {
-            if (slot.inFlight) {
+        for (const CollisionBubbleReadbackSlotHot& hotSlot : hotSlots_) {
+            if (hotSlot.inFlight) {
                 return true;
             }
         }
@@ -73,27 +76,15 @@ class CollisionBubbleReadbackController final {
   private:
     static constexpr std::size_t slotCount = 3U;
 
-    struct ReadbackSlot {
-        SDL_GPUBuffer* gpuStorageBuffer = nullptr;
-        SDL_GPUTransferBuffer* downloadTransferBuffer = nullptr;
-        SDL_GPUFence* pendingFence = nullptr;
-        glm::vec3 originChartMeters{0.0f, 0.0f, 0.0f};
-        glm::dvec3 chartUp{0.0, 1.0, 0.0};
-        glm::dvec3 chartEast{1.0, 0.0, 0.0};
-        double planetRadiusMeters = 0.0;
-        std::uint64_t revision = 0U;
-        std::uint64_t sourceMatterRevision = 0U;
-        std::uint64_t liveOverlayRevision = 0U;
-        bool inFlight = false;
-    };
-
-    void harvestCompletedSlot(ReadbackSlot& slot) noexcept;
+    void harvestCompletedSlot(std::size_t slotIndex) noexcept;
     void refreshInFlightTelemetry() noexcept;
     [[nodiscard]] bool hasValidInFlightSlot() const noexcept;
 
     SDL_GPUDevice* device_ = nullptr;
     SDL_GPUComputePipeline* evaluateBubblePipeline_ = nullptr;
-    std::array<ReadbackSlot, slotCount> slots_{};
+    // Compact 72-byte hot fence/status ring fitting inside one Apple Silicon 128-byte cache line.
+    alignas(
+        engine::concurrency::cacheLineAlignmentBytes) std::array<CollisionBubbleReadbackSlotHot, slotCount> hotSlots_{};
     std::size_t nextSlotIndex_ = 0U;
     std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> latestField_;
     asyncReadback::AsyncGpuReadbackRingTelemetry telemetry_{};
@@ -114,6 +105,9 @@ class CollisionBubbleReadbackController final {
     std::uint64_t queuedSourceMatterRevision_ = 0U;
     std::uint64_t queuedLiveOverlayRevision_ = 0U;
     bool initialized_ = false;
+
+    // Cold GPU buffer handles and chart-frame capture metadata touched strictly during dispatch/harvest/release.
+    std::array<CollisionBubbleReadbackSlotCold, slotCount> coldSlots_{};
 };
 
 } // namespace derivean::terrain::sparseSdf

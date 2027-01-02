@@ -1,6 +1,7 @@
-// Cohesive RAII lifecycle, lazy allocation, idle scratch release, 2x2 world-locked slot scheduling, and CPU 64x64
-// heightfield queries (911 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking,
-// and queries). GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
+// Cohesive RAII lifecycle, lazy allocation, idle scratch release, hot/cold split 2x2 world-locked slot scheduling,
+// and CPU 64x64 heightfield queries (925 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state,
+// generation tracking, and queries). GPU compute pass recording and async readback harvesting live in
+// LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
@@ -169,28 +170,28 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
     dirtyClipmapBitmaskTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &bitmaskTransferInfo);
 
     bool slotBuffersReady = true;
-    for (CachedTileSlot& slot : slots_) {
-        if (slot.readbackGpuBuffer == nullptr) {
+    for (LiveMesoCachedTileSlotCold& coldSlot : coldSlots_) {
+        if (coldSlot.readbackGpuBuffer == nullptr) {
             const SDL_GPUBufferCreateInfo readbackGpuInfo{
                 .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
                 .size = liveMesoReadbackBufferBytes,
                 .props = 0U,
             };
-            slot.readbackGpuBuffer = SDL_CreateGPUBuffer(gpuDevice_, &readbackGpuInfo);
+            coldSlot.readbackGpuBuffer = SDL_CreateGPUBuffer(gpuDevice_, &readbackGpuInfo);
         }
-        slotBuffersReady = slotBuffersReady && (slot.readbackGpuBuffer != nullptr);
+        slotBuffersReady = slotBuffersReady && (coldSlot.readbackGpuBuffer != nullptr);
     }
     bool ringBuffersReady = true;
-    for (AsyncReadbackRingSlot& ringSlot : readbackRingSlots_) {
-        if (ringSlot.downloadTransferBuffer == nullptr) {
+    for (AsyncReadbackRingSlotCold& ringColdSlot : readbackRingColdSlots_) {
+        if (ringColdSlot.downloadTransferBuffer == nullptr) {
             const SDL_GPUTransferBufferCreateInfo readbackTransferInfo{
                 .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
                 .size = liveMesoAsyncReadbackRingBufferBytes,
                 .props = 0U,
             };
-            ringSlot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &readbackTransferInfo);
+            ringColdSlot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(gpuDevice_, &readbackTransferInfo);
         }
-        ringBuffersReady = ringBuffersReady && (ringSlot.downloadTransferBuffer != nullptr);
+        ringBuffersReady = ringBuffersReady && (ringColdSlot.downloadTransferBuffer != nullptr);
     }
 
     if (upsampleSeedPipeline_ == nullptr || finalizeSlotPipeline_ == nullptr || applyToClipmapPipeline_ == nullptr ||
@@ -272,26 +273,30 @@ void LiveMesoSurfaceTilePool::refreshAllocatedGpuBytes() noexcept {
 
 void LiveMesoSurfaceTilePool::shutdown() noexcept {
     if (gpuDevice_ != nullptr) {
-        for (AsyncReadbackRingSlot& ringSlot : readbackRingSlots_) {
-            if (ringSlot.pendingFence != nullptr) {
-                SDL_WaitForGPUFences(gpuDevice_, true, &ringSlot.pendingFence, 1U);
-                SDL_ReleaseGPUFence(gpuDevice_, ringSlot.pendingFence);
-                ringSlot.pendingFence = nullptr;
+        for (std::uint32_t ringSlotIndex = 0U; ringSlotIndex < liveMesoAsyncReadbackRingSlotCount; ++ringSlotIndex) {
+            AsyncReadbackRingSlotHot& ringHotSlot = readbackRingHotSlots_[ringSlotIndex];
+            AsyncReadbackRingSlotCold& ringColdSlot = readbackRingColdSlots_[ringSlotIndex];
+            if (ringHotSlot.pendingFence != nullptr) {
+                SDL_WaitForGPUFences(gpuDevice_, true, &ringHotSlot.pendingFence, 1U);
+                SDL_ReleaseGPUFence(gpuDevice_, ringHotSlot.pendingFence);
+                ringHotSlot.pendingFence = nullptr;
             }
-            detail::releaseGpuTransferBuffer(gpuDevice_, ringSlot.downloadTransferBuffer);
-            ringSlot.entryCount = 0U;
-            ringSlot.inFlight = false;
+            detail::releaseGpuTransferBuffer(gpuDevice_, ringColdSlot.downloadTransferBuffer);
+            ringColdSlot.entryCount = 0U;
+            ringHotSlot.inFlight = false;
         }
-        for (CachedTileSlot& slot : slots_) {
-            detail::releaseGpuBuffer(gpuDevice_, slot.readbackGpuBuffer);
-            slot.valid = false;
-            slot.hasCompiledRecipe = false;
-            slot.hasSubaerialEvolution = false;
-            slot.hasCpuElevation = false;
-            slot.hasGpuReadback = false;
-            slot.bakedInCurrentUnsubmittedFrame = false;
-            slot.pendingDownload = false;
-            ++slot.activeGeneration;
+        for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
+            LiveMesoCachedTileSlotHot& hotSlot = hotSlots_[slotIndex];
+            LiveMesoCachedTileSlotCold& coldSlot = coldSlots_[slotIndex];
+            detail::releaseGpuBuffer(gpuDevice_, coldSlot.readbackGpuBuffer);
+            hotSlot.valid = false;
+            hotSlot.hasCompiledRecipe = false;
+            hotSlot.hasSubaerialEvolution = false;
+            hotSlot.hasCpuElevation = false;
+            hotSlot.hasGpuReadback = false;
+            hotSlot.bakedInCurrentUnsubmittedFrame = false;
+            hotSlot.pendingDownload = false;
+            ++hotSlot.activeGeneration;
         }
         detail::releaseGpuTexture(gpuDevice_, elevationDeltaMetersArray_);
         detail::releaseGpuTexture(gpuDevice_, waterSurfaceElevationArray_);
@@ -336,15 +341,15 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
 }
 
 void LiveMesoSurfaceTilePool::invalidateAllTiles() noexcept {
-    for (CachedTileSlot& slot : slots_) {
-        slot.valid = false;
-        slot.hasCompiledRecipe = false;
-        slot.hasSubaerialEvolution = false;
-        slot.hasCpuElevation = false;
-        slot.hasGpuReadback = false;
-        slot.bakedInCurrentUnsubmittedFrame = false;
-        slot.pendingDownload = false;
-        ++slot.activeGeneration;
+    for (LiveMesoCachedTileSlotHot& hotSlot : hotSlots_) {
+        hotSlot.valid = false;
+        hotSlot.hasCompiledRecipe = false;
+        hotSlot.hasSubaerialEvolution = false;
+        hotSlot.hasCpuElevation = false;
+        hotSlot.hasGpuReadback = false;
+        hotSlot.bakedInCurrentUnsubmittedFrame = false;
+        hotSlot.pendingDownload = false;
+        ++hotSlot.activeGeneration;
     }
     activeQuadrantSlotIndices_.fill(0xFFFFFFFFU);
     pendingTileCount_ = 0U;
@@ -359,14 +364,16 @@ std::uint32_t LiveMesoSurfaceTilePool::selectEvictionSlot(const LiveMesoTileWind
     std::array<bool, liveMesoTileSlotCount> slotValidFlags{};
     std::array<std::uint64_t, liveMesoTileSlotCount> slotLastUsedFrames{};
     for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
-        slotKeys[slotIndex] = slots_[slotIndex].tileKey;
-        slotValidFlags[slotIndex] = slots_[slotIndex].valid;
-        slotLastUsedFrames[slotIndex] = slots_[slotIndex].lastUsedFrame;
+        const LiveMesoCachedTileSlotHot& hotSlot = hotSlots_[slotIndex];
+        slotKeys[slotIndex] = hotSlot.tileKey;
+        slotValidFlags[slotIndex] = hotSlot.valid;
+        slotLastUsedFrames[slotIndex] = hotSlot.lastUsedFrame;
     }
     return selectPredictiveMesoEvictionSlot(slotKeys, slotValidFlags, slotLastUsedFrames, windowPlan);
 }
 
-void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(CachedTileSlot& slot,
+void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(LiveMesoCachedTileSlotHot& hotSlot,
+                                                            LiveMesoCachedTileSlotCold& coldSlot,
                                                             const PlanetaryMesoSeedGrid& seedGrid) const noexcept {
     constexpr std::uint32_t destinationDimension = liveMesoReadbackDimension;
     constexpr std::uint32_t sourceDimension = liveMesoSeedGridDimension;
@@ -399,12 +406,12 @@ void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(CachedTileSlot& slot
             const std::uint32_t mortonTiledIndex =
                 ((mortonTileRowBits | spatialLayout::morton2DDilatedNibbleTable[columnIndex >> 3U]) << 6U) |
                 intraTileRowOffset | (columnIndex & 7U);
-            slot.cpuElevationEnvelope64x64[mortonTiledIndex] =
+            coldSlot.cpuElevationEnvelope64x64[mortonTiledIndex] =
                 glm::vec4{fallbackMinimumDeltaMeters, 0.0F, fallbackMaximumDeltaMeters, centerMeters};
         }
     }
-    slot.hasCpuElevation = true;
-    slot.hasGpuReadback = false;
+    hotSlot.hasCpuElevation = true;
+    hotSlot.hasGpuReadback = false;
 }
 
 LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
@@ -471,9 +478,9 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
     for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
         std::uint32_t foundSlot = 0xFFFFFFFFU;
         for (std::uint32_t slotIndex = 0U; slotIndex < liveMesoTileSlotCount; ++slotIndex) {
-            if (slots_[slotIndex].valid && slots_[slotIndex].tileKey == desiredKeys[quadrantIndex]) {
+            if (hotSlots_[slotIndex].valid && hotSlots_[slotIndex].tileKey == desiredKeys[quadrantIndex]) {
                 foundSlot = slotIndex;
-                slots_[slotIndex].lastUsedFrame = frameCounter_;
+                hotSlots_[slotIndex].lastUsedFrame = frameCounter_;
                 break;
             }
         }
@@ -514,30 +521,32 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
             recipe.effusiveFlowAndTephra.weight > 0.0F || recipe.karstDissolution.weight > 0.0F ||
             recipe.massWastingLandslide.weight > 0.0F || recipe.freezeThawAndExfoliation.weight > 0.0F;
 
-        CachedTileSlot& slot = slots_[targetSlot];
+        LiveMesoCachedTileSlotHot& hotSlot = hotSlots_[targetSlot];
+        LiveMesoCachedTileSlotCold& coldSlot = coldSlots_[targetSlot];
         if (hasSubaerialEvolution) {
             if (!uploadAndBakeTileIntoSlot(commandBuffer, targetSlot, seedGrid, recipe)) {
                 continue;
             }
-            slot.bakedInCurrentUnsubmittedFrame = true;
-            slot.pendingDownload = false;
+            hotSlot.bakedInCurrentUnsubmittedFrame = true;
+            hotSlot.pendingDownload = false;
             anySubaerialTileBakedThisFrame = true;
         } else {
             // Pure submerged abyssal tile: zero subaerial Meso operators active -> zero GPU bake & zero clipmap churn!
-            slot.bakedInCurrentUnsubmittedFrame = false;
-            slot.pendingDownload = false;
+            hotSlot.bakedInCurrentUnsubmittedFrame = false;
+            hotSlot.pendingDownload = false;
         }
         const auto endClock = std::chrono::steady_clock::now();
         lastBakeMilliseconds_ = std::chrono::duration<double, std::milli>(endClock - startClock).count();
 
-        slot.tileKey = tileKey;
-        slot.compiledRecipe = recipe;
-        slot.hasCompiledRecipe = true;
-        slot.lastUsedFrame = frameCounter_;
-        slot.valid = true;
-        slot.hasSubaerialEvolution = hasSubaerialEvolution;
-        ++slot.activeGeneration;
-        seedCpuElevationCacheFromGrid(slot, seedGrid);
+        hotSlot.tileKey = tileKey;
+        coldSlot.compiledRecipe = recipe;
+        coldSlot.physicalSummary = seedGrid.summary;
+        hotSlot.hasCompiledRecipe = true;
+        hotSlot.lastUsedFrame = frameCounter_;
+        hotSlot.valid = true;
+        hotSlot.hasSubaerialEvolution = hasSubaerialEvolution;
+        ++hotSlot.activeGeneration;
+        seedCpuElevationCacheFromGrid(hotSlot, coldSlot, seedGrid);
         activeQuadrantSlotIndices_[quadrantIndex] = targetSlot;
         ++bakedTileCountThisFrame_;
 
@@ -559,10 +568,10 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
         for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
             const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
             if (slotIndex < liveMesoTileSlotCount && (harvestedMask & (1U << slotIndex)) != 0U &&
-                slots_[slotIndex].valid && slots_[slotIndex].hasSubaerialEvolution) {
+                hotSlots_[slotIndex].valid && hotSlots_[slotIndex].hasSubaerialEvolution) {
                 result.anyReadbackHarvestedThisFrame = true;
-                if (slots_[slotIndex].tileKey.tileEastIndex == observerTileEast &&
-                    slots_[slotIndex].tileKey.tileSouthIndex == observerTileSouth) {
+                if (hotSlots_[slotIndex].tileKey.tileEastIndex == observerTileEast &&
+                    hotSlots_[slotIndex].tileKey.tileSouthIndex == observerTileSouth) {
                     result.localObserverReadbackHarvestedThisFrame = true;
                 }
             }
@@ -583,8 +592,8 @@ void LiveMesoSurfaceTilePool::refreshUniforms() noexcept {
     glm::uvec4 layerIndices{0U, 0U, 0U, 0U};
     for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
         const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
-        if (active_ && planetaryResourcesAllocated_ && slotIndex < liveMesoTileSlotCount && slots_[slotIndex].valid &&
-            slots_[slotIndex].hasSubaerialEvolution) {
+        if (active_ && planetaryResourcesAllocated_ && slotIndex < liveMesoTileSlotCount &&
+            hotSlots_[slotIndex].valid && hotSlots_[slotIndex].hasSubaerialEvolution) {
             validMask |= (1U << quadrantIndex);
             layerIndices[static_cast<int>(quadrantIndex)] = slotIndex;
         }
@@ -620,8 +629,8 @@ LiveMesoSurfaceTilePoolBindings LiveMesoSurfaceTilePool::bindings() const noexce
     const bool useLiveArrays =
         active_ && planetaryResourcesAllocated_ && (cachedUniforms_.poolFlagsAndDimensions.x != 0U);
     std::uint32_t validSlotCount = 0U;
-    for (const CachedTileSlot& slot : slots_) {
-        if (slot.valid) {
+    for (const LiveMesoCachedTileSlotHot& hotSlot : hotSlots_) {
+        if (hotSlot.valid) {
             ++validSlotCount;
         }
     }
@@ -665,7 +674,7 @@ bool LiveMesoSurfaceTilePool::sampleCpuEnvelopeChannel(double chartEastMeters, d
     for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
         const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
         validQuadrantFlags[quadrantIndex] =
-            (slotIndex < liveMesoTileSlotCount && slots_[slotIndex].valid && slots_[slotIndex].hasCpuElevation);
+            (slotIndex < liveMesoTileSlotCount && hotSlots_[slotIndex].valid && hotSlots_[slotIndex].hasCpuElevation);
     }
     double envelopeFade = smoothstepDouble(0.0, outerFadeMeters, innerSpan - std::abs(relativeEast)) *
                           smoothstepDouble(0.0, outerFadeMeters, innerSpan - std::abs(relativeSouth));
@@ -701,9 +710,11 @@ bool LiveMesoSurfaceTilePool::sampleCpuEnvelopeChannel(double chartEastMeters, d
         if (normalizedWeight <= 1.0e-5) {
             continue;
         }
-        const CachedTileSlot& slot = slots_[activeQuadrantSlotIndices_[quadrantIndex]];
+        const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
+        const LiveMesoCachedTileSlotHot& hotSlot = hotSlots_[slotIndex];
+        const LiveMesoCachedTileSlotCold& coldSlot = coldSlots_[slotIndex];
         const glm::dvec2 center =
-            computePlanetaryMesoTileCenterChartMeters(slot.tileKey.tileEastIndex, slot.tileKey.tileSouthIndex);
+            computePlanetaryMesoTileCenterChartMeters(hotSlot.tileKey.tileEastIndex, hotSlot.tileKey.tileSouthIndex);
         const double normalizedEast = std::clamp((chartEastMeters - center.x) / totalSpan + 0.5, 0.0, 1.0);
         const double normalizedSouth = std::clamp((chartSouthMeters - center.y) / totalSpan + 0.5, 0.0, 1.0);
         const double continuousEast = normalizedEast * static_cast<double>(liveMesoReadbackDimension - 1U);
@@ -718,7 +729,7 @@ bool LiveMesoSurfaceTilePool::sampleCpuEnvelopeChannel(double chartEastMeters, d
             const std::uint32_t mortonTileIndex =
                 spatialLayout::encodeMorton2DNibble(columnIndex >> 3U, rowIndex >> 3U);
             const std::uint32_t tiledSlot = (mortonTileIndex << 6U) | ((rowIndex & 7U) << 3U) | (columnIndex & 7U);
-            return static_cast<double>(slot.cpuElevationEnvelope64x64[tiledSlot][channelIndex]);
+            return static_cast<double>(coldSlot.cpuElevationEnvelope64x64[tiledSlot][channelIndex]);
         };
         const double northBlend = sampleAt(eastIndexLow, southIndexLow) * (1.0 - eastFraction) +
                                   sampleAt(eastIndexHigh, southIndexLow) * eastFraction;
@@ -770,17 +781,18 @@ bool LiveMesoSurfaceTilePool::queryGroundElevationDeltaEnvelopeMeters(
 
     for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
         const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
-        if (slotIndex >= liveMesoTileSlotCount || !slots_[slotIndex].valid ||
-            !slots_[slotIndex].hasSubaerialEvolution || !slots_[slotIndex].hasCpuElevation) {
+        if (slotIndex >= liveMesoTileSlotCount || !hotSlots_[slotIndex].valid ||
+            !hotSlots_[slotIndex].hasSubaerialEvolution || !hotSlots_[slotIndex].hasCpuElevation) {
             continue;
         }
-        const CachedTileSlot& slot = slots_[slotIndex];
+        const LiveMesoCachedTileSlotHot& hotSlot = hotSlots_[slotIndex];
         const glm::dvec2 center =
-            computePlanetaryMesoTileCenterChartMeters(slot.tileKey.tileEastIndex, slot.tileKey.tileSouthIndex);
+            computePlanetaryMesoTileCenterChartMeters(hotSlot.tileKey.tileEastIndex, hotSlot.tileKey.tileSouthIndex);
         if (maximumEastMeters < center.x - halfTotalSpan || minimumEastMeters > center.x + halfTotalSpan ||
             maximumSouthMeters < center.y - halfTotalSpan || minimumSouthMeters > center.y + halfTotalSpan) {
             continue;
         }
+        const LiveMesoCachedTileSlotCold& coldSlot = coldSlots_[slotIndex];
         const double normalizedMinimumEast = std::clamp((minimumEastMeters - center.x) / totalSpan + 0.5, 0.0, 1.0);
         const double normalizedMaximumEast = std::clamp((maximumEastMeters - center.x) / totalSpan + 0.5, 0.0, 1.0);
         const double normalizedMinimumSouth = std::clamp((minimumSouthMeters - center.y) / totalSpan + 0.5, 0.0, 1.0);
@@ -798,7 +810,7 @@ bool LiveMesoSurfaceTilePool::queryGroundElevationDeltaEnvelopeMeters(
         const auto maximumRowIndex = static_cast<std::uint32_t>(
             std::clamp<std::int32_t>(static_cast<std::int32_t>(std::ceil(normalizedMaximumSouth * maximumGridIndex)), 0,
                                      static_cast<std::int32_t>(liveMesoReadbackDimension - 1U)));
-        const double paddingMeters = slot.hasGpuReadback ? 2.5 : 0.0;
+        const double paddingMeters = hotSlot.hasGpuReadback ? 2.5 : 0.0;
         const std::uint32_t startTileRow = minimumRowIndex >> 3U;
         const std::uint32_t endTileRow = maximumRowIndex >> 3U;
         const std::uint32_t startTileColumn = minimumColumnIndex >> 3U;
@@ -816,7 +828,7 @@ bool LiveMesoSurfaceTilePool::queryGroundElevationDeltaEnvelopeMeters(
                 for (std::uint32_t localRow = localStartRow; localRow <= localEndRow; ++localRow) {
                     const std::uint32_t rowBaseOffset = tileBaseOffset | (localRow << 3U);
                     for (std::uint32_t localColumn = localStartColumn; localColumn <= localEndColumn; ++localColumn) {
-                        const glm::vec4 envelope = slot.cpuElevationEnvelope64x64[rowBaseOffset | localColumn];
+                        const glm::vec4 envelope = coldSlot.cpuElevationEnvelope64x64[rowBaseOffset | localColumn];
                         if (std::isfinite(envelope.x) && std::isfinite(envelope.z)) {
                             minimumDelta = std::min(minimumDelta, static_cast<double>(envelope.x) - paddingMeters);
                             maximumDelta = std::max(maximumDelta, static_cast<double>(envelope.z) + paddingMeters);
@@ -850,11 +862,12 @@ bool LiveMesoSurfaceTilePool::inspectPoint(double chartEastMeters, double chartS
 
     for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
         const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
-        if (slotIndex >= liveMesoTileSlotCount || !slots_[slotIndex].valid || !slots_[slotIndex].hasCpuElevation) {
+        if (slotIndex >= liveMesoTileSlotCount || !hotSlots_[slotIndex].valid ||
+            !hotSlots_[slotIndex].hasCpuElevation) {
             continue;
         }
-        const CachedTileSlot& slot = slots_[slotIndex];
-        if (slot.tileKey.tileEastIndex != tileEast || slot.tileKey.tileSouthIndex != tileSouth) {
+        const LiveMesoCachedTileSlotHot& hotSlot = hotSlots_[slotIndex];
+        if (hotSlot.tileKey.tileEastIndex != tileEast || hotSlot.tileKey.tileSouthIndex != tileSouth) {
             continue;
         }
 
@@ -864,16 +877,17 @@ bool LiveMesoSurfaceTilePool::inspectPoint(double chartEastMeters, double chartS
             return false;
         }
         static_cast<void>(sampleCpuEnvelopeChannel(chartEastMeters, chartSouthMeters, 1, elevationDeltaMeters));
-        sampleOut.status = (slot.hasSubaerialEvolution && slot.hasGpuReadback)
+        sampleOut.status = (hotSlot.hasSubaerialEvolution && hotSlot.hasGpuReadback)
                                ? engine::surfaceInspection::MesoTileInspectionStatus::LiveBaked
                                : engine::surfaceInspection::MesoTileInspectionStatus::SeedOnly;
         sampleOut.evolvedElevationMeters = evolvedElevationMeters;
         sampleOut.elevationDeltaMeters = elevationDeltaMeters;
         sampleOut.seedElevationMeters = evolvedElevationMeters - elevationDeltaMeters;
-        if (slot.hasCompiledRecipe) {
-            sampleOut.activeOperators = summarizeActiveMesoOperators(slot.compiledRecipe);
+        if (hotSlot.hasCompiledRecipe) {
+            const LiveMesoCachedTileSlotCold& coldSlot = coldSlots_[slotIndex];
+            sampleOut.activeOperators = summarizeActiveMesoOperators(coldSlot.compiledRecipe);
             const MatchedCatalogMesoRecipe matched =
-                matchNearestCatalogMesoRecipe(slot.compiledRecipe, slot.hasSubaerialEvolution);
+                matchNearestCatalogMesoRecipe(coldSlot.compiledRecipe, hotSlot.hasSubaerialEvolution);
             sampleOut.recipeLabel = matched.recipeLabel;
             sampleOut.nearestCatalogRecipeName = matched.nearestCatalogRecipeName;
             sampleOut.catalogSpecimenIdentifier = matched.catalogSpecimenIdentifier;

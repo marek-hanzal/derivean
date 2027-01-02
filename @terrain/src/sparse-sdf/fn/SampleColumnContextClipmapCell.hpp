@@ -2,7 +2,7 @@
 
 #include "column-stratigraphy/schema/ColumnStratigraphyState.hpp"
 #include "sparse-sdf/schema/BaselineColumnFluidState.hpp"
-#include "sparse-sdf/schema/CachedVoronoiColumnStratigraphy.hpp"
+#include "sparse-sdf/schema/CachedVoronoiColumnStratigraphyHot.hpp"
 #include "sparse-sdf/schema/GpuColumnContextCell.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
@@ -32,7 +32,7 @@ struct EvaluatedColumnContextSample {
     double planetRadiusMeters, bool hasValidPlanetary,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, std::uint32_t& triangleHintInOut,
     engine::terrainArchetypes::DirectColumnTriangleCache& triangleCache,
-    std::span<const CachedVoronoiColumnStratigraphy> cachedStratigraphyByColumn = {},
+    std::span<const CachedVoronoiColumnStratigraphyHot> cachedStratigraphyByColumn = {},
     bool skipBandARecipeAndStratigraphy = false, BaselineColumnFluidState* baselineFluidOut = nullptr,
     const engine::surfaceExplorer::LocalSurfaceFlowSnapshot* activeLocalFlowOverlay = nullptr) noexcept;
 

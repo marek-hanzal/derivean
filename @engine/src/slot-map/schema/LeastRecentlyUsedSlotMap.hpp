@@ -1,8 +1,7 @@
 #pragma once
 
 #include "slot-map/constant/SlotMapConstants.hpp"
-#include "slot-map/fn/SlotCapacityGrowth.hpp"
-#include "slot-map/schema/LeastRecentlyUsedSlotLink.hpp"
+#include "slot-map/schema/LeastRecentlyUsedSlotList.hpp"
 #include "slot-map/schema/SlotMap.hpp"
 
 #include <cstddef>
@@ -11,7 +10,6 @@
 #include <span>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace derivean::engine::slotMap {
 
@@ -24,22 +22,16 @@ template <typename ValueType, typename TagType = ValueType> struct LeastRecently
 
     void reserve(std::size_t requestedCapacity) {
         storage_.reserve(requestedCapacity);
-        recencyLinks_.reserve(requestedCapacity);
+        recencyList_.reserve(requestedCapacity);
     }
 
     template <typename... ArgumentTypes> [[nodiscard]] Handle emplaceMostRecentlyUsed(ArgumentTypes&&... arguments) {
         if (!storage_.hasVacantReusableSlot()) {
-            const std::size_t requiredSlots = storage_.slotCount() + 1U;
-            if (requiredSlots > recencyLinks_.capacity()) {
-                recencyLinks_.reserve(
-                    computeGeometricSlotCapacity(recencyLinks_.capacity(), requiredSlots, maximumSlotMapCapacity));
-            }
+            recencyList_.prepareCapacityForSlotCount(storage_.slotCount() + 1U);
         }
         const Handle allocatedHandle = storage_.emplace(std::forward<ArgumentTypes>(arguments)...);
-        if (recencyLinks_.size() < storage_.slotCount()) {
-            recencyLinks_.resize(storage_.slotCount());
-        }
-        linkAtMostRecentlyUsed(allocatedHandle.slotIndex);
+        recencyList_.ensureSlotCount(storage_.slotCount());
+        recencyList_.linkAtMostRecentlyUsed(allocatedHandle.slotIndex);
         return allocatedHandle;
     }
 
@@ -55,11 +47,7 @@ template <typename ValueType, typename TagType = ValueType> struct LeastRecently
         if (!storage_.contains(handle)) {
             return false;
         }
-        if (handle.slotIndex == mostRecentlyUsedSlotIndex_) {
-            return true;
-        }
-        unlinkSlot(handle.slotIndex);
-        linkAtMostRecentlyUsed(handle.slotIndex);
+        recencyList_.moveToMostRecentlyUsed(handle.slotIndex);
         return true;
     }
 
@@ -79,67 +67,56 @@ template <typename ValueType, typename TagType = ValueType> struct LeastRecently
         if (!storage_.erase(handle)) {
             return false;
         }
-        unlinkSlot(handle.slotIndex);
+        recencyList_.unlinkSlot(handle.slotIndex);
         return true;
     }
 
     [[nodiscard]] std::optional<ValueType> eraseAndExtract(Handle handle) {
         std::optional<ValueType> extracted = storage_.eraseAndExtract(handle);
         if (extracted.has_value()) {
-            unlinkSlot(handle.slotIndex);
+            recencyList_.unlinkSlot(handle.slotIndex);
         }
         return extracted;
     }
 
     void clear() noexcept {
-        std::uint32_t currentSlotIndex = mostRecentlyUsedSlotIndex_;
-        while (currentSlotIndex != invalidSlotIndex) {
-            const std::uint32_t nextSlotIndex = recencyLinks_[currentSlotIndex].nextSlotIndex;
-            recencyLinks_[currentSlotIndex] = LeastRecentlyUsedSlotLink{};
-            currentSlotIndex = nextSlotIndex;
-        }
-        mostRecentlyUsedSlotIndex_ = invalidSlotIndex;
-        leastRecentlyUsedSlotIndex_ = invalidSlotIndex;
+        recencyList_.clear();
         storage_.clear();
     }
 
     [[nodiscard]] Handle mostRecentlyUsedHandle() const noexcept {
-        if (mostRecentlyUsedSlotIndex_ == invalidSlotIndex) {
-            return Handle{};
-        }
-        return storage_.handleForSlotIndex(mostRecentlyUsedSlotIndex_);
+        const std::uint32_t headSlotIndex = recencyList_.mostRecentlyUsedSlotIndex();
+        return headSlotIndex != invalidSlotIndex ? storage_.handleForSlotIndex(headSlotIndex) : Handle{};
     }
 
     [[nodiscard]] Handle leastRecentlyUsedHandle() const noexcept {
-        if (leastRecentlyUsedSlotIndex_ == invalidSlotIndex) {
-            return Handle{};
-        }
-        return storage_.handleForSlotIndex(leastRecentlyUsedSlotIndex_);
+        const std::uint32_t tailSlotIndex = recencyList_.leastRecentlyUsedSlotIndex();
+        return tailSlotIndex != invalidSlotIndex ? storage_.handleForSlotIndex(tailSlotIndex) : Handle{};
     }
 
     template <typename PredicateType>
     [[nodiscard]] Handle findLeastRecentlyUsedHandleMatching(PredicateType&& predicate) const {
-        std::uint32_t currentSlotIndex = leastRecentlyUsedSlotIndex_;
+        std::uint32_t currentSlotIndex = recencyList_.leastRecentlyUsedSlotIndex();
         while (currentSlotIndex != invalidSlotIndex) {
             const Handle candidateHandle = storage_.handleForSlotIndex(currentSlotIndex);
             const ValueType* entry = storage_.find(candidateHandle);
             if (entry != nullptr && predicate(*entry)) {
                 return candidateHandle;
             }
-            currentSlotIndex = recencyLinks_[currentSlotIndex].previousSlotIndex;
+            currentSlotIndex = recencyList_.previousSlotIndex(currentSlotIndex);
         }
         return Handle{};
     }
 
     template <typename VisitorType> void forEachFromLeastRecentlyUsed(VisitorType&& visitor) const {
-        std::uint32_t currentSlotIndex = leastRecentlyUsedSlotIndex_;
+        std::uint32_t currentSlotIndex = recencyList_.leastRecentlyUsedSlotIndex();
         while (currentSlotIndex != invalidSlotIndex) {
             const Handle candidateHandle = storage_.handleForSlotIndex(currentSlotIndex);
             const ValueType* entry = storage_.find(candidateHandle);
             if (entry != nullptr) {
                 visitor(candidateHandle, *entry);
             }
-            currentSlotIndex = recencyLinks_[currentSlotIndex].previousSlotIndex;
+            currentSlotIndex = recencyList_.previousSlotIndex(currentSlotIndex);
         }
     }
 
@@ -164,7 +141,7 @@ template <typename ValueType, typename TagType = ValueType> struct LeastRecently
     }
 
     [[nodiscard]] std::size_t recencyLinkCapacity() const noexcept {
-        return recencyLinks_.capacity();
+        return recencyList_.capacity();
     }
 
     [[nodiscard]] std::size_t slotCount() const noexcept {
@@ -172,39 +149,8 @@ template <typename ValueType, typename TagType = ValueType> struct LeastRecently
     }
 
   private:
-    void linkAtMostRecentlyUsed(std::uint32_t slotIndex) noexcept {
-        LeastRecentlyUsedSlotLink& link = recencyLinks_[slotIndex];
-        link.previousSlotIndex = invalidSlotIndex;
-        link.nextSlotIndex = mostRecentlyUsedSlotIndex_;
-        if (mostRecentlyUsedSlotIndex_ != invalidSlotIndex) {
-            recencyLinks_[mostRecentlyUsedSlotIndex_].previousSlotIndex = slotIndex;
-        } else {
-            leastRecentlyUsedSlotIndex_ = slotIndex;
-        }
-        mostRecentlyUsedSlotIndex_ = slotIndex;
-    }
-
-    void unlinkSlot(std::uint32_t slotIndex) noexcept {
-        LeastRecentlyUsedSlotLink& link = recencyLinks_[slotIndex];
-        const std::uint32_t previousIndex = link.previousSlotIndex;
-        const std::uint32_t nextIndex = link.nextSlotIndex;
-        if (previousIndex != invalidSlotIndex) {
-            recencyLinks_[previousIndex].nextSlotIndex = nextIndex;
-        } else {
-            mostRecentlyUsedSlotIndex_ = nextIndex;
-        }
-        if (nextIndex != invalidSlotIndex) {
-            recencyLinks_[nextIndex].previousSlotIndex = previousIndex;
-        } else {
-            leastRecentlyUsedSlotIndex_ = previousIndex;
-        }
-        link = LeastRecentlyUsedSlotLink{};
-    }
-
     SlotMap<ValueType, TagType> storage_{};
-    std::vector<LeastRecentlyUsedSlotLink> recencyLinks_{};
-    std::uint32_t mostRecentlyUsedSlotIndex_ = invalidSlotIndex;
-    std::uint32_t leastRecentlyUsedSlotIndex_ = invalidSlotIndex;
+    LeastRecentlyUsedSlotList recencyList_{};
 };
 
 } // namespace derivean::engine::slotMap

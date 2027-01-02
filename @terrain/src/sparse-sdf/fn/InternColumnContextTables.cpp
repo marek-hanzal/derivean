@@ -54,7 +54,8 @@ void ensureCachedVoronoiColumnStratigraphy(
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState, bool hasValidPlanetary) {
     if (!hasValidPlanetary || !relief.planetaryCells || !relief.planetaryCells->grid ||
         relief.planetaryCells->grid->cellDirections.empty()) {
-        clipmapState.cachedVoronoiStratigraphy.clear();
+        clipmapState.cachedVoronoiStratigraphyHot.clear();
+        clipmapState.cachedVoronoiStratigraphyCold.clear();
         clipmapState.cachedColumnInternedStratigraphyIndex.clear();
         clipmapState.cachedStratigraphyPlanetSeed = 0U;
         clipmapState.cachedStratigraphyBaseRevision = 0U;
@@ -69,11 +70,13 @@ void ensureCachedVoronoiColumnStratigraphy(
         clipmapState.cachedStratigraphyBaseRevision == relief.baseRevision &&
         clipmapState.cachedStratigraphyStatePointer == static_cast<const void*>(stratigraphyState) &&
         clipmapState.cachedStratigraphyPlanetaryCellsPointer == planetaryCellsPointer &&
-        clipmapState.cachedVoronoiStratigraphy.size() == columnCount) {
+        clipmapState.cachedVoronoiStratigraphyHot.size() == columnCount &&
+        clipmapState.cachedVoronoiStratigraphyCold.size() == columnCount) {
         return;
     }
 
-    clipmapState.cachedVoronoiStratigraphy.assign(columnCount, CachedVoronoiColumnStratigraphy{});
+    clipmapState.cachedVoronoiStratigraphyHot.assign(columnCount, CachedVoronoiColumnStratigraphyHot{});
+    clipmapState.cachedVoronoiStratigraphyCold.assign(columnCount, CachedVoronoiColumnStratigraphyCold{});
     clipmapState.cachedColumnInternedStratigraphyIndex.assign(columnCount, sparseSdfInternInvalidSlotIndex);
     if (stratigraphyState != nullptr && !stratigraphyState->activeUnitCount.empty()) {
         const std::size_t authoritativeColumnCount = std::min(columnCount, stratigraphyState->activeUnitCount.size());
@@ -83,13 +86,15 @@ void ensureCachedVoronoiColumnStratigraphy(
             }
             engine::terrainArchetypes::WorldArchetypeContext columnKeyContext{};
             columnKeyContext.columnIndex = columnIndex;
-            auto& entry = clipmapState.cachedVoronoiStratigraphy[columnIndex];
-            entry.horizons =
+            CachedVoronoiColumnStratigraphyHot& hotEntry = clipmapState.cachedVoronoiStratigraphyHot[columnIndex];
+            hotEntry.horizons =
                 engine::terrainArchetypes::prepareColumnHorizonProfile(columnKeyContext, stratigraphyState);
-            if (entry.horizons.horizonCount > 0U) {
-                entry.packedRecord = packGpuColumnStratigraphyRecord(entry.horizons);
-                entry.packedHash = hashPackedGpuRecordBytes(entry.packedRecord);
-                entry.valid = true;
+            if (hotEntry.horizons.horizonCount > 0U) {
+                CachedVoronoiColumnStratigraphyCold& coldEntry =
+                    clipmapState.cachedVoronoiStratigraphyCold[columnIndex];
+                coldEntry.packedRecord = packGpuColumnStratigraphyRecord(hotEntry.horizons);
+                coldEntry.packedHash = hashPackedGpuRecordBytes(coldEntry.packedRecord);
+                hotEntry.valid = true;
             }
         }
     }
@@ -103,11 +108,12 @@ void ensureFallbackVoronoiColumnStratigraphy(
     ColumnContextClipmapState& clipmapState, std::size_t columnIndex,
     const engine::surfaceExplorer::SurfaceRelief& relief, double planetRadiusMeters,
     const simulation::columnStratigraphy::ColumnStratigraphyState* stratigraphyState) {
-    if (columnIndex >= clipmapState.cachedVoronoiStratigraphy.size()) {
+    if (columnIndex >= clipmapState.cachedVoronoiStratigraphyHot.size() ||
+        columnIndex >= clipmapState.cachedVoronoiStratigraphyCold.size()) {
         return;
     }
-    auto& entry = clipmapState.cachedVoronoiStratigraphy[columnIndex];
-    if (entry.valid) {
+    CachedVoronoiColumnStratigraphyHot& hotEntry = clipmapState.cachedVoronoiStratigraphyHot[columnIndex];
+    if (hotEntry.valid) {
         return;
     }
     if (relief.planetaryCells && relief.planetaryCells->grid &&
@@ -117,11 +123,13 @@ void ensureFallbackVoronoiColumnStratigraphy(
             engine::terrainArchetypes::sampleWorldArchetypeContextFromPlanetaryReliefDirect(
                 *relief.planetaryCells, relief.planetaryCells->grid->cellDirections[columnIndex], planetRadiusMeters,
                 triangleHint, nullptr, nullptr, &relief);
-        entry.horizons = engine::terrainArchetypes::prepareColumnHorizonProfile(columnCenterContext, stratigraphyState);
+        hotEntry.horizons =
+            engine::terrainArchetypes::prepareColumnHorizonProfile(columnCenterContext, stratigraphyState);
     }
-    entry.packedRecord = packGpuColumnStratigraphyRecord(entry.horizons);
-    entry.packedHash = hashPackedGpuRecordBytes(entry.packedRecord);
-    entry.valid = true;
+    CachedVoronoiColumnStratigraphyCold& coldEntry = clipmapState.cachedVoronoiStratigraphyCold[columnIndex];
+    coldEntry.packedRecord = packGpuColumnStratigraphyRecord(hotEntry.horizons);
+    coldEntry.packedHash = hashPackedGpuRecordBytes(coldEntry.packedRecord);
+    hotEntry.valid = true;
 }
 
 } // namespace derivean::terrain::sparseSdf::detail

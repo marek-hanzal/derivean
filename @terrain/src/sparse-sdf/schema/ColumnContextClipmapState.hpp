@@ -2,12 +2,13 @@
 
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/schema/BaselineColumnFluidState.hpp"
-#include "sparse-sdf/schema/CachedVoronoiColumnStratigraphy.hpp"
+#include "sparse-sdf/schema/CachedVoronoiColumnStratigraphyCold.hpp"
+#include "sparse-sdf/schema/CachedVoronoiColumnStratigraphyHot.hpp"
 #include "sparse-sdf/schema/ClipmapDirtyChartRectangle.hpp"
 #include "sparse-sdf/schema/ColumnContextSpatialEnvelopeTile.hpp"
 #include "sparse-sdf/schema/DirtyClipmapBufferSpan.hpp"
 #include "sparse-sdf/schema/DirtyClipmapCoordinate.hpp"
-#include "sparse-sdf/schema/EvaluatedClipmapCellScratch.hpp"
+#include "sparse-sdf/schema/EvaluatedClipmapCellHotScratch.hpp"
 #include "sparse-sdf/schema/GpuColumnContextCell.hpp"
 #include "sparse-sdf/schema/GpuColumnStratigraphyRecord.hpp"
 #include "sparse-sdf/schema/GpuGeologicalStackRecipe.hpp"
@@ -43,17 +44,21 @@ struct ColumnContextClipmapState {
     std::uint64_t internTableOverflowCount = 0U;
     bool loggedInternTableOverflow = false;
 
-    // Persistent Voronoi column stratigraphy cache preserved across same-planet chart re-anchors.
-    std::vector<CachedVoronoiColumnStratigraphy> cachedVoronoiStratigraphy;
+    // Persistent Voronoi column stratigraphy cache preserved across same-planet chart re-anchors, split into hot
+    // horizon profiles (parallel cell sampling) and cold 544 B packed GPU records (once-per-column epoch interning).
+    std::vector<CachedVoronoiColumnStratigraphyHot> cachedVoronoiStratigraphyHot;
+    std::vector<CachedVoronoiColumnStratigraphyCold> cachedVoronoiStratigraphyCold;
     std::vector<std::uint32_t> cachedColumnInternedStratigraphyIndex;
     std::uint64_t cachedStratigraphyPlanetSeed = 0U;
     std::uint64_t cachedStratigraphyBaseRevision = 0U;
     const void* cachedStratigraphyStatePointer = nullptr;
     const void* cachedStratigraphyPlanetaryCellsPointer = nullptr;
 
-    // Persistent per-ring evaluation scratch buffers eliminating ~206 MB transient heap churn per chart re-anchor.
+    // Persistent per-ring evaluation scratch buffers eliminating ~206 MB transient heap churn per chart re-anchor,
+    // with cold 240 B packed recipes split out-of-line so ocean & horizon cells never pollute hot commit scans.
     std::vector<DirtyClipmapCoordinate> scratchDirtyCoordinates;
-    std::vector<EvaluatedClipmapCellScratch> scratchEvaluatedSamples;
+    std::vector<EvaluatedClipmapCellHotScratch> scratchEvaluatedSamples;
+    std::vector<GpuGeologicalStackRecipe> scratchPackedRecipes;
     std::vector<GpuColumnStratigraphyRecord> scratchFallbackStratigraphyRecords;
     std::vector<std::uint64_t> scratchFallbackStratigraphyHashes;
     std::array<std::array<std::uint64_t, 2U>, sparseSdfClipmapRingSide> scratchDirtyRowColumnMasks{};

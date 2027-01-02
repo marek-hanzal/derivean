@@ -1,4 +1,4 @@
-// Cohesive core SlotMap and LeastRecentlyUsedSlotMap unit contract checks (256 lines): verifies handle encoding,
+// Cohesive core SlotMap and LeastRecentlyUsedSlotMap unit contract checks (259 lines): verifies handle encoding,
 // swap-and-pop contiguity, stale-handle immunity, exception safety, and randomized oracle parity.
 #include "slot-map/SlotMapTests.hpp"
 
@@ -18,6 +18,8 @@ namespace derivean::engine::test {
 
 [[nodiscard]] bool checkSlotMapGrowthAndEdgeCases();
 [[nodiscard]] bool checkSlotMapEngineIntegrations();
+[[nodiscard]] bool checkSplitHotColdSlotMap();
+[[nodiscard]] bool runHotColdCacheBenchmarks();
 
 namespace {
 
@@ -250,7 +252,8 @@ struct MoveOnlyPayload {
 
 bool checkSlotMap() {
     return verifyGenerationOperationsAndPackedHandles() && verifySlotMapContiguityAndStaleHandleImmunity() &&
-           verifyLeastRecentlyUsedSlotMap() && checkSlotMapGrowthAndEdgeCases() && checkSlotMapEngineIntegrations();
+           verifyLeastRecentlyUsedSlotMap() && checkSlotMapGrowthAndEdgeCases() && checkSlotMapEngineIntegrations() &&
+           checkSplitHotColdSlotMap() && runHotColdCacheBenchmarks();
 }
 
 } // namespace derivean::engine::test
