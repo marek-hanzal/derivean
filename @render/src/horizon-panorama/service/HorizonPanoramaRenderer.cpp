@@ -1,4 +1,4 @@
-// Cohesive RAII service implementation for the 50-250 km Horizon Panoramic Cache (320 lines): owns single-writer
+// Cohesive RAII service implementation for the 50-250 km Horizon Panoramic Cache (322 lines): owns single-writer
 // rolling 1/12-azimuth slice scheduling, atomic pending-state commit/rollback, fullscreen composite recording, and
 // triple-buffered single-flight non-blocking async active-pixel telemetry readback.
 #include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
@@ -44,6 +44,8 @@ void captureHorizonObserverSignature(HorizonPanoramaCacheState& cacheStateInOut,
     cacheStateInOut.cachedLunarEclipseUmbraDepth = frame.lunarEclipseUmbraDepth;
     cacheStateInOut.cachedSolarEclipseActive = frame.solarEclipseActive;
     cacheStateInOut.cachedEclipseMoonCenter = frame.eclipseMoonCenter;
+    cacheStateInOut.cachedAtmosphericOptics = frame.atmosphericOptics;
+    cacheStateInOut.cachedAmbientMoltenSkinParameters = frame.ambientMoltenSkinParameters;
 }
 
 } // namespace

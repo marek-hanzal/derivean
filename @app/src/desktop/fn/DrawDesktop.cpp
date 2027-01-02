@@ -208,6 +208,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
             if (!commands) {
                 return DesktopFrameResult::Failed;
             }
+            graphicsDevice.beginFrameUploadEpoch();
 
             const auto encodeStarted =
                 trackPerformanceOverlay ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
@@ -231,6 +232,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
             identity.paperWhiteLuminanceNits = graphicsDevice.sdrPaperWhiteNits();
             auto presentation = Presentation::unavailable;
             bool submitted = false;
+            SDL_GPUFence* submissionCompletionFence = nullptr;
             std::optional<std::chrono::steady_clock::time_point> commandBufferSubmittedTimestamp{};
             const auto submit = [&](bool accepted) {
                 DERIVEAN_PROFILE_SCOPE("SwapchainPresent");
@@ -238,7 +240,8 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
                     presentation = frame.present(commands, window);
                 }
                 commandBufferSubmittedTimestamp = std::chrono::steady_clock::now();
-                submitted = SDL_SubmitGPUCommandBuffer(commands);
+                submissionCompletionFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+                submitted = (submissionCompletionFence != nullptr);
                 return submitted && presentation == Presentation::complete;
             };
 
@@ -252,6 +255,7 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
             }
             const auto frameSubmitted = std::chrono::steady_clock::now();
             desktop.finishFrameSubmission(submitted);
+            graphicsDevice.finishFrameUploadSubmission(submitted, submissionCompletionFence);
             detail::recordDesktopPerformanceAfterSubmission(desktop, overlayAndSubmitStarted, submitted && drawn);
 
             if (!submitted || presentation == Presentation::failed) {

@@ -40,6 +40,7 @@ class BinaryPipelineCache final {
 
     [[nodiscard]] PipelineCompilationSnapshot compilationSnapshot() const noexcept;
     [[nodiscard]] PipelineCacheTelemetry snapshotTelemetry() const noexcept;
+    [[nodiscard]] bool hasUnflushedMutations() const noexcept;
 
     [[nodiscard]] const PipelineCacheEnvironmentFingerprint& environmentFingerprint() const noexcept {
         return environmentFingerprint_;
@@ -67,12 +68,14 @@ class BinaryPipelineCache final {
     bool diskPersistenceEnabled_ = true;
     bool initialized_ = false;
 
+    mutable std::mutex flushMutex_;
     mutable std::mutex cacheMutex_;
     std::unordered_map<PipelineSlotKey, BinaryPipelineCacheEntryRecord, PipelineSlotKeyHash> loadedDiskEntries_;
     std::unordered_map<PipelineSlotKey, BinaryPipelineCacheEntryRecord, PipelineSlotKeyHash> activeEntries_;
     BinaryPipelineCacheLoadStatus diskLoadStatus_ = BinaryPipelineCacheLoadStatus::NotLoaded;
     bool corruptCacheRecovered_ = false;
-    bool dirty_ = false;
+    std::uint64_t mutationGeneration_ = 0U;
+    std::uint64_t persistedGeneration_ = 0U;
     std::uint32_t loadedDiskEntryCount_ = 0U;
     std::uint32_t persistedDiskEntryCount_ = 0U;
     std::uint64_t binaryCacheHitCount_ = 0U;

@@ -31,6 +31,9 @@ SDL_GPUBuffer* uploadGpuBuffer(SDL_GPUDevice* gpuDevice, SDL_GPUBufferUsageFlags
             if (commandBuffer != nullptr) {
                 if (uploadRing->uploadBuffer(commandBuffer, bufferHandle, 0U, bytes.data(), byteCount, false)) {
                     uploaded = SDL_SubmitGPUCommandBuffer(commandBuffer);
+                    if (uploaded) {
+                        uploadRing->markActiveSlotSubmittedWithoutFence();
+                    }
                 } else {
                     SDL_CancelGPUCommandBuffer(commandBuffer);
                 }

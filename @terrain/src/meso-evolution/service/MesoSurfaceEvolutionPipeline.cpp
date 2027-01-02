@@ -1,4 +1,4 @@
-// Cohesive RAII lifecycle & top-level operator scheduling (528 lines) for MesoSurfaceEvolutionPipeline; owns all GPU
+// Cohesive RAII lifecycle & top-level operator scheduling (537 lines) for MesoSurfaceEvolutionPipeline; owns all GPU
 // compute pipelines, lazily allocated & idle-releasable ping-pong scratch textures, and conditional zero-work dispatch
 // ordering for Operators 1..11.
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
@@ -87,10 +87,13 @@ MesoSurfaceEvolutionPipeline::~MesoSurfaceEvolutionPipeline() {
 
 bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::string& errorMessageOut,
                                               bool allocateLegacyMacroMasks, bool allocateScratchImmediately,
-                                              bool allocateInternalSeedMasks) {
+                                              bool allocateInternalSeedMasks,
+                                              AcquireComputePipelineCallback acquireComputePipeline,
+                                              void* acquireComputePipelineContext) {
     gpuDevice_ = gpuDevice;
     allocateLegacyMacroMasks_ = allocateLegacyMacroMasks;
     allocateInternalSeedMasks_ = allocateInternalSeedMasks;
+    ownsComputePipelines_ = (acquireComputePipeline == nullptr);
     if (gpuDevice_ == nullptr) {
         errorMessageOut = "SDL_GPUDevice handle is null for MesoSurfaceEvolutionPipeline.";
         return false;
@@ -113,56 +116,59 @@ bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::str
         return false;
     }
 
-    tectonicStratigraphyPipeline_ = createEmbeddedTerrainComputePipeline(
-        gpuDevice_, EmbeddedComputePipelineSpecification{
-                        .resourcePath = "shader/meso-evolution/MesoTectonicAndStratigraphy.comp",
-                        .readWriteStorageTextureCount = 3U,
-                        .uniformBufferCount = 1U,
-                        .threadCountX = 8U,
-                        .threadCountY = 8U,
-                        .threadCountZ = 1U,
-                        .samplerCount = 2U,
-                    });
-    hydraulicThermalPipeline_ = createEmbeddedTerrainComputePipeline(
-        gpuDevice_, EmbeddedComputePipelineSpecification{
-                        .resourcePath = "shader/meso-evolution/MesoHydraulicAndThermal.comp",
-                        .readWriteStorageTextureCount = 4U,
-                        .uniformBufferCount = 1U,
-                        .threadCountX = 16U,
-                        .threadCountY = 16U,
-                        .threadCountZ = 1U,
-                        .samplerCount = 5U,
-                    });
-    surfaceTransportPipeline_ = createEmbeddedTerrainComputePipeline(
-        gpuDevice_, EmbeddedComputePipelineSpecification{
-                        .resourcePath = "shader/meso-evolution/MesoSurfaceTransportOperators.comp",
-                        .readWriteStorageTextureCount = 2U,
-                        .uniformBufferCount = 1U,
-                        .threadCountX = 16U,
-                        .threadCountY = 16U,
-                        .threadCountZ = 1U,
-                        .samplerCount = 5U,
-                    });
-    extendedOperatorsPipeline_ = createEmbeddedTerrainComputePipeline(
-        gpuDevice_, EmbeddedComputePipelineSpecification{
-                        .resourcePath = "shader/meso-evolution/MesoExtendedOperators.comp",
-                        .readWriteStorageTextureCount = 4U,
-                        .uniformBufferCount = 1U,
-                        .threadCountX = 16U,
-                        .threadCountY = 16U,
-                        .threadCountZ = 1U,
-                        .samplerCount = 8U,
-                    });
-    maskFinalizePipeline_ = createEmbeddedTerrainComputePipeline(
-        gpuDevice_, EmbeddedComputePipelineSpecification{
-                        .resourcePath = "shader/meso-evolution/MesoMaskFinalize.comp",
-                        .readWriteStorageTextureCount = 5U,
-                        .uniformBufferCount = 1U,
-                        .threadCountX = 8U,
-                        .threadCountY = 8U,
-                        .threadCountZ = 1U,
-                        .samplerCount = 6U,
-                    });
+    const auto resolveComputePipeline =
+        [&](const EmbeddedComputePipelineSpecification& specification) noexcept -> SDL_GPUComputePipeline* {
+        if (acquireComputePipeline != nullptr) {
+            return acquireComputePipeline(acquireComputePipelineContext, specification);
+        }
+        return createEmbeddedTerrainComputePipeline(gpuDevice_, specification);
+    };
+
+    tectonicStratigraphyPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
+        .resourcePath = "shader/meso-evolution/MesoTectonicAndStratigraphy.comp",
+        .readWriteStorageTextureCount = 3U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 8U,
+        .threadCountY = 8U,
+        .threadCountZ = 1U,
+        .samplerCount = 2U,
+    });
+    hydraulicThermalPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
+        .resourcePath = "shader/meso-evolution/MesoHydraulicAndThermal.comp",
+        .readWriteStorageTextureCount = 4U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 16U,
+        .threadCountY = 16U,
+        .threadCountZ = 1U,
+        .samplerCount = 5U,
+    });
+    surfaceTransportPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
+        .resourcePath = "shader/meso-evolution/MesoSurfaceTransportOperators.comp",
+        .readWriteStorageTextureCount = 2U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 16U,
+        .threadCountY = 16U,
+        .threadCountZ = 1U,
+        .samplerCount = 5U,
+    });
+    extendedOperatorsPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
+        .resourcePath = "shader/meso-evolution/MesoExtendedOperators.comp",
+        .readWriteStorageTextureCount = 4U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 16U,
+        .threadCountY = 16U,
+        .threadCountZ = 1U,
+        .samplerCount = 8U,
+    });
+    maskFinalizePipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
+        .resourcePath = "shader/meso-evolution/MesoMaskFinalize.comp",
+        .readWriteStorageTextureCount = 5U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 8U,
+        .threadCountY = 8U,
+        .threadCountZ = 1U,
+        .samplerCount = 6U,
+    });
     if (tectonicStratigraphyPipeline_ == nullptr || hydraulicThermalPipeline_ == nullptr ||
         surfaceTransportPipeline_ == nullptr || extendedOperatorsPipeline_ == nullptr ||
         maskFinalizePipeline_ == nullptr) {
@@ -371,7 +377,9 @@ void MesoSurfaceEvolutionPipeline::shutdown() noexcept {
          {&tectonicStratigraphyPipeline_, &hydraulicThermalPipeline_, &surfaceTransportPipeline_,
           &extendedOperatorsPipeline_, &maskFinalizePipeline_}) {
         if (*slot != nullptr) {
-            SDL_ReleaseGPUComputePipeline(gpuDevice_, *slot);
+            if (ownsComputePipelines_) {
+                SDL_ReleaseGPUComputePipeline(gpuDevice_, *slot);
+            }
             *slot = nullptr;
         }
     }
@@ -387,6 +395,7 @@ void MesoSurfaceEvolutionPipeline::shutdown() noexcept {
         nearestClampSampler_ = nullptr;
     }
     allocatedPersistentGpuBytes_ = 0U;
+    ownsComputePipelines_ = true;
     lastOutputElevationInTextureB_ = false;
     gpuDevice_ = nullptr;
 }

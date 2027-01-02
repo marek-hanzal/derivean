@@ -108,6 +108,25 @@ class UnifiedMemoryUploadRing {
     // Re-entrant per-frame epoch brackets advancing through the 3 frame-in-flight ring slots safely.
     void beginFrameUploadEpoch() noexcept;
     void finishFrameUploadSubmission(bool wasSubmitted, SDL_GPUFence* ownedCompletionFence = nullptr) noexcept;
+    void markActiveSlotSubmittedWithoutFence() noexcept;
+
+    [[nodiscard]] bool isWindowSwapchainPaced() const noexcept {
+        return windowSwapchainPaced_;
+    }
+
+    [[nodiscard]] std::uint32_t activeFrameEpochDepth() const noexcept {
+        return activeFrameEpochDepth_;
+    }
+
+    [[nodiscard]] std::uint32_t activeSlotCursorBytes() const noexcept {
+        return slots_[activeSlotIndex_].cursorBytes;
+    }
+
+    [[nodiscard]] std::size_t pendingRetiredTransferBufferCount() const noexcept;
+
+    [[nodiscard]] std::uint64_t unfencedGpuIdleWaitCount() const noexcept {
+        return unfencedGpuIdleWaitCount_;
+    }
 
     // Begins a coalesced upload batch writing directly into the current slot's shared memory (or staged fallback).
     [[nodiscard]] UnifiedMemoryUploadBatch beginBatch() noexcept;
@@ -171,6 +190,7 @@ class UnifiedMemoryUploadRing {
     std::uint64_t totalRingAllocatedGpuBytes_ = 0ULL;
     std::uint32_t totalTransferBufferAllocationsSinceInitialization_ = 0U;
     std::uint64_t completedFrameCount_ = 0ULL;
+    std::uint64_t unfencedGpuIdleWaitCount_ = 0ULL;
     UnifiedMemoryUploadTelemetry activeFrameTelemetry_{};
     UnifiedMemoryUploadTelemetry lastCompletedFrameTelemetry_{};
 };

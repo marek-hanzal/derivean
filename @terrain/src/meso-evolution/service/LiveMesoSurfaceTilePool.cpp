@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy allocation, idle scratch release, hot/cold split 2x2 world-locked slot scheduling,
-// and CPU 64x64 heightfield queries (925 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state,
+// and CPU 64x64 heightfield queries (945 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state,
 // generation tracking, and queries). GPU compute pass recording and async readback harvesting live in
 // LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
@@ -30,11 +30,16 @@ LiveMesoSurfaceTilePool::~LiveMesoSurfaceTilePool() {
     shutdown();
 }
 
-bool LiveMesoSurfaceTilePool::initialize(SDL_GPUDevice* gpuDevice, std::string& errorMessageOut) {
+bool LiveMesoSurfaceTilePool::initialize(SDL_GPUDevice* gpuDevice, std::string& errorMessageOut,
+                                         AcquireComputePipelineCallback acquireComputePipeline,
+                                         void* acquireComputePipelineContext) {
     if (initialized_) {
         return true;
     }
     gpuDevice_ = gpuDevice;
+    acquireComputePipeline_ = acquireComputePipeline;
+    acquireComputePipelineContext_ = acquireComputePipelineContext;
+    ownsComputePipelines_ = (acquireComputePipeline == nullptr);
     if (gpuDevice_ == nullptr) {
         errorMessageOut = "SDL_GPUDevice handle is null for LiveMesoSurfaceTilePool.";
         return false;
@@ -92,43 +97,49 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
     std::string pipelineError;
     // Live planetary tiles consume only physical masks & deltas (never @catalog's 16 MiB legacyMacroMasksTexture_) and
     // lazily allocate/release evolution scratch textures strictly around active tile bakes.
-    if (!evolutionPipeline_.initialize(gpuDevice_, pipelineError, false, false, false)) {
+    if (!evolutionPipeline_.initialize(gpuDevice_, pipelineError, false, false, false, acquireComputePipeline_,
+                                       acquireComputePipelineContext_)) {
         std::fprintf(stderr, "[live-meso] Evolution pipeline init failed: %s\n", pipelineError.c_str());
         return false;
     }
 
-    upsampleSeedPipeline_ = createEmbeddedTerrainComputePipeline(
-        gpuDevice_, EmbeddedComputePipelineSpecification{
-                        .resourcePath = "shader/meso-evolution/UpsampleMesoSeedGrid.comp",
-                        .readWriteStorageTextureCount = 2U,
-                        .uniformBufferCount = 1U,
-                        .threadCountX = 8U,
-                        .threadCountY = 8U,
-                        .threadCountZ = 1U,
-                        .samplerCount = 2U,
-                    });
-    finalizeSlotPipeline_ = createEmbeddedTerrainComputePipeline(
-        gpuDevice_, EmbeddedComputePipelineSpecification{
-                        .resourcePath = "shader/meso-evolution/FinalizeLiveMesoTileSlot.comp",
-                        .readWriteStorageBufferCount = 1U,
-                        .readWriteStorageTextureCount = 5U,
-                        .uniformBufferCount = 1U,
-                        .threadCountX = 8U,
-                        .threadCountY = 8U,
-                        .threadCountZ = 1U,
-                        .samplerCount = 6U,
-                    });
-    applyToClipmapPipeline_ = createEmbeddedTerrainComputePipeline(
-        gpuDevice_, EmbeddedComputePipelineSpecification{
-                        .resourcePath = "shader/meso-evolution/ApplyMesoSurfaceToClipmap.comp",
-                        .readOnlyStorageBufferCount = 1U,
-                        .readWriteStorageBufferCount = 1U,
-                        .uniformBufferCount = 2U,
-                        .threadCountX = 64U,
-                        .threadCountY = 1U,
-                        .threadCountZ = 1U,
-                        .samplerCount = 5U,
-                    });
+    const auto resolveComputePipeline =
+        [this](const EmbeddedComputePipelineSpecification& specification) noexcept -> SDL_GPUComputePipeline* {
+        if (acquireComputePipeline_ != nullptr) {
+            return acquireComputePipeline_(acquireComputePipelineContext_, specification);
+        }
+        return createEmbeddedTerrainComputePipeline(gpuDevice_, specification);
+    };
+
+    upsampleSeedPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
+        .resourcePath = "shader/meso-evolution/UpsampleMesoSeedGrid.comp",
+        .readWriteStorageTextureCount = 2U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 8U,
+        .threadCountY = 8U,
+        .threadCountZ = 1U,
+        .samplerCount = 2U,
+    });
+    finalizeSlotPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
+        .resourcePath = "shader/meso-evolution/FinalizeLiveMesoTileSlot.comp",
+        .readWriteStorageBufferCount = 1U,
+        .readWriteStorageTextureCount = 5U,
+        .uniformBufferCount = 1U,
+        .threadCountX = 8U,
+        .threadCountY = 8U,
+        .threadCountZ = 1U,
+        .samplerCount = 6U,
+    });
+    applyToClipmapPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
+        .resourcePath = "shader/meso-evolution/ApplyMesoSurfaceToClipmap.comp",
+        .readOnlyStorageBufferCount = 1U,
+        .readWriteStorageBufferCount = 1U,
+        .uniformBufferCount = 2U,
+        .threadCountX = 64U,
+        .threadCountY = 1U,
+        .threadCountZ = 1U,
+        .samplerCount = 5U,
+    });
 
     constexpr SDL_GPUTextureUsageFlags arrayUsage =
         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
@@ -310,9 +321,15 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
         detail::releaseGpuTransferBuffer(gpuDevice_, seedUploadTransferBuffer_);
         detail::releaseGpuBuffer(gpuDevice_, dirtyClipmapBitmaskGpuBuffer_);
         detail::releaseGpuTransferBuffer(gpuDevice_, dirtyClipmapBitmaskTransferBuffer_);
-        detail::releaseGpuComputePipeline(gpuDevice_, upsampleSeedPipeline_);
-        detail::releaseGpuComputePipeline(gpuDevice_, finalizeSlotPipeline_);
-        detail::releaseGpuComputePipeline(gpuDevice_, applyToClipmapPipeline_);
+        if (ownsComputePipelines_) {
+            detail::releaseGpuComputePipeline(gpuDevice_, upsampleSeedPipeline_);
+            detail::releaseGpuComputePipeline(gpuDevice_, finalizeSlotPipeline_);
+            detail::releaseGpuComputePipeline(gpuDevice_, applyToClipmapPipeline_);
+        } else {
+            upsampleSeedPipeline_ = nullptr;
+            finalizeSlotPipeline_ = nullptr;
+            applyToClipmapPipeline_ = nullptr;
+        }
         detail::releaseGpuTexture(gpuDevice_, fallbackElevationDeltaArray_);
         detail::releaseGpuTexture(gpuDevice_, fallbackWaterArray_);
         detail::releaseGpuTexture(gpuDevice_, fallbackPrimaryMasksArray_);
@@ -323,6 +340,9 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
     }
     evolutionPipeline_.shutdown();
     gpuDevice_ = nullptr;
+    acquireComputePipeline_ = nullptr;
+    acquireComputePipelineContext_ = nullptr;
+    ownsComputePipelines_ = true;
     activeQuadrantSlotIndices_.fill(0xFFFFFFFFU);
     residentPoolGpuBytes_ = 0U;
     bakeScratchGpuBytes_ = 0U;

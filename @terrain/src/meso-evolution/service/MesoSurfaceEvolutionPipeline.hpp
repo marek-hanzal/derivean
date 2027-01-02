@@ -2,6 +2,7 @@
 
 #include "meso-evolution/schema/MesoEvolutionOutputs.hpp"
 #include "meso-evolution/schema/MesoEvolutionRecipe.hpp"
+#include "resource/schema/EmbeddedComputePipelineSpecification.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
@@ -9,6 +10,9 @@
 #include <string>
 
 namespace derivean::terrain::meso_evolution {
+
+using AcquireComputePipelineCallback =
+    SDL_GPUComputePipeline* (*)(void* context, const EmbeddedComputePipelineSpecification& specification) noexcept;
 
 // Shared RAII layered GPU compute service executing the 11 physical meso-scale surface evolution operators on a
 // 2048x2048 (with 512x512 multi-scale coarse acceleration) heightfield and producing baked physical masks + exact
@@ -24,7 +28,9 @@ class MesoSurfaceEvolutionPipeline final {
 
     [[nodiscard]] bool initialize(SDL_GPUDevice* gpuDevice, std::string& errorMessageOut,
                                   bool allocateLegacyMacroMasks = true, bool allocateScratchImmediately = true,
-                                  bool allocateInternalSeedMasks = true);
+                                  bool allocateInternalSeedMasks = true,
+                                  AcquireComputePipelineCallback acquireComputePipeline = nullptr,
+                                  void* acquireComputePipelineContext = nullptr);
     void shutdown() noexcept;
     [[nodiscard]] bool ensureScratchTexturesAllocated(std::string* errorMessageOut = nullptr);
     void releaseScratchTextures() noexcept;
@@ -154,6 +160,7 @@ class MesoSurfaceEvolutionPipeline final {
     std::size_t allocatedPersistentGpuBytes_ = 0U;
     bool allocateLegacyMacroMasks_ = true;
     bool allocateInternalSeedMasks_ = true;
+    bool ownsComputePipelines_ = true;
     bool scratchTexturesAllocated_ = false;
     bool lastOutputElevationInTextureB_ = false;
 };

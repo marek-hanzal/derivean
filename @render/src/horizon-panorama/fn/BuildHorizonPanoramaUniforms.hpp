@@ -12,6 +12,7 @@
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 namespace derivean::render::horizonPanorama {
 
@@ -35,6 +36,8 @@ struct HorizonPanoramaObserverFrame {
     float lunarEclipseUmbraDepth = 0.0f;
     std::uint32_t solarEclipseActive = 0U;
     glm::vec3 eclipseMoonCenter{0.0f, 0.0f, 0.0f};
+    world::AtmosphericOpticalUniforms atmosphericOptics{};
+    glm::vec4 ambientMoltenSkinParameters{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 [[nodiscard]] inline glm::vec3 normalizeHorizonDirectionOrDefault(const glm::vec3& vectorValue,
@@ -81,6 +84,8 @@ struct HorizonPanoramaObserverFrame {
     frame.lunarEclipseUmbraDepth = surfaceUniforms.cascadeAnchorSurfacePointAndReserved.w;
     frame.solarEclipseActive = surfaceUniforms.regionalGeometry.y;
     frame.eclipseMoonCenter = glm::vec3(surfaceUniforms.localEclipseGeometry.moonCenterAndRadius);
+    frame.atmosphericOptics = surfaceUniforms.atmosphericOptics;
+    frame.ambientMoltenSkinParameters = surfaceUniforms.ambientMoltenSkinParameters;
     return frame;
 }
 
@@ -118,7 +123,9 @@ struct HorizonPanoramaObserverFrame {
             horizonPanoramaAtmospherePressureTolerance ||
         std::abs(frame.scaleHeightMeters - cacheState.cachedScaleHeightMeters) > 1.0f ||
         frame.solarEclipseActive != cacheState.cachedSolarEclipseActive ||
-        std::abs(frame.solarIrradianceScale - cacheState.cachedSolarIrradianceScale) > 1.0e-3f) {
+        std::abs(frame.solarIrradianceScale - cacheState.cachedSolarIrradianceScale) > 1.0e-3f ||
+        !(frame.atmosphericOptics == cacheState.cachedAtmosphericOptics) ||
+        frame.ambientMoltenSkinParameters != cacheState.cachedAmbientMoltenSkinParameters) {
         return true;
     }
     return false;

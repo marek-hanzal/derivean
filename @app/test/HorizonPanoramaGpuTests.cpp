@@ -1,4 +1,4 @@
-// Cohesive GPU contract suite for Issue #711 (Horizon Panoramic Cache 50-250 km; ~560 lines): verifies authoritative
+// Cohesive GPU contract suite for Issue #711 (Horizon Panoramic Cache 50-250 km; 633 lines): verifies authoritative
 // Seed 42 mountain summit silhouettes with zero NaN/Inf, amortized 1/12-slice GPU budget (<0.15 ms) and bit-exact
 // 12-frame convergence, seamless 45-55 km live-terrain handoff (zero black band / inverted depth), and
 // ocean/night/eclipse.
@@ -10,6 +10,7 @@
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "column-atmosphere/fn/AtmosphericRadiativeTransfer.hpp"
 #include "horizon-panorama/constant/HorizonPanoramaConstants.hpp"
+#include "horizon-panorama/fn/BuildHorizonPanoramaUniforms.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/fn/BuildPlanetSurfaceUniforms.hpp"
@@ -474,6 +475,75 @@ bool verifyHorizonPanoramaGpu(render::device::GraphicsDevice& graphicsDevice) {
                 sliceProgressionMonotonic ? 1 : 0, exactConvergence ? 1 : 0, rotationZeroWork ? 1 : 0,
                 measuredSliceGpuMilliseconds, amortizedPassed ? 1 : 0);
 
+    // 2b. Verify atmosphericOptics and ambientMoltenSkinParameters changes invalidate the panorama cache and trigger
+    // a clean full rebake even when pressure, scale height, observer, and sun direction stay unchanged.
+    bool opticsAndMoltenInvalidationPassed = false;
+    {
+        render::world::PlanetSurfaceDrawOptions hazyOptions = progressiveOptions;
+        hazyOptions.atmosphericOptics.mieOpticalDepthAndMultiScatterWeight = {0.42f, 0.38f, 0.35f, 0.55f};
+        hazyOptions.atmosphericOptics.lowerBoundaryThermalRadianceAndFogExtinction.w = 1.2e-4f;
+        const auto hazyImage = renderHorizonTestFrame(graphicsDevice, renderer, skyTextures, summitExplorer, *relief,
+                                                      planetRadiusMeters, daylightSky, hazyOptions);
+        const bool atmosphericRebakeDispatched =
+            (hazyImage != nullptr) &&
+            (renderer.horizonPanoramaRenderer().cacheState().lastDispatchedColumnCount == horizonPanoramaWidthTexels);
+        SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
+        HorizonPanoramaReadbackData hazyReadback{};
+        const bool hazyDownloaded = atmosphericRebakeDispatched &&
+                                    downloadHorizonPanoramaTextures(graphicsDevice.deviceHandle(),
+                                                                    renderer.horizonPanoramaRenderer(), hazyReadback);
+        const HorizonPanoramaReadbackSummary hazySummary = summarizeHorizonPanoramaReadback(hazyReadback);
+        const bool atmosphericRadianceChanged = hazyDownloaded && hazySummary.nonFiniteCount == 0U &&
+                                                (hazyReadback.halfRadianceRgba != warmupReadback.halfRadianceRgba);
+
+        const auto& sparseSignedDistance = renderer.sparseSignedDistanceRenderer();
+        const auto& atmosphereLookup = renderer.atmosphereLookupTextures();
+        const auto explorerView =
+            engine::surfaceExplorer::readSurfaceExplorerView(summitExplorer, planetRadiusMeters, relief.get());
+        const glm::dvec3 viewUp = glm::cross(explorerView.right, explorerView.look);
+        render::world::PlanetSurfaceUniforms moltenUniforms = render::world::buildPlanetSurfaceUniforms(
+            summitExplorer, explorerView, viewUp, planetRadiusMeters,
+            static_cast<float>(testFrameWidthPixels) / static_cast<float>(testFrameHeightPixels),
+            static_cast<float>(engine::surfaceExplorer::surfaceCameraVerticalFieldOfViewRadians), daylightSky,
+            hazyOptions, 1.0f);
+        const HorizonPanoramaCacheState settledState = renderer.horizonPanoramaRenderer().cacheState();
+        const bool unchangedStillCached =
+            !requiresHorizonPanoramaFullRefresh(settledState, extractHorizonPanoramaObserverFrame(moltenUniforms),
+                                                sparseSignedDistance.activeFrameIdentity());
+
+        moltenUniforms.ambientMoltenSkinParameters = {1450.0f, 1180.0f, 1020.0f, 1320.0f};
+        const bool moltenInvalidatesCache =
+            requiresHorizonPanoramaFullRefresh(settledState, extractHorizonPanoramaObserverFrame(moltenUniforms),
+                                               sparseSignedDistance.activeFrameIdentity());
+        bool moltenRebakeDispatched = false;
+        if (SDL_GPUCommandBuffer* moltenCommands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+            moltenCommands != nullptr) {
+            const bool encoded = renderer.horizonPanoramaRenderer().prepareAndUpdateSlices(
+                moltenCommands, moltenUniforms, sparseSignedDistance.activeGridUniforms(),
+                sparseSignedDistance.columnContextClipmapBuffer(), atmosphereLookup.directTransmittanceTexture(),
+                atmosphereLookup.samplingUniforms(), sparseSignedDistance.activeFrameIdentity(), 0U, true);
+            SDL_GPUFence* const moltenFence =
+                encoded ? SDL_SubmitGPUCommandBufferAndAcquireFence(moltenCommands) : nullptr;
+            if (!encoded) {
+                SDL_CancelGPUCommandBuffer(moltenCommands);
+            }
+            renderer.horizonPanoramaRenderer().finishSubmission(moltenFence != nullptr);
+            if (moltenFence != nullptr) {
+                SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &moltenFence, 1U);
+                SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), moltenFence);
+                moltenRebakeDispatched = (renderer.horizonPanoramaRenderer().cacheState().lastDispatchedColumnCount ==
+                                          horizonPanoramaWidthTexels);
+            }
+        }
+        opticsAndMoltenInvalidationPassed = atmosphericRebakeDispatched && atmosphericRadianceChanged &&
+                                            unchangedStillCached && moltenInvalidatesCache && moltenRebakeDispatched;
+        std::printf("[horizon-panorama] optics+molten-invalidation atmoRebake=%d atmoDiff=%d unchangedCached=%d "
+                    "moltenInvalidated=%d moltenRebake=%d pass=%d\n",
+                    atmosphericRebakeDispatched ? 1 : 0, atmosphericRadianceChanged ? 1 : 0,
+                    unchangedStillCached ? 1 : 0, moltenInvalidatesCache ? 1 : 0, moltenRebakeDispatched ? 1 : 0,
+                    opticsAndMoltenInvalidationPassed ? 1 : 0);
+    }
+
     // 3. Re-warm summit panorama and verify seamless 45-55 km handoff + exact Reverse-Z depth against 0-50 km cutoff.
     const auto rewarmImage = renderHorizonTestFrame(graphicsDevice, renderer, skyTextures, summitExplorer, *relief,
                                                     planetRadiusMeters, daylightSky, fullWarmupOptions);
@@ -557,7 +627,7 @@ bool verifyHorizonPanoramaGpu(render::device::GraphicsDevice& graphicsDevice) {
 
     renderer.release();
     skyTextures.release();
-    return silhouettePassed && amortizedPassed && handoffPassed && regimesPassed;
+    return silhouettePassed && amortizedPassed && opticsAndMoltenInvalidationPassed && handoffPassed && regimesPassed;
 }
 
 } // namespace derivean::application::test

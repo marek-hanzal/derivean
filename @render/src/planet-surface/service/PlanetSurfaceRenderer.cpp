@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (363 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (384 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // AdaptiveTerrainRenderer, AuroraAirglowRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility,
 // contact shadows, visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven telemetry, and
 // filmic post-process passes).
@@ -16,6 +16,22 @@
 #include <utility>
 
 namespace derivean::render::world {
+namespace {
+
+[[nodiscard]] SDL_GPUComputePipeline* acquireCachedPlanetTerrainComputePipeline(
+    void* context, const terrain::EmbeddedComputePipelineSpecification& specification) noexcept {
+    if (context == nullptr) {
+        return nullptr;
+    }
+    try {
+        const auto* const graphicsDevice = static_cast<const device::GraphicsDevice*>(context);
+        return graphicsDevice->acquireCachedTerrainComputePipeline(specification);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+} // namespace
 
 using namespace engine::surfaceExplorer;
 
@@ -116,7 +132,8 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !visibilityBitmaskOcclusionRenderer_.initialize(graphicsDevice) ||
         !radianceCascadesRenderer_.initialize(graphicsDevice) || !epipolarGodRaysRenderer_.initialize(graphicsDevice) ||
         !temporalSuperResolutionPass_.initialize(graphicsDevice) ||
-        !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage) ||
+        !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage, &acquireCachedPlanetTerrainComputePipeline,
+                                             const_cast<void*>(static_cast<const void*>(graphicsDevice_))) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !adaptiveTerrainRenderer_.initialize(graphicsDevice) ||
         !prismaticColumnMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
@@ -331,6 +348,10 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     }
     clockAndExposure_.hasPendingLandingGeneration = false;
     if (!surfaceResourcesInitialized_) {
+        if (frameUploadEpochOpen_ && graphicsDevice_ != nullptr) {
+            graphicsDevice_->finishFrameUploadSubmission(wasSubmitted);
+            frameUploadEpochOpen_ = false;
+        }
         return;
     }
     adaptiveTerrainRenderer_.finishSubmission(wasSubmitted);

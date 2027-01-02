@@ -1,4 +1,4 @@
-// Cohesion note (359 lines): single lifecycle owner for UnifiedMemoryUploadRing — thread-safe device registry,
+// Cohesion note (386 lines): single lifecycle owner for UnifiedMemoryUploadRing — thread-safe device registry,
 // hardware capability probing, triple-buffered frame-in-flight slot allocation/rotation, fence synchronization,
 // and per-frame telemetry tracking.
 // Credits: Apple Inc. (Metal Best Practices Guide - Resource Storage Modes & Triple Buffering), Khronos Group
@@ -85,6 +85,7 @@ bool UnifiedMemoryUploadRing::initialize(SDL_GPUDevice* gpuDevice, bool windowSw
     totalRingAllocatedGpuBytes_ = 0ULL;
     totalTransferBufferAllocationsSinceInitialization_ = 0U;
     completedFrameCount_ = 0ULL;
+    unfencedGpuIdleWaitCount_ = 0ULL;
     activeFrameTelemetry_ = {};
     lastCompletedFrameTelemetry_ = {};
 
@@ -156,6 +157,7 @@ void UnifiedMemoryUploadRing::shutdown() noexcept {
     totalRingAllocatedGpuBytes_ = 0ULL;
     totalTransferBufferAllocationsSinceInitialization_ = 0U;
     completedFrameCount_ = 0ULL;
+    unfencedGpuIdleWaitCount_ = 0ULL;
     activeFrameTelemetry_ = {};
     lastCompletedFrameTelemetry_ = {};
 }
@@ -232,6 +234,21 @@ void UnifiedMemoryUploadRing::waitForSlotIdleBeforeReuse(UnifiedMemoryFrameRingS
     if (gpuDevice_ == nullptr) {
         return;
     }
+    if (slot.submittedWithoutFence) {
+        // Without a real completion fence, always wait for GPU idle before reusing the transfer buffer with
+        // cycle = false or releasing retired buffers, regardless of window swapchain pacing.
+        static_cast<void>(SDL_WaitForGPUIdle(gpuDevice_));
+        ++unfencedGpuIdleWaitCount_;
+        for (UnifiedMemoryFrameRingSlot& allSlot : slots_) {
+            if (allSlot.completionFence != nullptr) {
+                SDL_ReleaseGPUFence(gpuDevice_, allSlot.completionFence);
+                allSlot.completionFence = nullptr;
+            }
+            allSlot.submittedWithoutFence = false;
+            releaseSlotRetiredBuffers(allSlot);
+        }
+        return;
+    }
     if (slot.completionFence != nullptr) {
         if (!SDL_QueryGPUFence(gpuDevice_, slot.completionFence)) {
             static_cast<void>(SDL_WaitForGPUFences(gpuDevice_, true, &slot.completionFence, 1U));
@@ -242,19 +259,7 @@ void UnifiedMemoryUploadRing::waitForSlotIdleBeforeReuse(UnifiedMemoryFrameRingS
         releaseSlotRetiredBuffers(slot);
         return;
     }
-    if (slot.submittedWithoutFence) {
-        if (!windowSwapchainPaced_) {
-            // Headless rapid submission without explicit fences: wait once on wrap-around to prevent GPU read races.
-            static_cast<void>(SDL_WaitForGPUIdle(gpuDevice_));
-            for (UnifiedMemoryFrameRingSlot& allSlot : slots_) {
-                allSlot.submittedWithoutFence = false;
-                releaseSlotRetiredBuffers(allSlot);
-            }
-        } else {
-            slot.submittedWithoutFence = false;
-            releaseSlotRetiredBuffers(slot);
-        }
-    }
+    releaseSlotRetiredBuffers(slot);
 }
 
 void UnifiedMemoryUploadRing::beginFrameUploadEpoch() noexcept {
@@ -295,6 +300,7 @@ void UnifiedMemoryUploadRing::finishFrameUploadSubmission(bool wasSubmitted,
     }
     --activeFrameEpochDepth_;
     if (activeFrameEpochDepth_ > 0U) {
+        // Nested epoch exit: preserve recorded cursorBytes and retired buffers until the outermost epoch finishes.
         if (ownedCompletionFence != nullptr) {
             SDL_ReleaseGPUFence(gpuDevice_, ownedCompletionFence);
         }
@@ -310,13 +316,16 @@ void UnifiedMemoryUploadRing::finishFrameUploadSubmission(bool wasSubmitted,
         }
         if (ownedCompletionFence != nullptr) {
             slot.completionFence = ownedCompletionFence;
-            slot.submittedWithoutFence = false;
         } else if (slot.cursorBytes > 0U || !slot.retiredTransferBuffers.empty()) {
             slot.submittedWithoutFence = true;
         }
         ++completedFrameCount_;
     } else {
-        slot.cursorBytes = 0U;
+        if (!slot.submittedWithoutFence) {
+            slot.cursorBytes = 0U;
+            activeSlotTouchedInEpoch_ = false;
+            releaseSlotRetiredBuffers(slot);
+        }
         if (ownedCompletionFence != nullptr) {
             SDL_ReleaseGPUFence(gpuDevice_, ownedCompletionFence);
         }
@@ -331,6 +340,24 @@ void UnifiedMemoryUploadRing::finishFrameUploadSubmission(bool wasSubmitted,
     activeFrameTelemetry_.totalRingAllocatedGpuBytes = totalRingAllocatedGpuBytes_;
     activeFrameTelemetry_.completedFrameCount = completedFrameCount_;
     lastCompletedFrameTelemetry_ = activeFrameTelemetry_;
+}
+
+void UnifiedMemoryUploadRing::markActiveSlotSubmittedWithoutFence() noexcept {
+    if (gpuDevice_ == nullptr) {
+        return;
+    }
+    UnifiedMemoryFrameRingSlot& slot = slots_[activeSlotIndex_];
+    if (slot.cursorBytes > 0U || !slot.retiredTransferBuffers.empty()) {
+        slot.submittedWithoutFence = true;
+    }
+}
+
+std::size_t UnifiedMemoryUploadRing::pendingRetiredTransferBufferCount() const noexcept {
+    std::size_t retiredCount = 0U;
+    for (const UnifiedMemoryFrameRingSlot& slot : slots_) {
+        retiredCount += slot.retiredTransferBuffers.size();
+    }
+    return retiredCount;
 }
 
 UnifiedMemoryUploadTelemetry UnifiedMemoryUploadRing::currentFrameTelemetry() const noexcept {

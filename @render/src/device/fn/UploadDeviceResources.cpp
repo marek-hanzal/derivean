@@ -1,4 +1,4 @@
-// Cohesive GPU texture upload helpers (269 lines): routes 2D RGBA8, 4-channel float, and 3D mipmapped volume texture
+// Cohesive GPU texture upload helpers (274 lines): routes 2D RGBA8, 4-channel float, and 3D mipmapped volume texture
 // uploads through UnifiedMemoryUploadRing with 512-byte placement alignment and staged fallback for unregistered
 // devices.
 #include "device/fn/UploadDeviceResources.hpp"
@@ -14,7 +14,8 @@
 namespace derivean::render::device {
 namespace {
 
-[[nodiscard]] bool submitUnifiedBatch(SDL_GPUDevice* gpuDevice, unifiedMemory::UnifiedMemoryUploadBatch& batch,
+[[nodiscard]] bool submitUnifiedBatch(SDL_GPUDevice* gpuDevice, unifiedMemory::UnifiedMemoryUploadRing& uploadRing,
+                                      unifiedMemory::UnifiedMemoryUploadBatch& batch,
                                       SDL_GPUCopyPass* copies) noexcept {
     if (copies != nullptr) {
         return batch.flushIntoCopyPass(copies);
@@ -28,7 +29,11 @@ namespace {
         SDL_CancelGPUCommandBuffer(commandBuffer);
         return false;
     }
-    return SDL_SubmitGPUCommandBuffer(commandBuffer);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(commandBuffer);
+    if (submitted) {
+        uploadRing.markActiveSlotSubmittedWithoutFence();
+    }
+    return submitted;
 }
 
 SDL_GPUTexture* uploadSampledTexture(SDL_GPUDevice* gpuDevice, const void* pixelData, std::uint32_t widthPixels,
@@ -65,7 +70,7 @@ SDL_GPUTexture* uploadSampledTexture(SDL_GPUDevice* gpuDevice, const void* pixel
                 batch.reserveTextureUpload(textureHandle, widthPixels, heightPixels, 1U, byteCount);
             writePointer != nullptr) {
             std::memcpy(writePointer, pixelData, byteCount);
-            uploaded = submitUnifiedBatch(gpuDevice, batch, copies);
+            uploaded = submitUnifiedBatch(gpuDevice, *uploadRing, batch, copies);
         }
     }
     if (!uploaded) {
@@ -200,7 +205,7 @@ SDL_GPUTexture* uploadTexture3dRgba8Mipmapped(SDL_GPUDevice* gpuDevice,
             std::memcpy(writePointer, mipLevelBytes[mipLevel].data(), levelByteCount);
         }
         if (allLevelsReserved) {
-            uploaded = submitUnifiedBatch(gpuDevice, batch, copies);
+            uploaded = submitUnifiedBatch(gpuDevice, *uploadRing, batch, copies);
         } else {
             batch.abort();
         }

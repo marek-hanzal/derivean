@@ -1,10 +1,12 @@
 #pragma once
 
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
+#include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <cstdint>
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 
 namespace derivean::render::horizonPanorama {
 
@@ -43,6 +45,8 @@ struct HorizonPanoramaCacheState {
     float cachedLunarEclipseUmbraDepth = 0.0f;
     std::uint32_t cachedSolarEclipseActive = 0U;
     glm::vec3 cachedEclipseMoonCenter{0.0f, 0.0f, 0.0f};
+    world::AtmosphericOpticalUniforms cachedAtmosphericOptics{};
+    glm::vec4 cachedAmbientMoltenSkinParameters{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 } // namespace derivean::render::horizonPanorama

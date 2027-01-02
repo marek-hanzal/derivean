@@ -1,16 +1,21 @@
-// Cohesion note (685 lines): headless real-GPU contract verification suite for Issue #842 (Zero-Copy Unified Memory
+// Cohesion note (1021 lines): headless real-GPU contract verification suite for Issue #842 (Zero-Copy Unified Memory
 // Fast-Path on Apple Silicon UMA and Windows ReBAR): verifies hardware capability detection and telemetry, bitwise
 // buffer and texture parity between unified shared-memory ring uploads and forced staged fallback, 18-frame async
-// 3-slot fence wrap-around stress with zero corruption under MTL_DEBUG_LAYER=1, and full Seed 42 surface frame parity
-// with before/after CPU upload timing, transfer-buffer allocation, and copy-pass measurements.
+// 3-slot fence wrap-around stress with zero corruption under MTL_DEBUG_LAYER=1, non-surface desktop upload epoch
+// rotation, unfenced window-swapchain-paced synchronization, nested epoch inner-failure preservation, and full Seed 42
+// surface frame parity with before/after CPU upload timing, transfer-buffer allocation, and copy-pass measurements.
 #include "GpuContractTests.hpp"
 
 #include "SurfaceLightingFixtures.hpp"
 #include "ballistic-voxels/schema/DynamicSurfaceVoxelInstance.hpp"
+#include "desktop/fn/DrawDesktop.hpp"
+#include "device/fn/CreateEmbeddedShaders.hpp"
+#include "frame-capture/service/PresentedFrame.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
+#include "ui/service/DiagnosticHud.hpp"
 #include "unified-memory/service/UnifiedMemoryUploadRing.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 #include "world/fn/ComputeAtmosphericOpticalUniforms.hpp"
@@ -672,14 +677,345 @@ struct Seed42UploadBenchmarkTotals {
     return parityOk && metricsOk;
 }
 
+[[nodiscard]] bool verifyNonSurfaceDesktopEpochRotationAndRetiredDrain(render::device::GraphicsDevice& graphicsDevice) {
+    const ScopedUnifiedMemoryOverrideGuard guard(graphicsDevice,
+                                                 render::unifiedMemory::UnifiedMemoryPathOverride::Automatic);
+    auto& uploadRing = graphicsDevice.unifiedMemoryUploadRing();
+    const bool fastPathCapable = graphicsDevice.unifiedMemoryCapabilities().isZeroCopyFastPathCapable();
+
+    ui::DiagnosticHud desktop;
+    if (!desktop.initialize(graphicsDevice, 320, 200, 1.0f, false, false)) {
+        std::fprintf(stderr, "[unified-memory-fast-path] DiagnosticHud init failed for non-surface epoch test.\n");
+        return false;
+    }
+
+    constexpr std::uint32_t nonSurfaceFrameCount = 9U;
+    std::array<bool, render::unifiedMemory::unifiedMemoryFrameSlotCount> visitedSlots{};
+    bool allFramesCompleted = true;
+    bool zeroStagedFallback = true;
+    bool zeroEpochLeak = true;
+    std::uint64_t previousCompletedFrames = uploadRing.lastCompletedFrameTelemetry().completedFrameCount;
+    for (std::uint32_t frameIndex = 0U; frameIndex < nonSurfaceFrameCount; ++frameIndex) {
+        PresentedFrame captureFrame;
+        const DesktopFrameResult result = drawDesktop(graphicsDevice, desktop, &captureFrame, nullptr);
+        allFramesCompleted &= (result == DesktopFrameResult::Complete);
+        zeroEpochLeak &= (uploadRing.activeFrameEpochDepth() == 0U);
+        const auto telemetry = uploadRing.lastCompletedFrameTelemetry();
+        allFramesCompleted &= (telemetry.completedFrameCount == previousCompletedFrames + 1ULL);
+        previousCompletedFrames = telemetry.completedFrameCount;
+        if (telemetry.activeFrameSlotIndex < visitedSlots.size()) {
+            visitedSlots[telemetry.activeFrameSlotIndex] = true;
+        }
+        if (fastPathCapable) {
+            zeroStagedFallback &= (telemetry.stagedFallbackTransferBufferAllocationsThisFrame == 0U);
+        }
+    }
+
+    // Also trigger an oversized single-frame ring growth on an isolated device and verify rotating all 3 fenced slots
+    // drains every retired transfer buffer with zero staged fallback and zero accumulation.
+    SDL_GPUDevice* const isolatedDevice =
+        SDL_CreateGPUDevice(render::device::embeddedGpuShaderFormat, graphicsDevice.gpuValidationEnabled(), nullptr);
+    bool retiredDrainOk = false;
+    if (isolatedDevice != nullptr) {
+        render::unifiedMemory::UnifiedMemoryUploadRing isolatedRing;
+        if (isolatedRing.initialize(isolatedDevice, false)) {
+            constexpr std::uint32_t growthBurstBytes =
+                render::unifiedMemory::unifiedMemoryInitialSlotCapacityBytes + 65536U;
+            constexpr std::uint32_t steadyBurstBytes = 16384U;
+            const SDL_GPUBufferCreateInfo burstBufferDescription{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+                                                                 growthBurstBytes, 0U};
+            SDL_GPUBuffer* const burstBuffer = SDL_CreateGPUBuffer(isolatedDevice, &burstBufferDescription);
+            if (burstBuffer != nullptr) {
+                bool rotationSucceeded = true;
+                bool growthStagedFallbackZero = true;
+                std::size_t retiredAfterGrowthFrame = 0U;
+                for (std::uint32_t epochIndex = 0U; epochIndex < 6U && rotationSucceeded; ++epochIndex) {
+                    const std::uint32_t uploadBytes = (epochIndex == 0U) ? growthBurstBytes : steadyBurstBytes;
+                    isolatedRing.beginFrameUploadEpoch();
+                    SDL_GPUCommandBuffer* const commandBuffer = SDL_AcquireGPUCommandBuffer(isolatedDevice);
+                    if (commandBuffer == nullptr) {
+                        isolatedRing.finishFrameUploadSubmission(false);
+                        rotationSucceeded = false;
+                        break;
+                    }
+                    auto batch = isolatedRing.beginBatch();
+                    void* const destinationWrite =
+                        batch.isActive() ? batch.reserveBufferUpload(burstBuffer, 0U, uploadBytes, false) : nullptr;
+                    if (destinationWrite != nullptr) {
+                        std::memset(destinationWrite, static_cast<int>(0x30U + epochIndex), uploadBytes);
+                    }
+                    const bool flushed = (destinationWrite != nullptr) && batch.flush(commandBuffer);
+                    SDL_GPUFence* const completionFence =
+                        flushed ? SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer) : nullptr;
+                    if (!flushed) {
+                        SDL_CancelGPUCommandBuffer(commandBuffer);
+                    }
+                    isolatedRing.finishFrameUploadSubmission(completionFence != nullptr, completionFence);
+                    rotationSucceeded &= (completionFence != nullptr);
+                    if (epochIndex == 0U) {
+                        retiredAfterGrowthFrame = isolatedRing.pendingRetiredTransferBufferCount();
+                    }
+                    if (isolatedRing.isUnifiedFastPathActive()) {
+                        growthStagedFallbackZero &= (isolatedRing.lastCompletedFrameTelemetry()
+                                                         .stagedFallbackTransferBufferAllocationsThisFrame == 0U);
+                    }
+                }
+                SDL_WaitForGPUIdle(isolatedDevice);
+                const std::size_t retiredAfterWrap = isolatedRing.pendingRetiredTransferBufferCount();
+                retiredDrainOk = rotationSucceeded && growthStagedFallbackZero && retiredAfterWrap == 0U &&
+                                 (!isolatedRing.isUnifiedFastPathActive() || retiredAfterGrowthFrame == 1U);
+                SDL_ReleaseGPUBuffer(isolatedDevice, burstBuffer);
+            }
+            isolatedRing.shutdown();
+        }
+        SDL_DestroyGPUDevice(isolatedDevice);
+    }
+
+    const bool allThreeSlotsVisited = visitedSlots[0U] && visitedSlots[1U] && visitedSlots[2U];
+    const bool zeroRetiredLeft = uploadRing.pendingRetiredTransferBufferCount() == 0U;
+    const bool passed = allFramesCompleted && allThreeSlotsVisited && zeroEpochLeak && zeroStagedFallback &&
+                        zeroRetiredLeft && retiredDrainOk;
+    std::printf("[unified-memory-fast-path] non-surface-epochs: framesOk=%d slots=(%d,%d,%d) epochClean=%d "
+                "zeroStaged=%d retiredDrain=%d pass=%d\n",
+                allFramesCompleted ? 1 : 0, visitedSlots[0U] ? 1 : 0, visitedSlots[1U] ? 1 : 0,
+                visitedSlots[2U] ? 1 : 0, zeroEpochLeak ? 1 : 0, zeroStagedFallback ? 1 : 0, retiredDrainOk ? 1 : 0,
+                passed ? 1 : 0);
+    return passed;
+}
+
+[[nodiscard]] bool verifyUnfencedSwapchainPacedSlotSynchronization(render::device::GraphicsDevice& graphicsDevice) {
+    SDL_GPUDevice* const isolatedDevice =
+        SDL_CreateGPUDevice(render::device::embeddedGpuShaderFormat, graphicsDevice.gpuValidationEnabled(), nullptr);
+    if (isolatedDevice == nullptr) {
+        return false;
+    }
+    render::unifiedMemory::UnifiedMemoryUploadRing isolatedRing;
+    if (!isolatedRing.initialize(isolatedDevice, true)) {
+        SDL_DestroyGPUDevice(isolatedDevice);
+        return false;
+    }
+
+    constexpr std::uint32_t frameCount = 12U;
+    constexpr std::uint32_t wordsPerFrame = 65536U;
+    constexpr std::uint32_t bytesPerFrame = wordsPerFrame * static_cast<std::uint32_t>(sizeof(std::uint32_t));
+    constexpr std::uint32_t totalBufferBytes = frameCount * bytesPerFrame;
+    const SDL_GPUBufferCreateInfo destinationBufferDescription{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+                                                               totalBufferBytes, 0U};
+    SDL_GPUBuffer* const destinationBuffer = SDL_CreateGPUBuffer(isolatedDevice, &destinationBufferDescription);
+    if (destinationBuffer == nullptr) {
+        isolatedRing.shutdown();
+        SDL_DestroyGPUDevice(isolatedDevice);
+        return false;
+    }
+
+    bool submissionOk = isolatedRing.isWindowSwapchainPaced();
+    for (std::uint32_t frameIndex = 0U; frameIndex < frameCount && submissionOk; ++frameIndex) {
+        isolatedRing.beginFrameUploadEpoch();
+        SDL_GPUCommandBuffer* const commandBuffer = SDL_AcquireGPUCommandBuffer(isolatedDevice);
+        if (commandBuffer == nullptr) {
+            isolatedRing.finishFrameUploadSubmission(false);
+            submissionOk = false;
+            break;
+        }
+        auto batch = isolatedRing.beginBatch();
+        auto* const writeWords = static_cast<std::uint32_t*>(
+            batch.isActive()
+                ? batch.reserveBufferUpload(destinationBuffer, frameIndex * bytesPerFrame, bytesPerFrame, false)
+                : nullptr);
+        if (writeWords != nullptr) {
+            for (std::uint32_t wordIndex = 0U; wordIndex < wordsPerFrame; ++wordIndex) {
+                writeWords[wordIndex] = deterministicPatternWord(frameIndex + 100U, 11U, wordIndex);
+            }
+        }
+        const bool flushed = (writeWords != nullptr) && batch.flush(commandBuffer);
+        bool submitted = false;
+        if (flushed) {
+            submitted = SDL_SubmitGPUCommandBuffer(commandBuffer);
+        } else {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
+        // Intentionally pass nullptr completion fence so slot.submittedWithoutFence == true with windowSwapchainPaced.
+        isolatedRing.finishFrameUploadSubmission(submitted, nullptr);
+        submissionOk &= submitted;
+    }
+
+    SDL_WaitForGPUIdle(isolatedDevice);
+    std::vector<std::uint8_t> downloadedBytes{};
+    std::size_t corruptedWordCount = 0U;
+    const bool downloadedOk =
+        submissionOk && downloadGpuBufferBytes(isolatedDevice, destinationBuffer, totalBufferBytes, downloadedBytes);
+    if (downloadedOk) {
+        const auto* const downloadedWords = reinterpret_cast<const std::uint32_t*>(downloadedBytes.data());
+        for (std::uint32_t frameIndex = 0U; frameIndex < frameCount; ++frameIndex) {
+            const std::size_t baseWordOffset = static_cast<std::size_t>(frameIndex) * wordsPerFrame;
+            for (std::uint32_t wordIndex = 0U; wordIndex < wordsPerFrame; ++wordIndex) {
+                if (downloadedWords[baseWordOffset + wordIndex] !=
+                    deterministicPatternWord(frameIndex + 100U, 11U, wordIndex)) {
+                    ++corruptedWordCount;
+                }
+            }
+        }
+    }
+
+    const std::uint64_t idleWaitCount = isolatedRing.unfencedGpuIdleWaitCount();
+    const bool fastPathActive = isolatedRing.isUnifiedFastPathActive();
+    const std::size_t remainingRetired = isolatedRing.pendingRetiredTransferBufferCount();
+    SDL_ReleaseGPUBuffer(isolatedDevice, destinationBuffer);
+    isolatedRing.shutdown();
+    SDL_DestroyGPUDevice(isolatedDevice);
+
+    const bool passed = downloadedOk && corruptedWordCount == 0U && remainingRetired == 0U &&
+                        (!fastPathActive || idleWaitCount >= 3ULL);
+    std::printf("[unified-memory-fast-path] unfenced-swapchain-sync: frames=%u idleWaits=%llu corruptedWords=%zu "
+                "pass=%d\n",
+                frameCount, static_cast<unsigned long long>(idleWaitCount), corruptedWordCount, passed ? 1 : 0);
+    return passed;
+}
+
+[[nodiscard]] bool verifyNestedEpochInnerFailurePreservesOuterUploads(render::device::GraphicsDevice& graphicsDevice) {
+    const ScopedUnifiedMemoryOverrideGuard guard(graphicsDevice,
+                                                 render::unifiedMemory::UnifiedMemoryPathOverride::Automatic);
+    SDL_GPUDevice* const gpuDevice = graphicsDevice.deviceHandle();
+    auto& uploadRing = graphicsDevice.unifiedMemoryUploadRing();
+
+    constexpr std::uint32_t payloadWordCount = 16384U;
+    constexpr std::uint32_t payloadByteCount = payloadWordCount * static_cast<std::uint32_t>(sizeof(std::uint32_t));
+    const SDL_GPUBufferCreateInfo bufferDescription{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, payloadByteCount, 0U};
+    SDL_GPUBuffer* const outerBeforeBuffer = SDL_CreateGPUBuffer(gpuDevice, &bufferDescription);
+    SDL_GPUBuffer* const innerBeforeFailureBuffer = SDL_CreateGPUBuffer(gpuDevice, &bufferDescription);
+    SDL_GPUBuffer* const outerAfterFailureBuffer = SDL_CreateGPUBuffer(gpuDevice, &bufferDescription);
+    SDL_GPUBuffer* const overwriteBuffer = SDL_CreateGPUBuffer(gpuDevice, &bufferDescription);
+    if (outerBeforeBuffer == nullptr || innerBeforeFailureBuffer == nullptr || outerAfterFailureBuffer == nullptr ||
+        overwriteBuffer == nullptr) {
+        if (outerBeforeBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice, outerBeforeBuffer);
+        }
+        if (innerBeforeFailureBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice, innerBeforeFailureBuffer);
+        }
+        if (outerAfterFailureBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice, outerAfterFailureBuffer);
+        }
+        if (overwriteBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice, overwriteBuffer);
+        }
+        return false;
+    }
+
+    const auto recordPatternUpload = [&](SDL_GPUCommandBuffer* commandBuffer, SDL_GPUBuffer* targetBuffer,
+                                         std::uint32_t patternSeed) {
+        auto batch = uploadRing.beginBatch();
+        auto* const writeWords = static_cast<std::uint32_t*>(
+            batch.isActive() ? batch.reserveBufferUpload(targetBuffer, 0U, payloadByteCount, false) : nullptr);
+        if (writeWords == nullptr) {
+            return false;
+        }
+        for (std::uint32_t wordIndex = 0U; wordIndex < payloadWordCount; ++wordIndex) {
+            writeWords[wordIndex] = deterministicPatternWord(patternSeed, 23U, wordIndex);
+        }
+        return batch.flush(commandBuffer);
+    };
+
+    graphicsDevice.beginFrameUploadEpoch();
+    bool epochContractOk = (uploadRing.activeFrameEpochDepth() == 1U);
+    SDL_GPUCommandBuffer* const commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    if (commandBuffer == nullptr) {
+        graphicsDevice.finishFrameUploadSubmission(false);
+        SDL_ReleaseGPUBuffer(gpuDevice, outerBeforeBuffer);
+        SDL_ReleaseGPUBuffer(gpuDevice, innerBeforeFailureBuffer);
+        SDL_ReleaseGPUBuffer(gpuDevice, outerAfterFailureBuffer);
+        SDL_ReleaseGPUBuffer(gpuDevice, overwriteBuffer);
+        return false;
+    }
+
+    const bool recordedOuterBefore = recordPatternUpload(commandBuffer, outerBeforeBuffer, 301U);
+    const std::uint32_t cursorAfterOuterBefore = uploadRing.activeSlotCursorBytes();
+
+    // Open nested inner epoch (matching PlanetSurfaceRenderer::draw inside DrawDesktopDirectSwapchain), record partial
+    // GPU work, and fail the inner epoch while the outer epoch still owns and submits commandBuffer.
+    graphicsDevice.beginFrameUploadEpoch();
+    epochContractOk &= (uploadRing.activeFrameEpochDepth() == 2U);
+    const bool recordedInnerBeforeFailure = recordPatternUpload(commandBuffer, innerBeforeFailureBuffer, 302U);
+    const std::uint32_t cursorAfterInnerBeforeFailure = uploadRing.activeSlotCursorBytes();
+    graphicsDevice.finishFrameUploadSubmission(false);
+    const std::uint32_t cursorAfterInnerFailure = uploadRing.activeSlotCursorBytes();
+    epochContractOk &= (uploadRing.activeFrameEpochDepth() == 1U);
+    if (uploadRing.isUnifiedFastPathActive()) {
+        epochContractOk &= (cursorAfterOuterBefore >= payloadByteCount) &&
+                           (cursorAfterInnerBeforeFailure >= cursorAfterOuterBefore + payloadByteCount) &&
+                           (cursorAfterInnerFailure == cursorAfterInnerBeforeFailure);
+    }
+
+    // Outer epoch records subsequent upload (e.g. HUD overlay) into the SAME command buffer and submits with a fence.
+    const bool recordedOuterAfterFailure = recordPatternUpload(commandBuffer, outerAfterFailureBuffer, 303U);
+    const bool allRecorded = recordedOuterBefore && recordedInnerBeforeFailure && recordedOuterAfterFailure;
+    SDL_GPUFence* const completionFence =
+        allRecorded ? SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer) : nullptr;
+    if (!allRecorded) {
+        SDL_CancelGPUCommandBuffer(commandBuffer);
+    }
+    graphicsDevice.finishFrameUploadSubmission(completionFence != nullptr, completionFence);
+    epochContractOk &= (completionFence != nullptr) && (uploadRing.activeFrameEpochDepth() == 0U);
+
+    // Follow immediately with 3 fenced epochs writing distinct data across all 3 ring slots.
+    for (std::uint32_t followIndex = 0U; followIndex < 3U && epochContractOk; ++followIndex) {
+        graphicsDevice.beginFrameUploadEpoch();
+        SDL_GPUCommandBuffer* const followCommands = SDL_AcquireGPUCommandBuffer(gpuDevice);
+        const bool followRecorded =
+            (followCommands != nullptr) && recordPatternUpload(followCommands, overwriteBuffer, 400U + followIndex);
+        SDL_GPUFence* const followFence =
+            followRecorded ? SDL_SubmitGPUCommandBufferAndAcquireFence(followCommands) : nullptr;
+        if (followCommands != nullptr && !followRecorded) {
+            SDL_CancelGPUCommandBuffer(followCommands);
+        }
+        graphicsDevice.finishFrameUploadSubmission(followFence != nullptr, followFence);
+        epochContractOk &= (followFence != nullptr);
+    }
+
+    SDL_WaitForGPUIdle(gpuDevice);
+
+    const auto verifyDownloadedPattern = [&](SDL_GPUBuffer* buffer, std::uint32_t patternSeed) {
+        std::vector<std::uint8_t> downloadedBytes{};
+        if (!downloadGpuBufferBytes(gpuDevice, buffer, payloadByteCount, downloadedBytes)) {
+            return false;
+        }
+        const auto* const words = reinterpret_cast<const std::uint32_t*>(downloadedBytes.data());
+        for (std::uint32_t wordIndex = 0U; wordIndex < payloadWordCount; ++wordIndex) {
+            if (words[wordIndex] != deterministicPatternWord(patternSeed, 23U, wordIndex)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const bool outerBeforeIntact = epochContractOk && verifyDownloadedPattern(outerBeforeBuffer, 301U);
+    const bool innerBeforeIntact = epochContractOk && verifyDownloadedPattern(innerBeforeFailureBuffer, 302U);
+    const bool outerAfterIntact = epochContractOk && verifyDownloadedPattern(outerAfterFailureBuffer, 303U);
+
+    SDL_ReleaseGPUBuffer(gpuDevice, outerBeforeBuffer);
+    SDL_ReleaseGPUBuffer(gpuDevice, innerBeforeFailureBuffer);
+    SDL_ReleaseGPUBuffer(gpuDevice, outerAfterFailureBuffer);
+    SDL_ReleaseGPUBuffer(gpuDevice, overwriteBuffer);
+
+    const bool passed = epochContractOk && outerBeforeIntact && innerBeforeIntact && outerAfterIntact;
+    std::printf("[unified-memory-fast-path] nested-inner-failure: contract=%d outerBefore=%d innerBefore=%d "
+                "outerAfter=%d cursorPreserved=(%u->%u) pass=%d\n",
+                epochContractOk ? 1 : 0, outerBeforeIntact ? 1 : 0, innerBeforeIntact ? 1 : 0, outerAfterIntact ? 1 : 0,
+                cursorAfterInnerBeforeFailure, cursorAfterInnerFailure, passed ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool verifyUnifiedMemoryFastPathGpu(render::device::GraphicsDevice& graphicsDevice) {
     const bool capabilitiesOk = verifyCapabilityDetection(graphicsDevice);
     const bool bitwiseParityOk = verifyBufferAndTextureBitwiseParity(graphicsDevice);
     const bool asyncStressOk = verifyThreeSlotAsyncWrapAroundStress(graphicsDevice);
+    const bool nonSurfaceEpochsOk = verifyNonSurfaceDesktopEpochRotationAndRetiredDrain(graphicsDevice);
+    const bool unfencedSwapchainSyncOk = verifyUnfencedSwapchainPacedSlotSynchronization(graphicsDevice);
+    const bool nestedInnerFailureOk = verifyNestedEpochInnerFailurePreservesOuterUploads(graphicsDevice);
     const bool seed42ParityAndMetricsOk = verifySeed42SurfaceParityAndMetrics(graphicsDevice);
-    return capabilitiesOk && bitwiseParityOk && asyncStressOk && seed42ParityAndMetricsOk;
+    return capabilitiesOk && bitwiseParityOk && asyncStressOk && nonSurfaceEpochsOk && unfencedSwapchainSyncOk &&
+           nestedInnerFailureOk && seed42ParityAndMetricsOk;
 }
 
 } // namespace derivean::application::test

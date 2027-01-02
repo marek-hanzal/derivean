@@ -51,7 +51,9 @@ class LiveMesoSurfaceTilePool final {
     LiveMesoSurfaceTilePool(const LiveMesoSurfaceTilePool&) = delete;
     LiveMesoSurfaceTilePool& operator=(const LiveMesoSurfaceTilePool&) = delete;
 
-    [[nodiscard]] bool initialize(SDL_GPUDevice* gpuDevice, std::string& errorMessageOut);
+    [[nodiscard]] bool initialize(SDL_GPUDevice* gpuDevice, std::string& errorMessageOut,
+                                  AcquireComputePipelineCallback acquireComputePipeline = nullptr,
+                                  void* acquireComputePipelineContext = nullptr);
     void shutdown() noexcept;
     void invalidateAllTiles() noexcept;
 
@@ -156,6 +158,9 @@ class LiveMesoSurfaceTilePool final {
     void refreshUniforms() noexcept;
 
     SDL_GPUDevice* gpuDevice_ = nullptr;
+    AcquireComputePipelineCallback acquireComputePipeline_ = nullptr;
+    void* acquireComputePipelineContext_ = nullptr;
+    bool ownsComputePipelines_ = true;
     SDL_GPUSampler* linearClampSampler_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
 

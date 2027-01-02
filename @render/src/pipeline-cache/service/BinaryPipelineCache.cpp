@@ -20,11 +20,12 @@ std::size_t BinaryPipelineCache::PipelineSlotKeyHash::operator()(const PipelineS
 
 void BinaryPipelineCache::initialize(SDL_GPUDevice* gpuDevice, SDL_GPUShaderFormat embeddedShaderFormat,
                                      const BinaryPipelineCacheConfiguration& configuration) {
-    const std::scoped_lock lock(cacheMutex_);
+    const std::scoped_lock lock(flushMutex_, cacheMutex_);
     loadedDiskEntries_.clear();
     activeEntries_.clear();
     corruptCacheRecovered_ = false;
-    dirty_ = false;
+    mutationGeneration_ = 0U;
+    persistedGeneration_ = 0U;
     loadedDiskEntryCount_ = 0U;
     persistedDiskEntryCount_ = 0U;
     binaryCacheHitCount_ = 0U;
@@ -58,7 +59,7 @@ void BinaryPipelineCache::initialize(SDL_GPUDevice* gpuDevice, SDL_GPUShaderForm
     if (!fileBytes) {
         diskLoadStatus_ = BinaryPipelineCacheLoadStatus::CorruptRecovered;
         corruptCacheRecovered_ = true;
-        dirty_ = true;
+        ++mutationGeneration_;
         return;
     }
 
@@ -66,7 +67,7 @@ void BinaryPipelineCache::initialize(SDL_GPUDevice* gpuDevice, SDL_GPUShaderForm
     diskLoadStatus_ = decoded.status;
     if (decoded.status != BinaryPipelineCacheLoadStatus::LoadedValid) {
         corruptCacheRecovered_ = (decoded.status == BinaryPipelineCacheLoadStatus::CorruptRecovered);
-        dirty_ = true;
+        ++mutationGeneration_;
         return;
     }
 
@@ -80,17 +81,20 @@ void BinaryPipelineCache::initialize(SDL_GPUDevice* gpuDevice, SDL_GPUShaderForm
 }
 
 bool BinaryPipelineCache::flushToDisk() {
+    const std::scoped_lock flushLock(flushMutex_);
     std::vector<BinaryPipelineCacheEntryRecord> sortedEntries;
     PipelineCacheEnvironmentFingerprint fingerprintCopy{};
     std::filesystem::path destinationPath;
+    std::uint64_t flushedGeneration = 0U;
     {
         const std::scoped_lock lock(cacheMutex_);
         if (!initialized_ || !diskPersistenceEnabled_ || cacheFilePath_.empty()) {
             return false;
         }
-        if (!dirty_) {
+        if (mutationGeneration_ == persistedGeneration_) {
             return true;
         }
+        flushedGeneration = mutationGeneration_;
         sortedEntries.reserve(activeEntries_.size());
         for (const auto& [slotKey, entry] : activeEntries_) {
             static_cast<void>(slotKey);
@@ -129,8 +133,8 @@ bool BinaryPipelineCache::flushToDisk() {
     }
 
     const std::scoped_lock lock(cacheMutex_);
+    persistedGeneration_ = std::max(persistedGeneration_, flushedGeneration);
     persistedDiskEntryCount_ = static_cast<std::uint32_t>(sortedEntries.size());
-    dirty_ = false;
     return true;
 }
 
@@ -167,7 +171,7 @@ bool BinaryPipelineCache::recordCompiledPipeline(const BinaryPipelineCacheEntryR
     } else {
         ++binaryCacheMissCount_;
         updatedRecord.warmVerificationCount = 1U;
-        dirty_ = true;
+        ++mutationGeneration_;
     }
     activeEntries_.insert_or_assign(slotKey, updatedRecord);
     return matchesLoadedDiskEntry;
@@ -222,6 +226,11 @@ PipelineCacheTelemetry BinaryPipelineCache::snapshotTelemetry() const noexcept {
         .loadedDiskEntryCount = loadedDiskEntryCount_,
         .persistedDiskEntryCount = persistedDiskEntryCount_,
     };
+}
+
+bool BinaryPipelineCache::hasUnflushedMutations() const noexcept {
+    const std::scoped_lock lock(cacheMutex_);
+    return mutationGeneration_ != persistedGeneration_;
 }
 
 } // namespace derivean::render::pipelineCache

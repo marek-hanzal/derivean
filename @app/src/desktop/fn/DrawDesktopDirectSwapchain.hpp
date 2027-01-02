@@ -23,16 +23,20 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
     if (!commands) {
         return DesktopFrameResult::Failed;
     }
+    graphicsDevice.beginFrameUploadEpoch();
     SDL_GPUTexture* swapchainTexture = nullptr;
     std::uint32_t swapchainWidth = 0U;
     std::uint32_t swapchainHeight = 0U;
     if (!SDL_WaitAndAcquireGPUSwapchainTexture(commands, window, &swapchainTexture, &swapchainWidth,
                                                &swapchainHeight)) {
         SDL_CancelGPUCommandBuffer(commands);
+        graphicsDevice.finishFrameUploadSubmission(false);
         return DesktopFrameResult::Failed;
     }
     if (!swapchainTexture || swapchainWidth != width || swapchainHeight != height) {
-        const bool submitted = SDL_SubmitGPUCommandBuffer(commands);
+        SDL_GPUFence* const retryCompletionFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+        const bool submitted = (retryCompletionFence != nullptr);
+        graphicsDevice.finishFrameUploadSubmission(submitted, retryCompletionFence);
         if (swapchainTexture && scene) {
             scene->planet.invalidatePresentation();
         }
@@ -56,9 +60,11 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
         drawn = backgroundDrawn && desktop.renderOverlay(commands, swapchainTexture);
     }
     bool submitted = false;
+    SDL_GPUFence* submissionCompletionFence = nullptr;
     const auto submitDirect = [&](bool accepted) {
         DERIVEAN_PROFILE_SCOPE("SwapchainPresent");
-        submitted = SDL_SubmitGPUCommandBuffer(commands);
+        submissionCompletionFence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+        submitted = (submissionCompletionFence != nullptr);
         return submitted && accepted && drawn;
     };
     bool published = false;
@@ -92,6 +98,7 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
         published = submitDirect(true);
     }
     desktop.finishFrameSubmission(submitted);
+    graphicsDevice.finishFrameUploadSubmission(submitted, submissionCompletionFence);
     recordDesktopPerformanceAfterSubmission(desktop, overlayAndSubmitStarted, submitted && drawn);
     if (!submitted || !drawn) {
         return DesktopFrameResult::Failed;

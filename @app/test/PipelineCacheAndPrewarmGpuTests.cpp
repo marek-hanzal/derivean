@@ -1,18 +1,23 @@
-// Cohesive GPU contract verification for persistent binary pipeline caching, background WorkQueue pre-warming,
-// corrupt-cache self-healing, zero-stutter first surface frame, and mid-prewarm cancellation safety (346 lines).
+// Cohesive GPU contract verification for persistent binary pipeline caching, concurrent generation-tracked disk flush,
+// background WorkQueue pre-warming, prewarmed live meso-evolution compute cache reuse, corrupt-cache self-healing,
+// zero-stutter first surface frame, and mid-prewarm cancellation safety (557 lines).
 #include "GpuContractTests.hpp"
 
 #include "desktop/fn/DrawDesktop.hpp"
 #include "desktop/schema/DesktopScene.hpp"
+#include "device/fn/CreateEmbeddedShaders.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
+#include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 #include "pipeline-cache/constant/PipelineCacheConstants.hpp"
 #include "pipeline-cache/fn/BinaryPipelineCacheSerialization.hpp"
 #include "pipeline-cache/fn/PipelineCacheHashing.hpp"
 #include "pipeline-cache/service/PipelinePrewarmScheduler.hpp"
+#include "planet-columns/schema/PlanetColumns.hpp"
 #include "planet-persistence/fn/AtomicFileOperations.hpp"
 #include "ui/DesktopUiTestHelpers.hpp"
 #include "ui/service/DiagnosticHud.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +26,7 @@
 #include <string>
 #include <system_error>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace derivean::application::test {
@@ -205,6 +211,98 @@ class ScopedTemporaryDirectory final {
                                         (postSurfaceTelemetry.firstSurfaceFrameCompiledPipelineCount == 0U) &&
                                         (postSurfaceTelemetry.firstSurfaceFrameCompileStutterMilliseconds == 0.0) &&
                                         (inMemoryHitsDuringSurfaceFrame > 0U);
+
+        // 3b. Verify all 8 live meso-evolution compute shaders hit warmDevice's prewarmed cache without creating
+        // duplicate pipelines or releasing GraphicsDevice-owned pipelines during pool shutdown.
+        bool liveMesoPrewarmCacheHitsPassed = false;
+        bool enteredDrySite = false;
+        const auto planetSnapshot = scene.planet.read().snapshot;
+        const auto* planetColumns = planetSnapshot != nullptr ? planetSnapshot->columns() : nullptr;
+        if (planetColumns != nullptr && planetColumns->grid != nullptr && planetColumns->columnCount() > 0U) {
+            std::uint32_t highestDryColumn = 0U;
+            double highestDryElevationMeters = -1.0e9;
+            for (std::uint32_t columnIndex = 0U; columnIndex < planetColumns->columnCount(); ++columnIndex) {
+                const double waterMass = columnIndex < planetColumns->waterMassKilograms.size()
+                                             ? planetColumns->waterMassKilograms[columnIndex]
+                                             : 0.0;
+                const double elevation = planetColumns->elevationMeters[columnIndex];
+                if (waterMass <= 0.0 && elevation > highestDryElevationMeters) {
+                    highestDryElevationMeters = elevation;
+                    highestDryColumn = columnIndex;
+                }
+            }
+            const auto dryDirection = planetColumns->grid->cellDirections[highestDryColumn];
+            enteredDrySite =
+                scene.planet
+                    .enterLocalSurface(core::Vector3Double{dryDirection.coordinateX, dryDirection.coordinateY,
+                                                           dryDirection.coordinateZ},
+                                       true, 120.0, 0.45, -0.20)
+                    .has_value();
+        }
+        const auto relief = scene.planet.surfaceState().relief;
+        const auto explorer = scene.planet.surfaceState().explorer;
+        if (enteredDrySite && relief != nullptr && relief->planetaryCells != nullptr) {
+            const double planetRadiusMeters = std::max(relief->planetaryCells->referenceRadiusMeters, 1.0);
+            const auto acquireCachedTerrainThunk =
+                [](void* context, const terrain::EmbeddedComputePipelineSpecification& specification) noexcept
+                -> SDL_GPUComputePipeline* {
+                if (context == nullptr) {
+                    return nullptr;
+                }
+                try {
+                    return static_cast<const render::device::GraphicsDevice*>(context)
+                        ->acquireCachedTerrainComputePipeline(specification);
+                } catch (...) {
+                    return nullptr;
+                }
+            };
+
+            const auto bakeOnceWithCachedPool = [&](std::uint64_t& newCompilationsOut,
+                                                    std::uint64_t& inMemoryHitsOut) -> bool {
+                const PipelineCompilationSnapshot beforePool = warmDevice.pipelineCompilationSnapshot();
+                terrain::meso_evolution::LiveMesoSurfaceTilePool pool;
+                std::string errorMessage;
+                if (!pool.initialize(warmDevice.deviceHandle(), errorMessage, acquireCachedTerrainThunk,
+                                     static_cast<void*>(&warmDevice))) {
+                    return false;
+                }
+                SDL_GPUCommandBuffer* const commandBuffer = SDL_AcquireGPUCommandBuffer(warmDevice.deviceHandle());
+                if (commandBuffer == nullptr) {
+                    pool.shutdown();
+                    return false;
+                }
+                const auto bakeResult =
+                    pool.updateAndBakeFrame(commandBuffer, explorer, *relief, planetRadiusMeters, false, nullptr);
+                SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+                pool.finishSubmission(fence != nullptr);
+                if (fence != nullptr) {
+                    SDL_WaitForGPUFences(warmDevice.deviceHandle(), true, &fence, 1U);
+                    SDL_ReleaseGPUFence(warmDevice.deviceHandle(), fence);
+                }
+                const PipelineCompilationSnapshot afterPool = warmDevice.pipelineCompilationSnapshot();
+                newCompilationsOut = afterPool.totalCompiledPipelineCount - beforePool.totalCompiledPipelineCount;
+                inMemoryHitsOut = afterPool.inMemoryPipelineHitCount - beforePool.inMemoryPipelineHitCount;
+                pool.shutdown();
+                return fence != nullptr && bakeResult.active;
+            };
+
+            std::uint64_t firstPoolCompilations = 999U;
+            std::uint64_t firstPoolHits = 0U;
+            std::uint64_t secondPoolCompilations = 999U;
+            std::uint64_t secondPoolHits = 0U;
+            const bool firstBaked = bakeOnceWithCachedPool(firstPoolCompilations, firstPoolHits);
+            const bool secondBaked = firstBaked && bakeOnceWithCachedPool(secondPoolCompilations, secondPoolHits);
+            liveMesoPrewarmCacheHitsPassed = firstBaked && secondBaked && firstPoolCompilations == 0U &&
+                                             firstPoolHits == 8U && secondPoolCompilations == 0U &&
+                                             secondPoolHits == 8U;
+            std::printf("[pipeline-cache-test] liveMesoPrewarmHits first=(compiles=%llu hits=%llu) "
+                        "second=(compiles=%llu hits=%llu) pass=%d\n",
+                        static_cast<unsigned long long>(firstPoolCompilations),
+                        static_cast<unsigned long long>(firstPoolHits),
+                        static_cast<unsigned long long>(secondPoolCompilations),
+                        static_cast<unsigned long long>(secondPoolHits), liveMesoPrewarmCacheHitsPassed ? 1 : 0);
+        }
+        firstSurfaceZeroStutterPassed &= liveMesoPrewarmCacheHitsPassed;
         scene.releaseRenderResources();
     }
     warmDevice.shutdown();
@@ -331,16 +429,129 @@ class ScopedTemporaryDirectory final {
     return true;
 }
 
+[[nodiscard]] bool verifyConcurrentFlushPreservesDirtyGeneration(const std::filesystem::path& cacheDirectory) {
+    using namespace render::pipelineCache;
+    const BinaryPipelineCacheConfiguration cacheConfiguration{
+        .cacheDirectoryOverride = cacheDirectory,
+        .enableDiskPersistence = true,
+    };
+
+    BinaryPipelineCache cache;
+    cache.initialize(nullptr, render::device::embeddedGpuShaderFormat, cacheConfiguration);
+    const std::uint64_t environmentHash = cache.environmentFingerprint().fingerprintHash64;
+    const auto makeRecord = [&](std::uint64_t identifierValue) noexcept {
+        const std::uint64_t shaderHash = combinePipelineCacheHashes(0x9E3779B97F4A7C15ULL, identifierValue);
+        const std::uint64_t layoutHash = combinePipelineCacheHashes(0xD6E8FEB86659FD93ULL, identifierValue);
+        return BinaryPipelineCacheEntryRecord{
+            .cacheKey64 = computeBinaryPipelineCacheKey64(environmentHash, identifierValue, shaderHash, layoutHash),
+            .pipelineIdentifierHash64 = identifierValue,
+            .shaderContentHash64 = shaderHash,
+            .pipelineLayoutHash64 = layoutHash,
+            .shaderBinaryByteCount = 4096ULL + identifierValue,
+            .compiledDurationMicroseconds = 120ULL,
+            .pipelineKind = static_cast<std::uint32_t>(CachedPipelineKind::RenderCompute),
+            .colorTargetFormat = 0U,
+            .warmVerificationCount = 1U,
+        };
+    };
+
+    constexpr std::uint64_t initialRecordCount = 256ULL;
+    std::uint64_t nextIdentifier = 1ULL;
+    for (std::uint64_t index = 0ULL; index < initialRecordCount; ++index) {
+        static_cast<void>(cache.recordCompiledPipeline(makeRecord(nextIdentifier++), 120'000ULL));
+    }
+    if (!cache.hasUnflushedMutations()) {
+        std::fprintf(stderr, "[pipeline-cache-test] Expected unflushed mutations after seeding initial records.\n");
+        return false;
+    }
+
+    // Repeatedly overlap recordCompiledPipeline() on a worker thread with flushToDisk()'s unlocked atomic file write.
+    constexpr std::uint32_t raceIterationCount = 16U;
+    std::uint64_t concurrentRecordsAddedTotal = 0ULL;
+    bool observedRemainingDirtyAfterFlush = false;
+    bool allFlushesSucceeded = true;
+    for (std::uint32_t iteration = 0U; iteration < raceIterationCount; ++iteration) {
+        // Ensure every iteration starts dirty so flushToDisk() always performs a real atomic write.
+        static_cast<void>(cache.recordCompiledPipeline(makeRecord(nextIdentifier++), 120'000ULL));
+
+        const std::uint64_t workerBaseIdentifier = 100'000ULL + static_cast<std::uint64_t>(iteration) * 10'000ULL;
+        std::atomic<bool> flushStarted{false};
+        std::atomic<bool> flushFinished{false};
+        std::atomic<std::uint32_t> addedInIteration{0U};
+
+        std::thread concurrentWriter([&] {
+            while (!flushStarted.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            // Keep total inserted entries strictly below maximumBinaryPipelineCacheEntryCount (4096).
+            constexpr std::uint32_t maximumIterationAdditions = 128U;
+            std::uint32_t addedCount = 0U;
+            while (!flushFinished.load(std::memory_order_acquire) && addedCount < maximumIterationAdditions) {
+                static_cast<void>(
+                    cache.recordCompiledPipeline(makeRecord(workerBaseIdentifier + addedCount), 120'000ULL));
+                ++addedCount;
+                std::this_thread::yield();
+            }
+            addedInIteration.store(addedCount, std::memory_order_release);
+        });
+
+        flushStarted.store(true, std::memory_order_release);
+        const bool flushed = cache.flushToDisk();
+        flushFinished.store(true, std::memory_order_release);
+        concurrentWriter.join();
+
+        allFlushesSucceeded &= flushed;
+        concurrentRecordsAddedTotal += addedInIteration.load(std::memory_order_acquire);
+        if (cache.hasUnflushedMutations()) {
+            observedRemainingDirtyAfterFlush = true;
+        }
+    }
+
+    const std::filesystem::path persistedFilePath = cache.cacheFilePath();
+    cache.shutdownAndFlush();
+    const bool cleanAfterShutdown = !cache.hasUnflushedMutations();
+
+    const std::uint64_t expectedTotalRecords =
+        initialRecordCount + static_cast<std::uint64_t>(raceIterationCount) + concurrentRecordsAddedTotal;
+    const auto persistedBytes =
+        engine::planetPersistence::readEntireFileBounded(persistedFilePath, maximumBinaryPipelineCacheFileBytes);
+    bool reloadedComplete = false;
+    std::size_t persistedEntryCount = 0U;
+    if (persistedBytes) {
+        const DeserializedBinaryPipelineCache decoded =
+            deserializeBinaryPipelineCache(*persistedBytes, cache.environmentFingerprint());
+        persistedEntryCount = decoded.entries.size();
+        std::unordered_set<std::uint64_t> persistedIdentifiers;
+        persistedIdentifiers.reserve(decoded.entries.size());
+        for (const BinaryPipelineCacheEntryRecord& entry : decoded.entries) {
+            persistedIdentifiers.insert(entry.pipelineIdentifierHash64);
+        }
+        reloadedComplete = (decoded.status == BinaryPipelineCacheLoadStatus::LoadedValid) &&
+                           (decoded.entries.size() == expectedTotalRecords) &&
+                           (persistedIdentifiers.size() == expectedTotalRecords);
+    }
+
+    const bool passed = allFlushesSucceeded && cleanAfterShutdown && concurrentRecordsAddedTotal > 0ULL &&
+                        observedRemainingDirtyAfterFlush && reloadedComplete;
+    std::printf("[pipeline-cache-test] concurrent-flush-generation: concurrentAdded=%llu dirtyAfterFlush=%d "
+                "persisted=%zu/%llu pass=%d\n",
+                static_cast<unsigned long long>(concurrentRecordsAddedTotal), observedRemainingDirtyAfterFlush ? 1 : 0,
+                persistedEntryCount, static_cast<unsigned long long>(expectedTotalRecords), passed ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool verifyPipelineCacheAndPrewarmGpu(render::device::GraphicsDevice&) {
     const ScopedTemporaryDirectory isolatedCache("pipeline-cache-contract");
     const ScopedTemporaryDirectory cancellationCache("pipeline-cache-cancel");
+    const ScopedTemporaryDirectory concurrentFlushCache("pipeline-cache-concurrent-flush");
     const bool coldWarmAndFirstFramePassed =
         verifyColdAndWarmPrewarmAndZeroStutterFirstSurfaceFrame(isolatedCache.path());
     const bool selfHealingPassed = verifyCorruptAndEnvironmentInvalidationSelfHealing(isolatedCache.path());
     const bool cancellationPassed = verifyMidPrewarmCancellationAndShutdownSafety(cancellationCache.path());
-    return coldWarmAndFirstFramePassed && selfHealingPassed && cancellationPassed;
+    const bool concurrentFlushPassed = verifyConcurrentFlushPreservesDirtyGeneration(concurrentFlushCache.path());
+    return coldWarmAndFirstFramePassed && selfHealingPassed && cancellationPassed && concurrentFlushPassed;
 }
 
 } // namespace derivean::application::test
