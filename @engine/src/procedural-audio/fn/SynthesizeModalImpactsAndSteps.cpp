@@ -309,8 +309,8 @@ StereoAudioSample synthesizeModalImpactsAndStepsSample(ModalImpactAndFootstepSta
                                                                    footPan * 0.85, true, stepSeed ^ 0x544F4553ULL);
         }
     } else {
-        state.stridePhaseAccumulator =
-            std::max(state.stridePhaseAccumulator * std::exp(-static_cast<double>(sampleDeltaSeconds) / 0.30), 0.65);
+        const double restRelaxAlpha = 1.0 - std::exp(-static_cast<double>(sampleDeltaSeconds) / 0.30);
+        state.stridePhaseAccumulator += (0.65 - state.stridePhaseAccumulator) * restRelaxAlpha;
     }
 
     if (state.hasPendingToePushOff) {

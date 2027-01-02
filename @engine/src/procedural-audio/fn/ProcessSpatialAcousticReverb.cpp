@@ -1,6 +1,6 @@
 // Cohesive real-time spatial acoustic reverberator (#721/#809): 16-tap directional stereo early-reflection delay line,
 // Schroeder (1962) stereo allpass input diffusers, and Jot & Chaigne (1991) 8-channel unitary Walsh-Hadamard Feedback
-// Delay Network with cached two-band RT60 damping (315 lines; single owner of SpatialAcousticReverbState).
+// Delay Network with cached two-band RT60 damping (316 lines; single owner of SpatialAcousticReverbState).
 #include "procedural-audio/fn/ProcessSpatialAcousticReverb.hpp"
 
 #include "procedural-audio/fn/AudioSignalPrimitives.hpp"
@@ -24,12 +24,13 @@ constexpr std::array<std::uint32_t, 2U> rightDiffuserLengthsAtReferenceRate{211U
     if (delayLine.empty()) {
         return inputSample;
     }
+    // Canonical Direct Form II Schroeder (1962) unity-gain allpass: H(z) = (-g + z^-M) / (1 - g z^-M), |H| == 1.
     const float delayedSample = delayLine[index];
-    const float outputSample = -schroederDiffuserFeedbackGain * inputSample + delayedSample;
     float writeValue = inputSample + schroederDiffuserFeedbackGain * delayedSample;
-    if (std::abs(writeValue) < 1.0e-18f) {
+    if (!std::isfinite(writeValue) || std::abs(writeValue) < 1.0e-18f) {
         writeValue = 0.0f;
     }
+    const float outputSample = -schroederDiffuserFeedbackGain * writeValue + delayedSample;
     delayLine[index] = writeValue;
     index = static_cast<std::uint32_t>((static_cast<std::size_t>(index) + 1U) % delayLine.size());
     return outputSample;

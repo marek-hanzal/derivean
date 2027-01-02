@@ -44,9 +44,7 @@ inline constexpr double maximumBubbleRadiusMeters = 0.0095;
 inline constexpr double strouhalVortexSheddingNumber = 0.20;
 inline constexpr double referenceWindEdgeCharacteristicLengthMeters = 0.0065;
 
-// Footstep stride cadence parameters for grounded exploration (walk ~4.6 m/s, sprint ~7.2 m/s).
-inline constexpr double nominalStrideLengthMeters = 2.05;
+// Grounded exploration footstep threshold speed [m/s] (below this, bipedal stride cadence relaxes to rest).
 inline constexpr double minimumStrideSpeedMetersPerSecond = 0.35;
-inline constexpr double heelToToePushOffDelaySeconds = 0.088;
 
 } // namespace derivean::engine::proceduralAudio

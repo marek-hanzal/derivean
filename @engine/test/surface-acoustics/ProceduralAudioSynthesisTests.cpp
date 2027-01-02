@@ -1,6 +1,6 @@
 // Cohesive CPU verification and reference WAV export suite for #721 composite procedural physical audio: Radix-2 FFT
 // spectral gates, Minnaert bubble physics, modal impacts, footsteps, rolling shock waves, Auto-RT60 FDN, vacuum
-// silence, and bitwise replay determinism (696 lines).
+// silence, and bitwise replay determinism (697 lines).
 #include "surface-acoustics/SurfaceAcousticsAndAudioTests.hpp"
 
 #include "procedural-audio/constant/ProceduralAudioConstants.hpp"
@@ -216,7 +216,7 @@ void computeRadixTwoFourierTransform(std::vector<double>& realParts, std::vector
     const double sphereCavityDistance = 9.0 - glm::length(pointMeters - glm::dvec3{0.0, 5.5, 0.0});
     const double floorDistance = pointMeters.y;
     const double baseCavern = std::min(sphereCavityDistance, floorDistance);
-    // Carve a 4.5 m-wide open arch tunnel along +z (y in [0, 5.5]) so sound leaks naturally out the entrance.
+    // Carve a 7.2 m-wide open arch tunnel (3.6 m radius) along +z so sound leaks naturally out the entrance.
     const double tunnelArchRadius = std::hypot(pointMeters.x, std::max(pointMeters.y - 2.6, 0.0));
     const double entranceMouthCutout = 3.6 - tunnelArchRadius;
     if (pointMeters.z > 2.5) {
@@ -514,7 +514,8 @@ bool checkProceduralPhysicalAudio() {
     const SignalQualityMetrics footstepsMetrics =
         analyzeStereoSignalQuality(footstepsBuffer, sampleRateHertz, sampleRateHertz / 8U, 8'192U);
     if (!footstepsMetrics.allFinite || footstepsMetrics.rootMeanSquare < 0.008 ||
-        footstepsMetrics.maximumSingleBinEnergyRatio > 0.14 || footstepsMetrics.lowBandEnergyRatio < 0.18) {
+        footstepsMetrics.maximumSingleBinEnergyRatio > 0.14 || footstepsMetrics.lowBandEnergyRatio < 0.18 ||
+        footstepsMetrics.spectralFlatness < 0.05) {
         std::fprintf(
             stderr,
             "[FAIL] ProceduralAudio footsteps broadband weight gate (rms=%.5f maxBin=%.3f low=%.2f flat=%.3f)\n",
