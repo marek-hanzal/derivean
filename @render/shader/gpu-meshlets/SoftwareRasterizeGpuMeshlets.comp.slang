@@ -203,8 +203,7 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         return;
     }
 
-    rasterizeSoftwareTriangleShiftedFloat(softwareVisibilityBuffer, subpixel0, subpixel1, subpixel2, depth0, depth1,
-                                          depth2, minimumPixelX, maximumPixelX, minimumPixelY, maximumPixelY,
-                                          targetWidthPixels, meshletIndex, linearThread,
-                                          rasterUniforms.dispatchAndPassOptions.w);
+    rasterizeSoftwareTriangle(softwareVisibilityBuffer, subpixel0, subpixel1, subpixel2, depth0, depth1, depth2,
+                              minimumPixelX, maximumPixelX, minimumPixelY, maximumPixelY, targetWidthPixels,
+                              meshletIndex, linearThread, rasterUniforms.dispatchAndPassOptions.w);
 }

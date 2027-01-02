@@ -21,10 +21,6 @@ namespace gpuFluid {
 class GpuFluidRenderer;
 }
 
-namespace gpuMeshlets {
-class GpuTerrainMeshletRenderer;
-}
-
 namespace gpuSurfels {
 class GpuSurfelRenderer;
 }
@@ -60,7 +56,6 @@ struct PlanetSurfaceUploadInputs {
     terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings liveMesoTilePoolBindings{};
     sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
     adaptiveTerrain::AdaptiveTerrainRenderer* adaptiveTerrainRenderer = nullptr;
-    gpuMeshlets::GpuTerrainMeshletRenderer* gpuTerrainMeshletRenderer = nullptr;
     prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;

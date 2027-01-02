@@ -3,7 +3,6 @@
 #include "adaptive-terrain/schema/AdaptiveTerrainHiZCullingInputs.hpp"
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
-#include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 #include "planet-surface/constant/PlanetSurfaceCameraConstants.hpp"
 #include "planet-surface/service/DynamicSurfaceVoxelRenderer.hpp"

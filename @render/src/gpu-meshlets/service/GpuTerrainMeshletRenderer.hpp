@@ -56,6 +56,7 @@ class GpuTerrainMeshletRenderer final {
         float farPlaneMeters, bool usePreviousFrameHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels,
         std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
         const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport,
+        std::uint32_t renderTargetWidthPixels, std::uint32_t renderTargetHeightPixels,
         float softwareRasterMaximumTriangleSpanPixels = 0.0f,
         float softwareRasterMaximumMeshletExtentPixels =
             gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels) noexcept;
@@ -65,6 +66,7 @@ class GpuTerrainMeshletRenderer final {
         const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters,
         float farPlaneMeters, SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels,
         std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport,
+        std::uint32_t renderTargetWidthPixels, std::uint32_t renderTargetHeightPixels,
         float softwareRasterMaximumTriangleSpanPixels = 0.0f,
         float softwareRasterMaximumMeshletExtentPixels =
             gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels) noexcept;

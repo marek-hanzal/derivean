@@ -9,10 +9,10 @@ ByteAddressBuffer fluidMeshletVertices : register(t1, space0);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
 ConstantBuffer<GpuFluidIndirectDrawUniforms> drawUniforms : register(b1, space1);
 #else
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-ConstantBuffer<GpuFluidIndirectDrawUniforms> drawUniforms;
-StructuredBuffer<uint> visibleFluidMeshletIndices;
-StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
+[[vk::binding(0, 1)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(1, 1)]] ConstantBuffer<GpuFluidIndirectDrawUniforms> drawUniforms;
+[[vk::binding(0, 0)]] StructuredBuffer<uint> visibleFluidMeshletIndices;
+[[vk::binding(1, 0)]] StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
 #endif
 
 struct GpuOpaqueFluidVisibilityVertexOutput {

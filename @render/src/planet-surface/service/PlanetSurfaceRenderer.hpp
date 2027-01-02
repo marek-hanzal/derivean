@@ -1,7 +1,7 @@
-// Cohesive RAII orchestrator header (511 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
+// Cohesive RAII orchestrator header (505 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
 // horizon panorama, clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain,
-// meshlets, fluid, surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry,
-// and filmic post-processing).
+// fluid, surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and filmic
+// post-processing).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
@@ -10,7 +10,7 @@
 #include "epipolar-god-rays/service/EpipolarGodRaysRenderer.hpp"
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
-#include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
+#include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
 #include "gpu-surfels/service/GpuSurfelRenderer.hpp"
 #include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
@@ -104,10 +104,6 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer() const noexcept {
         return adaptiveTerrainRenderer_;
-    }
-
-    [[nodiscard]] const gpuMeshlets::GpuTerrainMeshletRenderer& gpuTerrainMeshletRenderer() const noexcept {
-        return gpuTerrainMeshletRenderer_;
     }
 
     [[nodiscard]] const prismaticMeshlets::PrismaticColumnMeshletRenderer& prismaticColumnMeshletRenderer()
@@ -368,7 +364,6 @@ class PlanetSurfaceRenderer {
             .sparseSignedDistanceBytes = sparseSignedDistanceRenderer_.allocatedGpuBytes(),
             .liveMesoSurfaceTilePoolBytes = liveMesoSurfaceTilePool_.allocatedGpuBytes(),
             .adaptiveTerrainBytes = adaptiveTerrainRenderer_.allocatedGpuBytes(),
-            .gpuTerrainMeshletsBytes = gpuTerrainMeshletRenderer_.allocatedGpuBytes(),
             .prismaticColumnMeshletsBytes = prismaticColumnMeshletRenderer_.allocatedGpuBytes(),
             .gpuFluidBytes = gpuFluidRenderer_.allocatedGpuBytes(),
             .gpuSurfelsBytes = gpuSurfelRenderer_.allocatedGpuBytes(),
@@ -489,7 +484,6 @@ class PlanetSurfaceRenderer {
     terrain::meso_evolution::LiveMesoSurfaceTilePool liveMesoSurfaceTilePool_{};
     sparseSdf::SparseSignedDistanceRenderer sparseSignedDistanceRenderer_{};
     adaptiveTerrain::AdaptiveTerrainRenderer adaptiveTerrainRenderer_{};
-    gpuMeshlets::GpuTerrainMeshletRenderer gpuTerrainMeshletRenderer_{};
     prismaticMeshlets::PrismaticColumnMeshletRenderer prismaticColumnMeshletRenderer_{};
     gpuFluid::GpuFluidRenderer gpuFluidRenderer_{};
     gpuSurfels::GpuSurfelRenderer gpuSurfelRenderer_{};

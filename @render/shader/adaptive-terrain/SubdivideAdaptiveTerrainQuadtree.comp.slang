@@ -148,6 +148,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         return;
     }
 
+    bool occludedByHiZ = false;
     const bool eligibleForHiZCulling =
         (subdivideUniforms.hiZDimensionsAndEnabled.w != 0u) && insideCameraFrustum && !containsObserver &&
         (currentLevel >= 5u) && (horizontalDistanceMeters > max(40.0, edgeMeters * 0.85));
@@ -164,14 +165,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float conservativeHalfEdgeMeters = halfEdgeMeters * 1.04;
         const float3 centerHiZEyeRelative =
             centerEyeRelative + subdivideUniforms.hiZEyeDeltaAndNearPlaneMeters.xyz;
-        if (isOrientedBoxOccludedByHiZ(
-                hiZPyramidTexture, subdivideUniforms.hiZViewProjection,
-                subdivideUniforms.hiZViewportOriginAndScaleNormalized, subdivideUniforms.hiZDimensionsAndEnabled.xyz,
-                subdivideUniforms.hiZEyeDeltaAndNearPlaneMeters.w, centerHiZEyeRelative,
-                eastTangentUnit * conservativeHalfEdgeMeters, southTangentUnit * conservativeHalfEdgeMeters,
-                centerOutwardUnit, -(halfRangeMeters + downwardConservativeMarginMeters),
-                halfRangeMeters + upwardConservativeMarginMeters, subdivideUniforms.hiZGuardBandAndMotionMargin.x,
-                subdivideUniforms.hiZGuardBandAndMotionMargin.z)) {
+        occludedByHiZ = isOrientedBoxOccludedByHiZ(
+            hiZPyramidTexture, subdivideUniforms.hiZViewProjection,
+            subdivideUniforms.hiZViewportOriginAndScaleNormalized, subdivideUniforms.hiZDimensionsAndEnabled.xyz,
+            subdivideUniforms.hiZEyeDeltaAndNearPlaneMeters.w, centerHiZEyeRelative,
+            eastTangentUnit * conservativeHalfEdgeMeters, southTangentUnit * conservativeHalfEdgeMeters,
+            centerOutwardUnit, -(halfRangeMeters + downwardConservativeMarginMeters),
+            halfRangeMeters + upwardConservativeMarginMeters, subdivideUniforms.hiZGuardBandAndMotionMargin.x,
+            subdivideUniforms.hiZGuardBandAndMotionMargin.z);
+        if (occludedByHiZ && !keepForShadowCaster) {
             nodeDecisions[threadIdentifier.x] = adaptiveTerrainDecisionHiZCulled;
             return;
         }
@@ -193,9 +195,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float projectedGeometricErrorPixels = (geometricErrorMeters * focalLengthPixels) / centerDistanceMeters;
     const float maximumGeometricErrorPixels = adaptiveTerrainMaximumGeometricErrorPixels * deterministicPressureScale;
 
+    // Occluded in-frustum patches within shadow-caster range stay in leafPatchNodes capped at shadow-caster level <= 7
+    // (matching out-of-frustum shadow casters) so Virtual Shadow Maps never drop shadows behind foreground ridges.
     const bool wantsSplit =
         (maximumSafeSplitsThisLevel > 0u) &&
-        (insideCameraFrustum
+        ((insideCameraFrustum && !occludedByHiZ)
              ? ((currentLevel < maximumLevel) &&
                 (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels) ||
                  (projectedGeometricErrorPixels > maximumGeometricErrorPixels)))

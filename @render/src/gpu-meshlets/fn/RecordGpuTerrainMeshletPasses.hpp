@@ -1,3 +1,5 @@
+// Cohesive GPU terrain meshlet synthesis, two-pass Hi-Z + software-raster classification cull, and indirect draw pass
+// recorder (258 lines): builds cull uniforms with explicit render viewport bounds decoupled from Hi-Z dimensions.
 #pragma once
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -106,6 +108,20 @@ namespace derivean::render::gpuMeshlets {
     return true;
 }
 
+[[nodiscard]] inline glm::uvec4 resolveRenderViewportOriginAndExtentPixels(
+    const std::optional<SDL_Rect>& viewport, std::uint32_t renderTargetWidthPixels,
+    std::uint32_t renderTargetHeightPixels) noexcept {
+    if (viewport && viewport->w > 0 && viewport->h > 0) {
+        return {
+            static_cast<std::uint32_t>(std::max(viewport->x, 0)),
+            static_cast<std::uint32_t>(std::max(viewport->y, 0)),
+            static_cast<std::uint32_t>(viewport->w),
+            static_cast<std::uint32_t>(viewport->h),
+        };
+    }
+    return {0U, 0U, std::max(renderTargetWidthPixels, 1U), std::max(renderTargetHeightPixels, 1U)};
+}
+
 [[nodiscard]] inline bool recordGpuTerrainMeshletPassOneCull(
     SDL_GPUCommandBuffer* commandBuffer, const GpuTerrainMeshletPipelineSet& pipelines,
     const GpuTerrainMeshletBufferResources& resources, SDL_GPUSampler* nearestClampSampler,
@@ -114,6 +130,7 @@ namespace derivean::render::gpuMeshlets {
     SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
     std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
     const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport,
+    std::uint32_t renderTargetWidthPixels, std::uint32_t renderTargetHeightPixels,
     float softwareRasterMaximumTriangleSpanPixels = 0.0f,
     float softwareRasterMaximumMeshletExtentPixels =
         gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels) noexcept {
@@ -154,6 +171,8 @@ namespace derivean::render::gpuMeshlets {
         .hiZViewportOriginAndScaleNormalized =
             computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
         .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, softwareRasterMaximumTriangleSpanPixels},
+        .renderViewportOriginAndExtentPixels =
+            resolveRenderViewportOriginAndExtentPixels(viewport, renderTargetWidthPixels, renderTargetHeightPixels),
     };
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraCullUniforms, sizeof(cameraCullUniforms));
     SDL_DispatchGPUCompute(cullPass, dispatchGroups, 1U, 1U);
@@ -167,8 +186,8 @@ namespace derivean::render::gpuMeshlets {
     const world::PlanetSurfaceUniforms& surfaceUniforms, const glm::vec3& observerChartMeters,
     float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters,
     SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
-    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport,
-    float softwareRasterMaximumTriangleSpanPixels = 0.0f,
+    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport, std::uint32_t renderTargetWidthPixels,
+    std::uint32_t renderTargetHeightPixels, float softwareRasterMaximumTriangleSpanPixels = 0.0f,
     float softwareRasterMaximumMeshletExtentPixels =
         gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels) noexcept {
     const std::array<SDL_GPUStorageBufferReadWriteBinding, 5U> cullWriteBindings{{
@@ -204,6 +223,8 @@ namespace derivean::render::gpuMeshlets {
         .hiZViewportOriginAndScaleNormalized =
             computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
         .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, softwareRasterMaximumTriangleSpanPixels},
+        .renderViewportOriginAndExtentPixels =
+            resolveRenderViewportOriginAndExtentPixels(viewport, renderTargetWidthPixels, renderTargetHeightPixels),
     };
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &passTwoUniforms, sizeof(passTwoUniforms));
     SDL_DispatchGPUCompute(computePass, (gpuTerrainMeshletTotalCount + 63U) / 64U, 1U, 1U);

@@ -12,14 +12,14 @@ WTexture2D<float> mip4Output : register(u4, space1);
 RWStructuredBuffer<uint> nextScratchDepthBuffer : register(u5, space1);
 ConstantBuffer<HierarchicalDepthMultiMipUniforms> buildUniforms : register(b0, space2);
 #else
-ConstantBuffer<HierarchicalDepthMultiMipUniforms> buildUniforms;
-StructuredBuffer<uint> sourceDepthBuffer;
-RWStructuredBuffer<uint> nextScratchDepthBuffer;
-WTexture2D<float> mip0Output;
-WTexture2D<float> mip1Output;
-WTexture2D<float> mip2Output;
-WTexture2D<float> mip3Output;
-WTexture2D<float> mip4Output;
+[[vk::binding(0, 2)]] ConstantBuffer<HierarchicalDepthMultiMipUniforms> buildUniforms;
+[[vk::binding(0, 0)]] StructuredBuffer<uint> sourceDepthBuffer;
+[[vk::binding(5, 1)]] RWStructuredBuffer<uint> nextScratchDepthBuffer;
+[[vk::binding(0, 1)]] WTexture2D<float> mip0Output;
+[[vk::binding(1, 1)]] WTexture2D<float> mip1Output;
+[[vk::binding(2, 1)]] WTexture2D<float> mip2Output;
+[[vk::binding(3, 1)]] WTexture2D<float> mip3Output;
+[[vk::binding(4, 1)]] WTexture2D<float> mip4Output;
 #endif
 
 // Matches C++ HierarchicalDepthMultiMipUniforms (64 bytes, 4 x uint4 std140).

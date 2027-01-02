@@ -102,7 +102,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float elevationSpanMeters = bounds.elevationSpanSkirtAndMetadata.x;
     const float skirtDropMeters = bounds.elevationSpanSkirtAndMetadata.y;
     const float planetRadiusMeters = max(surfaceUniforms.eyeMetersAndRadius.w, 1.0);
-    const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(8.0 * planetRadiusMeters, 1.0);
+    const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(4.0 * planetRadiusMeters, 1.0);
     const float lowerElevationMeters = minimumElevationMeters - skirtDropMeters - curvatureSagittaMeters;
     const float upperElevationMeters = minimumElevationMeters + elevationSpanMeters + curvatureSagittaMeters;
 

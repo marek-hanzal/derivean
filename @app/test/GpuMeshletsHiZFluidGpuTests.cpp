@@ -53,12 +53,12 @@ namespace {
                                                     skyLayout, options, widthPixels, heightPixels);
     const auto frameTwo = renderSurfaceAtResolution(graphicsDevice, twoPassRenderer, skyTextures, poseTwo, ruggedRelief,
                                                     skyLayout, options, widthPixels, heightPixels);
-    const bool usedTwoPassHiZ = twoPassRenderer.gpuTerrainMeshletRenderer().usedTwoPassHiZThisFrame();
+    const bool usedPreviousFrameHiZ = twoPassRenderer.adaptiveTerrainRenderer().usedPreviousFrameHiZThisFrame();
 
     const auto referenceFrameTwo =
         renderSurfaceAtResolution(graphicsDevice, referenceRenderer, skyTextures, poseTwo, ruggedRelief, skyLayout,
                                   options, widthPixels, heightPixels);
-    const bool referenceSkippedHiZ = !referenceRenderer.gpuTerrainMeshletRenderer().usedTwoPassHiZThisFrame();
+    const bool referenceSkippedHiZ = !referenceRenderer.adaptiveTerrainRenderer().usedPreviousFrameHiZThisFrame();
 
     SurfaceFrameComparison comparison{};
     if (frameTwo != nullptr && referenceFrameTwo != nullptr) {
@@ -73,11 +73,11 @@ namespace {
     twoPassRenderer.release();
     referenceRenderer.release();
 
-    const bool passed = frameOne != nullptr && frameTwo != nullptr && referenceFrameTwo != nullptr && usedTwoPassHiZ &&
-                        referenceSkippedHiZ && comparison.meanAbsoluteChannelDifference < 1.5 &&
+    const bool passed = frameOne != nullptr && frameTwo != nullptr && referenceFrameTwo != nullptr &&
+                        usedPreviousFrameHiZ && referenceSkippedHiZ && comparison.meanAbsoluteChannelDifference < 1.5 &&
                         divergencePercent < 0.10;
-    std::printf("  [gpu-617] npot-hiz %ux%u twoPass=%d refNoHiZ=%d meanDiff=%.3f divPixels=%zu(%.4f%%)\n", widthPixels,
-                heightPixels, usedTwoPassHiZ ? 1 : 0, referenceSkippedHiZ ? 1 : 0,
+    std::printf("  [gpu-617] npot-hiz %ux%u prevHiZ=%d refNoHiZ=%d meanDiff=%.3f divPixels=%zu(%.4f%%)\n", widthPixels,
+                heightPixels, usedPreviousFrameHiZ ? 1 : 0, referenceSkippedHiZ ? 1 : 0,
                 comparison.meanAbsoluteChannelDifference, comparison.largeDivergencePixelCount, divergencePercent);
     return passed;
 }
@@ -283,7 +283,7 @@ namespace {
         renderer.sparseSignedDistanceRenderer().hasValidColumnContextClipmap() &&
         !renderer.sparseSignedDistanceRenderer().isActiveForCurrentFrame() &&
         renderer.sparseSignedDistanceRenderer().activeBandACutoutRadiusMeters() == 0.0f &&
-        renderer.gpuTerrainMeshletRenderer().isReadyForCurrentFrame();
+        renderer.adaptiveTerrainRenderer().isReadyForCurrentFrame();
     const auto ridgeFrame = renderSurfaceAtResolution(graphicsDevice, renderer, skyTextures, explorer, ridgeRelief,
                                                       lowEastSunSky, options, 320U, 200U);
     renderer.release();
@@ -980,7 +980,7 @@ namespace {
                 auto frame =
                     renderSurfaceAtResolution(graphicsDevice, oddViewportRenderer, skyTextures, explorer, steepRelief,
                                               skyLayout, oddViewportOptions, oddWidthPixels, oddHeightPixels);
-                if (oddViewportRenderer.gpuTerrainMeshletRenderer().usedTwoPassHiZThisFrame()) {
+                if (oddViewportRenderer.adaptiveTerrainRenderer().usedPreviousFrameHiZThisFrame()) {
                     ++syntheticTwoPassFrames;
                 }
                 std::vector<ResolvedSurfaceReadbackPixel> samples;

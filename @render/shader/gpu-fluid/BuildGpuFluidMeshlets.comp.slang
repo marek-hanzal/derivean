@@ -15,11 +15,11 @@ RWStructuredBuffer<GpuFluidMeshletDescriptor> fluidMeshletDescriptors : register
 ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<GpuFluidMeshletBuildUniforms> buildUniforms : register(b1, space2);
 #else
-ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
-ConstantBuffer<GpuFluidMeshletBuildUniforms> buildUniforms;
-StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
-RWStructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
-RWStructuredBuffer<GpuFluidMeshletDescriptor> fluidMeshletDescriptors;
+[[vk::binding(0, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+[[vk::binding(1, 2)]] ConstantBuffer<GpuFluidMeshletBuildUniforms> buildUniforms;
+[[vk::binding(0, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+[[vk::binding(0, 1)]] RWStructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
+[[vk::binding(1, 1)]] RWStructuredBuffer<GpuFluidMeshletDescriptor> fluidMeshletDescriptors;
 #endif
 
 struct EvaluatedFluidMeshletNode {

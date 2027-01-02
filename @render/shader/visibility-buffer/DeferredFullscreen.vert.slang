@@ -3,7 +3,7 @@
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space1);
 #else
-ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
+[[vk::binding(0, 1)]] ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
 #endif
 
 struct DeferredFullscreenVertexOutput {

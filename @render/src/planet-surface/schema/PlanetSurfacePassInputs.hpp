@@ -37,10 +37,6 @@ namespace adaptiveTerrain {
 class AdaptiveTerrainRenderer;
 }
 
-namespace gpuMeshlets {
-class GpuTerrainMeshletRenderer;
-}
-
 namespace gpuSurfels {
 class GpuSurfelRenderer;
 }
@@ -122,7 +118,6 @@ struct PlanetSurfacePassInputs {
     AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
     const DynamicSurfaceVoxelRenderer* dynamicVoxelRenderer = nullptr;
     adaptiveTerrain::AdaptiveTerrainRenderer* adaptiveTerrainRenderer = nullptr;
-    gpuMeshlets::GpuTerrainMeshletRenderer* gpuTerrainMeshletRenderer = nullptr;
     prismaticMeshlets::PrismaticColumnMeshletRenderer* prismaticColumnMeshletRenderer = nullptr;
     gpuFluid::GpuFluidRenderer* gpuFluidRenderer = nullptr;
     gpuSurfels::GpuSurfelRenderer* gpuSurfelRenderer = nullptr;

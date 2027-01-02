@@ -142,11 +142,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float originNorthMeters = descriptor.chartOriginEdgeAndRing.y;
         const float edgeMeters = descriptor.chartOriginEdgeAndRing.z;
         const uint packedElevationBounds = descriptor.packedConeElevationAndFlags.z;
-        const float minimumElevationMeters = f16tof32(packedElevationBounds & 0xFFFFu);
-        const float maximumElevationMeters = f16tof32((packedElevationBounds >> 16u) & 0xFFFFu);
+        const float unpackedMinimumElevationMeters = f16tof32(packedElevationBounds & 0xFFFFu);
+        const float unpackedMaximumElevationMeters = f16tof32((packedElevationBounds >> 16u) & 0xFFFFu);
+        const float minimumElevationPaddingMeters = max(abs(unpackedMinimumElevationMeters) / 1024.0, 0.05);
+        const float maximumElevationPaddingMeters = max(abs(unpackedMaximumElevationMeters) / 1024.0, 0.05);
+        const float minimumElevationMeters = unpackedMinimumElevationMeters - minimumElevationPaddingMeters;
+        const float maximumElevationMeters = unpackedMaximumElevationMeters + maximumElevationPaddingMeters;
         const float planetRadiusMeters = max(cullUniforms.eyeProjectedMetersAndRadius.w, 1.0);
-        const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(8.0 * planetRadiusMeters, 1.0);
-        const float skirtMarginMeters = clamp(edgeMeters * 0.08, 0.25, 180.0);
+        const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(4.0 * planetRadiusMeters, 1.0);
+        const float skirtMarginMeters = clamp(edgeMeters * 0.065, 0.75, 450.0);
         const float lowerElevationMeters = minimumElevationMeters - skirtMarginMeters - curvatureSagittaMeters;
         const float upperElevationMeters = maximumElevationMeters + curvatureSagittaMeters;
 
@@ -161,14 +165,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 planetRadiusMeters, float2(eastMeters, southMeters), elevationMeters, unusedOutwardUnit);
             cornersEyeRelative[cornerIndex] = anchorPointMeters - cullUniforms.eyeProjectedMetersAndRadius.xyz;
         }
-        const float targetWidthPixels = float(max(cullUniforms.hiZDimensionsAndMode.x, 1u));
-        const float targetHeightPixels = float(max(cullUniforms.hiZDimensionsAndMode.y, 1u));
-        const float viewportOriginX = cullUniforms.hiZViewportOriginAndScaleNormalized.x * targetWidthPixels;
-        const float viewportOriginY = cullUniforms.hiZViewportOriginAndScaleNormalized.y * targetHeightPixels;
-        const float viewportWidthPixels =
-            max(cullUniforms.hiZViewportOriginAndScaleNormalized.z * targetWidthPixels, 1.0);
-        const float viewportHeightPixels =
-            max(cullUniforms.hiZViewportOriginAndScaleNormalized.w * targetHeightPixels, 1.0);
+        const uint viewportOriginXPixels = cullUniforms.renderViewportOriginAndExtentPixels.x;
+        const uint viewportOriginYPixels = cullUniforms.renderViewportOriginAndExtentPixels.y;
+        const uint viewportWidthUnsigned = max(cullUniforms.renderViewportOriginAndExtentPixels.z, 1u);
+        const uint viewportHeightUnsigned = max(cullUniforms.renderViewportOriginAndExtentPixels.w, 1u);
+        const float viewportOriginX = float(viewportOriginXPixels);
+        const float viewportOriginY = float(viewportOriginYPixels);
+        const float viewportWidthPixels = float(viewportWidthUnsigned);
+        const float viewportHeightPixels = float(viewportHeightUnsigned);
         const MeshletScreenSpaceClassification classification = classifyMeshletBoundingBoxForSoftwareRasterizer(
             cornersEyeRelative, cullUniforms.cullViewProjection, viewportOriginX, viewportOriginY, viewportWidthPixels,
             viewportHeightPixels, cullUniforms.hiZNearFarAndOptions.x, maximumTriangleSpanPixels,
@@ -180,8 +184,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 softwareVisibleMeshletIndices[softwareSlot] = meshletIndex;
             }
             if (softwareSlot == 0u) {
-                const uint clearRowGroupsX = max((uint(viewportWidthPixels) + 1023u) / 1024u, 1u);
-                const uint clearRowGroupsY = max(uint(viewportHeightPixels), 1u);
+                const uint clearRowGroupsX = max((viewportWidthUnsigned + 1023u) / 1024u, 1u);
+                const uint clearRowGroupsY = max(viewportHeightUnsigned, 1u);
                 uint previousClearGroupsX = 0u;
                 uint previousClearGroupsY = 0u;
                 InterlockedMax(cullCounters[12u], clearRowGroupsX, previousClearGroupsX);
@@ -190,10 +194,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                     return;
                 }
             }
-            const int viewportMinimumX = int(floor(viewportOriginX));
-            const int viewportMinimumY = int(floor(viewportOriginY));
-            const int viewportMaximumX = max(viewportMinimumX + int(viewportWidthPixels) - 1, viewportMinimumX);
-            const int viewportMaximumY = max(viewportMinimumY + int(viewportHeightPixels) - 1, viewportMinimumY);
+            const int viewportMinimumX = int(viewportOriginXPixels);
+            const int viewportMinimumY = int(viewportOriginYPixels);
+            const int viewportMaximumX = max(viewportMinimumX + int(viewportWidthUnsigned) - 1, viewportMinimumX);
+            const int viewportMaximumY = max(viewportMinimumY + int(viewportHeightUnsigned) - 1, viewportMinimumY);
             expandSoftwareRasterScreenBounds(cullCounters, classification, viewportMinimumX, viewportMinimumY,
                                              viewportMaximumX, viewportMaximumY);
             return;

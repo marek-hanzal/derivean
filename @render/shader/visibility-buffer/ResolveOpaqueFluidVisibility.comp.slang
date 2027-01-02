@@ -13,13 +13,13 @@ RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer : register(u0, s
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b1, space2);
 #else
-ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-StructuredBuffer<uint> visibilityDepthBuffer;
-StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
-StructuredBuffer<uint> meshletLocalIndices;
-RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-Texture2D<uint2> visibilityPayloadTexture;
+[[vk::binding(0, 2)]] ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame;
+[[vk::binding(1, 2)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(1, 0)]] StructuredBuffer<uint> visibilityDepthBuffer;
+[[vk::binding(2, 0)]] StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
+[[vk::binding(3, 0)]] StructuredBuffer<uint> meshletLocalIndices;
+[[vk::binding(0, 1)]] RWStructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
+[[vk::binding(0, 0)]] Texture2D<uint2> visibilityPayloadTexture;
 #endif
 
 uint loadOpaqueFluidDepthBits(uint pixelLinearIndex) {

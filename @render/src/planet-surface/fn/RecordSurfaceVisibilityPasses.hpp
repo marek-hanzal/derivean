@@ -1,4 +1,4 @@
-// Cohesive surface visibility pass recorder (280 lines): orchestrates opaque fluid culling, terrain HW/SW visibility
+// Cohesive surface visibility pass recorder (287 lines): orchestrates opaque fluid culling, terrain HW/SW visibility
 // rasterization, async overlap hooks (SW raster + Horizon Panorama), depth sync, VSM compute prep, Hi-Z, and resolve.
 #pragma once
 
@@ -58,11 +58,18 @@ struct SurfaceVisibilityOverlapHooks {
     const PlanetSurfaceDrawOptions& drawOptions = *inputs.drawOptions;
     const bool hasOpaqueGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
+    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
     if (!hasOpaqueGeometry || !hasResolvedDepthExtent || inputs.visibilityBufferRenderer == nullptr) {
+        if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableTranslucentFluid()) {
+            if (!inputs.gpuFluidRenderer->cullTranslucentFluidAgainstHiZ(
+                    inputs.commandBuffer, surfaceUniforms, planetSurfaceCameraNearPlaneMeters, farPlaneMeters, nullptr,
+                    0U, 0U, 0U, activeRenderViewport)) {
+                return false;
+            }
+        }
         return true;
     }
 
-    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
     const glm::vec3 currentEyeProjectedMeters{surfaceUniforms.eyeMetersAndRadius};
     const glm::vec3 currentCameraLookUnit{preparedFrame.explorerView.look};
     const SurfaceFrameIdentity currentFrameIdentity = inputs.sparseSignedDistanceRenderer != nullptr

@@ -130,6 +130,7 @@ class GpuFluidRenderer final {
   private:
     [[nodiscard]] bool ensureResourcesAllocated() noexcept;
     [[nodiscard]] bool ensureFallbacksInitialized(SDL_GPUCommandBuffer* commandBuffer) noexcept;
+    [[nodiscard]] bool ensureIndirectCommandsReset(SDL_GPUCommandBuffer* commandBuffer) noexcept;
 
     const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* device_ = nullptr;
@@ -147,6 +148,9 @@ class GpuFluidRenderer final {
     bool fallbacksInitialized_ = false;
     bool pendingFallbacksInitialization_ = false;
     bool readyForCurrentFrame_ = false;
+    bool indirectCommandsResetThisFrame_ = false;
+    bool opaqueCulledThisFrame_ = false;
+    bool translucentCulledThisFrame_ = false;
     bool hasOpaqueFluid_ = false;
     bool hasTranslucentFluid_ = false;
     bool usedPreviousFrameHiZForOpaqueThisFrame_ = false;

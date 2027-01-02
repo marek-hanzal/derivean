@@ -72,11 +72,10 @@ bool SandboxApplication::recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* c
         return false;
     }
 
-    const auto& meshlets = surfaceRenderer_.gpuTerrainMeshletRenderer();
     const auto& fluid = surfaceRenderer_.gpuFluidRenderer();
     const auto& sparseSdf = surfaceRenderer_.sparseSignedDistanceRenderer();
     world_.recordRenderStatistics(SandboxRenderStatistics{
-        .visibleChunkCount = meshlets.totalMeshletCount(),
+        .visibleChunkCount = surfaceRenderer_.visibleChunkCount(),
         .activeVolumetricTileCount = sparseSdf.activeBrickCount(),
         .activeFluidTileCount = (fluid.hasDrawableOpaqueFluid() || fluid.hasDrawableTranslucentFluid())
                                     ? render::gpuFluid::gpuFluidMeshletTotalCount

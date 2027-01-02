@@ -80,7 +80,7 @@ struct GpuTerrainMeshletBuildUniforms {
     float4 planetRadiusAndReserved;
 };
 
-// Matches C++ GpuTerrainMeshletCullUniforms (336 bytes, 21 x 16B std140).
+// Matches C++ GpuTerrainMeshletCullUniforms (352 bytes, 22 x 16B std140).
 struct GpuTerrainMeshletCullUniforms {
     float4x4 cullViewProjection;
     float4x4 hiZViewProjection;
@@ -92,6 +92,7 @@ struct GpuTerrainMeshletCullUniforms {
     uint4 bufferOffsetsAndCounts;
     float4 hiZViewportOriginAndScaleNormalized;
     float4 hiZNearFarAndOptions;
+    uint4 renderViewportOriginAndExtentPixels;
 };
 
 // Matches C++ GpuTerrainMeshletDrawUniforms (32 bytes, 2 x 16B std140).

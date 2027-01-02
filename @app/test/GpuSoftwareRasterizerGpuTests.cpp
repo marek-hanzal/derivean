@@ -1,10 +1,11 @@
-// Cohesive GPU contract & real Metal benchmark suite for Issue #826 (409 lines; Nanite-style 64-bit atomicMax Compute
+// Cohesive GPU contract & real Metal benchmark suite for Issue #826 (421 lines; Nanite-style 64-bit atomicMax Compute
 // Software Rasterizer, Karis, Stubbe & Wihlidal SIGGRAPH 2021): verifies two-queue split conservation (hw + sw ==
 // totalVisible) on live Seed 42 AdaptiveTerrain and 14-ring GpuTerrainMeshletRenderer, pixel/depth/seam parity (PSNR >=
 // 42 dB, zero NaN/Inf, zero seam holes), zero-extra-VRAM RenderGraph aliasing, and real Metal GPU micro-triangle
 // speedup.
 #include "GpuContractTests.hpp"
 
+#include "GpuSoftwareRasterizerSharedEdgeCheck.hpp"
 #include "GpuSoftwareRasterizerTestHelpers.hpp"
 #include "OffscreenGpuReadbackTarget.hpp"
 #include "TemporalSuperResolutionTestHelpers.hpp"
@@ -196,8 +197,12 @@ namespace {
     // triangles) directly from the live Seed 42 ColumnContextClipmap + LiveMesoSurfaceTilePool so the 14-ring
     // CullGpuTerrainMeshlets two-queue classifier and 64-bit atomicMax SW rasterizer face thousands of true sub-pixel
     // micro-triangles at 2880x1800 Retina!
-    auto& meshletRenderer =
-        const_cast<render::gpuMeshlets::GpuTerrainMeshletRenderer&>(renderer.gpuTerrainMeshletRenderer());
+    render::gpuMeshlets::GpuTerrainMeshletRenderer meshletRenderer;
+    if (!meshletRenderer.initialize(graphicsDevice)) {
+        target.release();
+        renderer.release();
+        return false;
+    }
     auto& visibilityRenderer =
         const_cast<render::visibilityBuffer::VisibilityBufferRenderer&>(renderer.visibilityBufferRenderer());
     const auto& sparseSdf = renderer.sparseSignedDistanceRenderer();
@@ -232,6 +237,7 @@ namespace {
             if (synthesizeCommands != nullptr) {
                 SDL_CancelGPUCommandBuffer(synthesizeCommands);
             }
+            meshletRenderer.release();
             target.release();
             renderer.release();
             return false;
@@ -243,6 +249,7 @@ namespace {
         }
         meshletRenderer.finishSubmission(waited);
         if (!waited) {
+            meshletRenderer.release();
             target.release();
             renderer.release();
             return false;
@@ -327,6 +334,7 @@ namespace {
                 (1.0 - hybridMilliseconds / std::max(hardwareOnlyMilliseconds, 1.0e-6)) * 100.0, hardwareHitCount,
                 hybridHitCount, hardwareHitHybridMissed, missedFraction * 100.0, passed ? "PASS" : "FAIL");
 
+    meshletRenderer.release();
     target.release();
     renderer.release();
     return passed;
@@ -374,6 +382,10 @@ bool verifyGpuSoftwareRasterizerGpu(render::device::GraphicsDevice& graphicsDevi
     };
 
     bool passed = true;
+    // 0. Exact shared-edge watertightness check (64x64 px int32 + 160x160 px int64_t fallback): zero cracks, zero
+    //    duplicate writes along all 64 / 160 diagonal pixel centers landing directly on the shared edge (rawEdge == 0).
+    passed &= verifyLargeSharedEdgeQuadWatertightness(graphicsDevice);
+
     // 1. Standard Seed 42 mountain/horizon flight pose at 1280x720.
     passed &= verifySeed42AdaptiveTerrainSplitAndParity(graphicsDevice, skyTextures, scene, frame.surface.explorer,
                                                         radiusMeters, frame.spaceSky, frame.surface.relief.get(),

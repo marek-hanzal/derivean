@@ -25,9 +25,9 @@ ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
 ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms : register(b1, space3);
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : register(b2, space3);
 #else
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms;
-ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
+[[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(1, 3)]] ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms;
+[[vk::binding(2, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 #endif
 
 [[vk::binding(3, 2)]] Sampler3D<half4> volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);

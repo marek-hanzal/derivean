@@ -13,12 +13,12 @@ ByteAddressBuffer fluidMeshletVertices : register(t3, space0);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
 ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms : register(b1, space1);
 #else
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms;
-StructuredBuffer<uint> visibleFluidMeshletIndices;
-StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
-Sampler2D oceanWaveSwellFieldTexture;
-Sampler2D oceanWaveChopFieldTexture;
+[[vk::binding(0, 1)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(1, 1)]] ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms;
+[[vk::binding(2, 0)]] StructuredBuffer<uint> visibleFluidMeshletIndices;
+[[vk::binding(3, 0)]] StructuredBuffer<GpuFluidMeshletVertex> fluidMeshletVertices;
+[[vk::binding(0, 0)]] Sampler2D oceanWaveSwellFieldTexture;
+[[vk::binding(1, 0)]] Sampler2D oceanWaveChopFieldTexture;
 #endif
 
 uint loadVisibleFluidMeshletIndex(uint slotIndex) {

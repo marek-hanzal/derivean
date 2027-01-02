@@ -185,9 +185,9 @@ struct PairedVisibilityBenchmarkResult {
     for (std::uint32_t step = 0U; step < iterationsPerBatch && succeeded; ++step) {
         succeeded &= meshletRenderer.cullCameraPassOne(
             commandBuffer, surfaceUniforms, observerChartMeters, 0.0f,
-            render::world::planetSurfaceCameraNearPlaneMeters, farPlaneMeters, false, nullptr,
-            cameraFrameUniforms.targetAndViewportDimensions.x, cameraFrameUniforms.targetAndViewportDimensions.y, 1U,
+            render::world::planetSurfaceCameraNearPlaneMeters, farPlaneMeters, false, nullptr, 0U, 0U, 0U,
             surfaceUniforms.viewProjection, glm::vec3(surfaceUniforms.eyeMetersAndRadius), viewport,
+            cameraFrameUniforms.targetAndViewportDimensions.x, cameraFrameUniforms.targetAndViewportDimensions.y,
             softwareMaximumTriangleSpanPixels, softwareMaximumMeshletExtentPixels);
         if (succeeded && enableSoftware) {
             succeeded &= meshletRenderer.recordSoftwareRasterizePassOne(

@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (261 lines): owns GPU fluid meshlet pipelines, opaque/translucent Hi-Z culling dispatches
+// Cohesive RAII GPU service (298 lines): owns GPU fluid meshlet pipelines, opaque/translucent Hi-Z culling dispatches
 // (including merged compute-pass dispatch for Async Compute Overlap), and translucent fluid refraction draw lifecycle.
 #include "gpu-fluid/service/GpuFluidRenderer.hpp"
 
@@ -48,8 +48,9 @@ void GpuFluidRenderer::release() noexcept {
     cachedRingPlacements_ = {};
     activeFrameIdentity_ = {};
     resourcesAllocated_ = fallbacksInitialized_ = pendingFallbacksInitialization_ = readyForCurrentFrame_ =
-        hasOpaqueFluid_ = hasTranslucentFluid_ = usedPreviousFrameHiZForOpaqueThisFrame_ =
-            usedCurrentFrameHiZForTranslucentThisFrame_ = false;
+        indirectCommandsResetThisFrame_ = opaqueCulledThisFrame_ = translucentCulledThisFrame_ = hasOpaqueFluid_ =
+            hasTranslucentFluid_ = usedPreviousFrameHiZForOpaqueThisFrame_ =
+                usedCurrentFrameHiZForTranslucentThisFrame_ = false;
     lastSynthesisEncodeMilliseconds_ = lastCullEncodeMilliseconds_ = lastDrawEncodeMilliseconds_ = 0.0;
 }
 
@@ -64,6 +65,9 @@ void GpuFluidRenderer::finishSubmission(bool wasSubmitted) noexcept {
             ring.initialized = false;
         }
         readyForCurrentFrame_ = false;
+        indirectCommandsResetThisFrame_ = false;
+        opaqueCulledThisFrame_ = false;
+        translucentCulledThisFrame_ = false;
     }
     pendingFallbacksInitialization_ = false;
 }
@@ -90,6 +94,19 @@ bool GpuFluidRenderer::ensureFallbacksInitialized(SDL_GPUCommandBuffer* commandB
     return true;
 }
 
+bool GpuFluidRenderer::ensureIndirectCommandsReset(SDL_GPUCommandBuffer* commandBuffer) noexcept {
+    if (indirectCommandsResetThisFrame_) {
+        return true;
+    }
+    if (!gpuMeshlets::recordGpuIndirectCommandsResetPass(commandBuffer, pipelines_.resetIndirectPipeline,
+                                                         resources_.indirectCommandsBuffer,
+                                                         resources_.cullCountersBuffer, gpuFluidIndirectSlotCount)) {
+        return false;
+    }
+    indirectCommandsResetThisFrame_ = true;
+    return true;
+}
+
 bool GpuFluidRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer, glm::dvec2 observerChartMeters,
                                             double planetRadiusMeters,
                                             const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
@@ -98,6 +115,9 @@ bool GpuFluidRenderer::synthesizeDirtyRings(SDL_GPUCommandBuffer* commandBuffer,
                                             const world::SurfaceFrameIdentity& frameIdentity,
                                             std::uint32_t dirtyClipmapRingMask) noexcept {
     readyForCurrentFrame_ = false;
+    indirectCommandsResetThisFrame_ = false;
+    opaqueCulledThisFrame_ = false;
+    translucentCulledThisFrame_ = false;
     hasOpaqueFluid_ = clipmapState.hasAnyOpaqueFluidCells;
     hasTranslucentFluid_ = clipmapState.hasAnyTranslucentFluidCells;
     usedPreviousFrameHiZForOpaqueThisFrame_ = false;
@@ -142,13 +162,12 @@ bool GpuFluidRenderer::cullOpaqueFluid(SDL_GPUCommandBuffer* commandBuffer,
                                        const glm::vec3& previousHiZEyeProjectedMeters, float guardBandPixels,
                                        const std::optional<SDL_Rect>& previousViewport) noexcept {
     usedPreviousFrameHiZForOpaqueThisFrame_ = false;
+    opaqueCulledThisFrame_ = false;
     if (!readyForCurrentFrame_ || commandBuffer == nullptr) {
         return true;
     }
     const auto started = std::chrono::steady_clock::now();
-    if (!gpuMeshlets::recordGpuIndirectCommandsResetPass(commandBuffer, pipelines_.resetIndirectPipeline,
-                                                         resources_.indirectCommandsBuffer,
-                                                         resources_.cullCountersBuffer, gpuFluidIndirectSlotCount)) {
+    if (!ensureIndirectCommandsReset(commandBuffer)) {
         return false;
     }
     if (hasOpaqueFluid_) {
@@ -158,6 +177,7 @@ bool GpuFluidRenderer::cullOpaqueFluid(SDL_GPUCommandBuffer* commandBuffer,
                                       previousHiZEyeProjectedMeters, guardBandPixels, previousViewport)) {
             return false;
         }
+        opaqueCulledThisFrame_ = true;
         usedPreviousFrameHiZForOpaqueThisFrame_ = enablePreviousHiZ && previousHiZPyramidTexture != nullptr &&
                                                   hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
     }
@@ -173,7 +193,9 @@ void GpuFluidRenderer::dispatchCullTranslucentFluidIntoComputePass(
     SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
     std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept {
     usedCurrentFrameHiZForTranslucentThisFrame_ = false;
-    if (!readyForCurrentFrame_ || !hasTranslucentFluid_ || commandBuffer == nullptr || computePass == nullptr) {
+    translucentCulledThisFrame_ = false;
+    if (!readyForCurrentFrame_ || !hasTranslucentFluid_ || !indirectCommandsResetThisFrame_ ||
+        commandBuffer == nullptr || computePass == nullptr) {
         return;
     }
     const auto started = std::chrono::steady_clock::now();
@@ -182,6 +204,7 @@ void GpuFluidRenderer::dispatchCullTranslucentFluidIntoComputePass(
         gpuFluidKindTranslucent, gpuFluidIndirectSlotTranslucentCamera, nearPlaneMeters, farPlaneMeters, true,
         currentHiZPyramidTexture, hiZWidthPixels, hiZHeightPixels, hiZMipCount, surfaceUniforms.viewProjection,
         glm::vec3(0.0f), 0.0f, 2.0e-5f, viewport);
+    translucentCulledThisFrame_ = true;
     usedCurrentFrameHiZForTranslucentThisFrame_ =
         currentHiZPyramidTexture != nullptr && hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
     lastCullEncodeMilliseconds_ +=
@@ -193,15 +216,20 @@ bool GpuFluidRenderer::cullTranslucentFluidAgainstHiZ(
     float farPlaneMeters, SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels,
     std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept {
     usedCurrentFrameHiZForTranslucentThisFrame_ = false;
+    translucentCulledThisFrame_ = false;
     if (!readyForCurrentFrame_ || !hasTranslucentFluid_ || commandBuffer == nullptr) {
         return true;
     }
     const auto started = std::chrono::steady_clock::now();
+    if (!ensureIndirectCommandsReset(commandBuffer)) {
+        return false;
+    }
     if (!recordGpuFluidTranslucentHiZCull(commandBuffer, pipelines_, resources_, nearestClampSampler_, surfaceUniforms,
                                           nearPlaneMeters, farPlaneMeters, currentHiZPyramidTexture, hiZWidthPixels,
                                           hiZHeightPixels, hiZMipCount, viewport)) {
         return false;
     }
+    translucentCulledThisFrame_ = true;
     usedCurrentFrameHiZForTranslucentThisFrame_ =
         currentHiZPyramidTexture != nullptr && hiZWidthPixels > 0U && hiZHeightPixels > 0U && hiZMipCount > 0U;
 
@@ -213,8 +241,8 @@ bool GpuFluidRenderer::cullTranslucentFluidAgainstHiZ(
 void GpuFluidRenderer::drawOpaqueVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                             const world::PlanetSurfaceUniforms& surfaceUniforms,
                                             SDL_GPUBuffer* staticMeshletIndexBuffer) const noexcept {
-    if (!readyForCurrentFrame_ || !hasOpaqueFluid_ || renderPass == nullptr || commandBuffer == nullptr ||
-        staticMeshletIndexBuffer == nullptr) {
+    if (!readyForCurrentFrame_ || !hasOpaqueFluid_ || !opaqueCulledThisFrame_ || renderPass == nullptr ||
+        commandBuffer == nullptr || staticMeshletIndexBuffer == nullptr) {
         return;
     }
     const auto started = std::chrono::steady_clock::now();
@@ -245,6 +273,15 @@ bool GpuFluidRenderer::drawTranslucentFluidPass(const GpuFluidTranslucentPassInp
         passInputs.surfaceUniforms == nullptr || passInputs.explorerView == nullptr ||
         passInputs.staticMeshletIndexBuffer == nullptr || graphicsDevice_ == nullptr) {
         return true;
+    }
+    if (!translucentCulledThisFrame_) {
+        const std::optional<SDL_Rect> activeViewport =
+            passInputs.viewport != nullptr ? std::optional<SDL_Rect>{*passInputs.viewport} : std::nullopt;
+        if (!cullTranslucentFluidAgainstHiZ(passInputs.commandBuffer, *passInputs.surfaceUniforms,
+                                            passInputs.nearPlaneMeters, passInputs.farPlaneMeters, nullptr, 0U, 0U, 0U,
+                                            activeViewport)) {
+            return false;
+        }
     }
     const auto started = std::chrono::steady_clock::now();
     if (!detail::recordGpuFluidTranslucentRenderPass(*graphicsDevice_, device_, cachedFallbackColorFormat_,

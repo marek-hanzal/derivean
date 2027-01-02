@@ -9,11 +9,11 @@ ByteAddressBuffer meshletQuantizationBounds : register(t2, space0);
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space1);
 ConstantBuffer<GpuTerrainMeshletDrawUniforms> drawUniforms : register(b1, space1);
 #else
-ConstantBuffer<PlanetSurfaceUniforms> uniforms;
-ConstantBuffer<GpuTerrainMeshletDrawUniforms> drawUniforms;
-StructuredBuffer<uint> visibleMeshletIndices;
-StructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
-StructuredBuffer<GpuTerrainMeshletQuantizationBounds> meshletQuantizationBounds;
+[[vk::binding(0, 1)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
+[[vk::binding(1, 1)]] ConstantBuffer<GpuTerrainMeshletDrawUniforms> drawUniforms;
+[[vk::binding(0, 0)]] StructuredBuffer<uint> visibleMeshletIndices;
+[[vk::binding(1, 0)]] StructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
+[[vk::binding(2, 0)]] StructuredBuffer<GpuTerrainMeshletQuantizationBounds> meshletQuantizationBounds;
 #endif
 
 struct GpuTerrainMeshletVisibilityVertexOutput {

@@ -1,5 +1,5 @@
 // Cohesive RAII GPU meshlet synthesis, two-pass Hi-Z occlusion culling, two-queue HW/SW software rasterization, and
-// Visibility Buffer indirect draw coordinator for the 14-ring Band B/C GPU terrain meshlet renderer (262 lines).
+// Visibility Buffer indirect draw coordinator for the 14-ring Band B/C GPU terrain meshlet renderer (265 lines).
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -120,6 +120,7 @@ bool GpuTerrainMeshletRenderer::cullCameraPassOne(
     bool usePreviousFrameHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels,
     std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
     const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport,
+    std::uint32_t renderTargetWidthPixels, std::uint32_t renderTargetHeightPixels,
     float softwareRasterMaximumTriangleSpanPixels, float softwareRasterMaximumMeshletExtentPixels) noexcept {
     usedTwoPassHiZThisFrame_ = false;
     if (!readyForCurrentFrame_ || commandBuffer == nullptr) {
@@ -137,7 +138,8 @@ bool GpuTerrainMeshletRenderer::cullCameraPassOne(
             commandBuffer, pipelines_, resources_, nearestClampSampler_, surfaceUniforms, observerChartMeters,
             bandACutoutRadiusMeters, nearPlaneMeters, farPlaneMeters, enableHiZ, hiZPyramidTexture, hiZWidthPixels,
             hiZHeightPixels, hiZMipCount, previousHiZViewProjection, previousHiZEyeProjectedMeters, viewport,
-            softwareRasterMaximumTriangleSpanPixels, softwareRasterMaximumMeshletExtentPixels)) {
+            renderTargetWidthPixels, renderTargetHeightPixels, softwareRasterMaximumTriangleSpanPixels,
+            softwareRasterMaximumMeshletExtentPixels)) {
         return false;
     }
 
@@ -151,7 +153,8 @@ bool GpuTerrainMeshletRenderer::cullCameraPassTwoDisoccluded(
     SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
     const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters,
     SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
-    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport, float softwareRasterMaximumTriangleSpanPixels,
+    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport, std::uint32_t renderTargetWidthPixels,
+    std::uint32_t renderTargetHeightPixels, float softwareRasterMaximumTriangleSpanPixels,
     float softwareRasterMaximumMeshletExtentPixels) noexcept {
     if (!readyForCurrentFrame_ || !usedTwoPassHiZThisFrame_ || commandBuffer == nullptr ||
         currentHiZPyramidTexture == nullptr) {
@@ -161,8 +164,8 @@ bool GpuTerrainMeshletRenderer::cullCameraPassTwoDisoccluded(
     if (!recordGpuTerrainMeshletPassTwoDisocclusionCull(
             commandBuffer, pipelines_, resources_, nearestClampSampler_, surfaceUniforms, observerChartMeters,
             bandACutoutRadiusMeters, nearPlaneMeters, farPlaneMeters, currentHiZPyramidTexture, hiZWidthPixels,
-            hiZHeightPixels, hiZMipCount, viewport, softwareRasterMaximumTriangleSpanPixels,
-            softwareRasterMaximumMeshletExtentPixels)) {
+            hiZHeightPixels, hiZMipCount, viewport, renderTargetWidthPixels, renderTargetHeightPixels,
+            softwareRasterMaximumTriangleSpanPixels, softwareRasterMaximumMeshletExtentPixels)) {
         return false;
     }
 

@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (368 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (363 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // AdaptiveTerrainRenderer, AuroraAirglowRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility,
 // contact shadows, visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven telemetry, and
 // filmic post-process passes).
@@ -37,7 +37,6 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     gpuSurfelRenderer_.release();
     gpuFluidRenderer_.release();
     prismaticColumnMeshletRenderer_.release();
-    gpuTerrainMeshletRenderer_.release();
     adaptiveTerrainRenderer_.release();
     sparseSignedDistanceRenderer_.release();
     liveMesoSurfaceTilePool_.shutdown();
@@ -120,7 +119,6 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
         !liveMesoSurfaceTilePool_.initialize(device_, liveMesoErrorMessage) ||
         !sparseSignedDistanceRenderer_.initialize(graphicsDevice) ||
         !adaptiveTerrainRenderer_.initialize(graphicsDevice) ||
-        !gpuTerrainMeshletRenderer_.initialize(graphicsDevice) ||
         !prismaticColumnMeshletRenderer_.initialize(graphicsDevice) || !gpuFluidRenderer_.initialize(graphicsDevice) ||
         !gpuSurfelRenderer_.initialize(graphicsDevice) || !proceduralPbrTextureCache_.initialize(graphicsDevice) ||
         !dynamicVoxelRenderer_.initialize(graphicsDevice) || !volumetricPlumeRenderer_.initialize(graphicsDevice) ||
@@ -216,7 +214,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .liveMesoTilePoolBindings = liveMesoBindings,
         .sparseSignedDistanceRenderer = &sparseSignedDistanceRenderer_,
         .adaptiveTerrainRenderer = &adaptiveTerrainRenderer_,
-        .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
         .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
@@ -271,7 +268,6 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .atmosphereLookupTextures = &atmosphereLookupTextures_,
         .dynamicVoxelRenderer = &dynamicVoxelRenderer_,
         .adaptiveTerrainRenderer = &adaptiveTerrainRenderer_,
-        .gpuTerrainMeshletRenderer = &gpuTerrainMeshletRenderer_,
         .prismaticColumnMeshletRenderer = &prismaticColumnMeshletRenderer_,
         .gpuFluidRenderer = &gpuFluidRenderer_,
         .gpuSurfelRenderer = &gpuSurfelRenderer_,
@@ -338,7 +334,6 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
         return;
     }
     adaptiveTerrainRenderer_.finishSubmission(wasSubmitted);
-    gpuTerrainMeshletRenderer_.finishSubmission(wasSubmitted);
     prismaticColumnMeshletRenderer_.finishSubmission(wasSubmitted);
     gpuFluidRenderer_.finishSubmission(wasSubmitted);
     gpuSurfelRenderer_.finishSubmission(wasSubmitted);

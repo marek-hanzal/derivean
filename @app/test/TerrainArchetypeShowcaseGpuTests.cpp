@@ -177,7 +177,6 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
             }
         }
         const auto& adaptiveRenderer = surfaceRenderer.adaptiveTerrainRenderer();
-        const auto& meshletRenderer = surfaceRenderer.gpuTerrainMeshletRenderer();
         const auto& fluidRenderer = surfaceRenderer.gpuFluidRenderer();
         const auto& visibilityRenderer = surfaceRenderer.visibilityBufferRenderer();
         const auto& sparseSdfRenderer = surfaceRenderer.sparseSignedDistanceRenderer();
@@ -199,17 +198,16 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
                                 groundStatistics.meanLuminance > 4.0 && skyStatistics.meanLuminance > 4.0;
         constexpr double bytesPerMegabyte = 1024.0 * 1024.0;
         std::printf(
-            "[archetype-showcase] archetype=%s pose=%s saved=%s meshlets=%u(2passHiZ=%d,vram=%.2fMB,synth=%.2fms,"
-            "cull=%.2fms,draw=%.2fms) hiz=(vram=%.2fMB,ms=%.2fms) "
+            "[archetype-showcase] archetype=%s pose=%s saved=%s terrain=%zu(prevHiZ=%d,vram=%.2fMB,build=%.2fms) "
+            "hiz=(vram=%.2fMB,ms=%.2fms) "
             "fluid=(opq=%d,trn=%d,vram=%.2fMB,synth=%.2fms,cull=%.2fms,draw=%.2fms) "
             "sdf=(active=%d,bricks=%u,vram=%.2fMB,bake=%.2fms,ray=%.2fms,bubble=%d) "
             "surfels=(active=%d,bricks=%u,cap=%u,vram=%.2fMB,scatter=%.2fms,raster=%.2fms) "
             "clipmap=%.2fms draws=%zu encode=%.2fms lum=(sky=%.1f,ground=%.1f) pass=%d",
-            archetypeName.c_str(), pose.suffix, outputPath.string().c_str(), meshletRenderer.totalMeshletCount(),
-            meshletRenderer.usedTwoPassHiZThisFrame() ? 1 : 0,
-            static_cast<double>(meshletRenderer.allocatedGpuBytes()) / bytesPerMegabyte,
-            meshletRenderer.lastSynthesisEncodeMilliseconds(), meshletRenderer.lastCullEncodeMilliseconds(),
-            meshletRenderer.lastDrawEncodeMilliseconds(),
+            archetypeName.c_str(), pose.suffix, outputPath.string().c_str(), surfaceRenderer.visibleChunkCount(),
+            adaptiveRenderer.usedPreviousFrameHiZThisFrame() ? 1 : 0,
+            static_cast<double>(adaptiveRenderer.allocatedGpuBytes()) / bytesPerMegabyte,
+            adaptiveRenderer.lastBuildEncodeMilliseconds(),
             static_cast<double>(visibilityRenderer.hiZAllocatedGpuBytes()) / bytesPerMegabyte,
             visibilityRenderer.lastHiZBuildEncodeMilliseconds(), fluidRenderer.hasDrawableOpaqueFluid() ? 1 : 0,
             fluidRenderer.hasDrawableTranslucentFluid() ? 1 : 0,

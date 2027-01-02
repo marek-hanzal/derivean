@@ -15,14 +15,14 @@ ConstantBuffer<SparseSdfGridUniforms> gridUniforms : register(b0, space2);
 ConstantBuffer<GpuTerrainMeshletBuildUniforms> buildUniforms : register(b1, space2);
 ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms : register(b2, space2);
 #else
-ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
-ConstantBuffer<GpuTerrainMeshletBuildUniforms> buildUniforms;
-ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
-Sampler2DArray mesoElevationDeltaArray;
-StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
-RWStructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
-RWStructuredBuffer<GpuTerrainMeshletDescriptor> meshletDescriptors;
-RWStructuredBuffer<GpuTerrainMeshletQuantizationBounds> meshletQuantizationBounds;
+[[vk::binding(0, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
+[[vk::binding(1, 2)]] ConstantBuffer<GpuTerrainMeshletBuildUniforms> buildUniforms;
+[[vk::binding(2, 2)]] ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
+[[vk::binding(0, 0)]] Sampler2DArray mesoElevationDeltaArray;
+[[vk::binding(1, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
+[[vk::binding(0, 1)]] RWStructuredBuffer<GpuTerrainMeshletVertex> meshletVertices;
+[[vk::binding(1, 1)]] RWStructuredBuffer<GpuTerrainMeshletDescriptor> meshletDescriptors;
+[[vk::binding(2, 1)]] RWStructuredBuffer<GpuTerrainMeshletQuantizationBounds> meshletQuantizationBounds;
 #endif
 
 groupshared float sharedElevations[81];
