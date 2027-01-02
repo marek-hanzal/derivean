@@ -1,4 +1,4 @@
-// Cohesive planetary Meso seed grid sampler (437 lines): evaluates a 128x128 world-locked haloed seed grid
+// Cohesive planetary Meso seed grid sampler (472 lines): evaluates a 128x128 world-locked haloed seed grid
 // deterministically on core::WorkQueue (bitwise 1T == NT), consuming authoritative planetary relief, #661 Regional/Meso
 // multiscale fields, and #687 prevailing wind + preserved impact basin fields while matching ColumnContextClipmap
 // macro elevation silhouette.
@@ -7,14 +7,21 @@
 #include "branchless-math/fn/BranchlessBitMath.hpp"
 #include "branchless-math/fn/BranchlessSelection.hpp"
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
+#include "multiscale-field/constant/MultiscaleFieldConstants.hpp"
+#include "multiscale-field/fn/BuildPlanetaryTruthSample.hpp"
+#include "multiscale-field/fn/EvaluateMesoField.hpp"
+#include "multiscale-field/fn/EvaluateRegionalField.hpp"
+#include "sparse-sdf/fn/CheckPureSubmergedLiquidOcean.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
 #include "spatial-layout/fn/SpatialGridOperations.hpp"
 #include "spatial-layout/fn/TiledLayout2D.hpp"
 #include "spatial-layout/schema/TiledGrid2D.hpp"
+#include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/SampleWorldArchetypeContext.hpp"
-#include "terrain-archetypes/schema/ArchetypeCachedPointSample.hpp"
+#include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
@@ -108,7 +115,7 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
                                     !relief.planetaryCells->cellElevationsMeters.empty());
     spatialLayout::TiledGrid2D<double> signedElevationsMeters{};
     spatialLayout::initializeTiledGrid2D(signedElevationsMeters, dimension, dimension, 0.0);
-    std::vector<std::array<double, 4U>> rawMaterialHints(sampleCount, {0.0, 0.0, 0.0, 0.55});
+    std::vector<std::array<double, 3U>> rawMaterialHints(sampleCount, {0.0, 0.0, 0.55});
     std::array<SeedRowAccumulators, dimension> rowAccumulators{};
 
     constexpr std::uint32_t rowsPerTileBand = spatialLayout::tiledGrid2DTileDimension;
@@ -118,11 +125,11 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
     const auto evaluateRowBand = [&](std::size_t bandIndex) noexcept {
         constexpr ArchetypeDebugSettings solidSettings{};
         const LiveArchetypeEvents liveEvents{};
+        DirectColumnTriangleCache triangleCache{};
+        std::uint32_t triangleHint = 0U;
         const std::size_t firstRowIndex = bandIndex * static_cast<std::size_t>(rowsPerTileBand);
         const std::size_t endRowIndex = firstRowIndex + static_cast<std::size_t>(rowsPerTileBand);
         for (std::size_t rowIndex = firstRowIndex; rowIndex < endRowIndex; ++rowIndex) {
-            DirectColumnTriangleCache triangleCache{};
-            std::uint32_t triangleHint = 0U;
             SeedRowAccumulators rowStats{};
             const std::uint32_t tiledRowBase = spatialLayout::encodeTiledRowBase2D(static_cast<std::uint32_t>(rowIndex),
                                                                                    signedElevationsMeters.tileStrideX);
@@ -151,17 +158,45 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
                     (context.solidSeabedElevationMeters < context.seaLevelReferenceMeters - 220.0);
                 const bool evaluatedMultiscaleContext = hasValidPlanetary && !isDeepAbyssalOceanCell;
                 if (evaluatedMultiscaleContext) {
-                    multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
-                    const RegionalArchetypeWeights weights =
-                        evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
-                    ArchetypeCachedPointSample cachedPoint{};
-                    const ArchetypeLandCornerElevationSample elevationSample =
-                        evaluateArchetypeLandCornerElevationSample(context.unitDirection, context, weights, 1.0,
-                                                                   static_cast<double>(liveMesoSeedGridSpacingMeters),
-                                                                   &cachedPoint, nullptr, stratigraphyState, false,
-                                                                   &multiscaleContext);
-                    if (elevationSample.valid) {
-                        solidElevationMeters = elevationSample.solidBedElevationMeters;
+                    if (sparseSdf::detail::isPureSubmergedLiquidOceanContext(context)) {
+                        // Submerged shelf cells resolve analytically to LiquidWaterOcean=1.0 with zero 100 m Nyquist
+                        // micro-relief and zero impact basin delta; skip evaluateSiteField, regional scoring, and
+                        // corner elevation evaluation bit-for-bit.
+                        const double sanitizedWaterDepthMeters =
+                            engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(context.waterDepthMeters);
+                        const double sanitizedBaseElevationMeters =
+                            engine::terrainArchetypes::detail::sanitizeFiniteDouble(context.elevationMeters, 0.0);
+                        const core::Vector3Double sanitizedUnit =
+                            engine::terrainArchetypes::detail::sanitizeUnitDirectionVector(context.unitDirection);
+                        const double resolvedRadiusMeters =
+                            (std::isfinite(context.planetRadiusMeters) && context.planetRadiusMeters > 0.0)
+                                ? context.planetRadiusMeters
+                                : defaultPlanetRadiusMeters;
+                        const core::Vector3Double surfacePointMeters =
+                            core::scaleVector(sanitizedUnit, resolvedRadiusMeters);
+                        const engine::multiscaleField::PlanetaryTruthSample truthSample =
+                            engine::multiscaleField::buildPlanetaryTruthSampleFromWorldContext(context);
+                        multiscaleContext.regional = engine::multiscaleField::evaluateRegionalField(
+                            truthSample, surfacePointMeters, context.planetSeed);
+                        if (sanitizedWaterDepthMeters < engine::multiscaleField::deepSubmergedCutoffMeters) {
+                            multiscaleContext.meso = engine::multiscaleField::evaluateMesoField(
+                                truthSample, multiscaleContext.regional, surfacePointMeters, context.planetSeed);
+                        }
+                        solidElevationMeters =
+                            sanitizedBaseElevationMeters + engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(
+                                                               context.liveDepositedThicknessMeters);
+                    } else {
+                        multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
+                        const RegionalArchetypeWeights weights =
+                            evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
+                        const ArchetypeLandCornerElevationSample elevationSample =
+                            evaluateArchetypeLandCornerElevationSample(
+                                context.unitDirection, context, weights, 1.0,
+                                static_cast<double>(liveMesoSeedGridSpacingMeters), nullptr, nullptr, stratigraphyState,
+                                false, &multiscaleContext);
+                        if (elevationSample.valid) {
+                            solidElevationMeters = elevationSample.solidBedElevationMeters;
+                        }
                     }
                 }
 
@@ -277,7 +312,7 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
                                    0.20 * context.sedimentLithificationFraction - 0.24 * context.brittleDamage -
                                    0.18 * unconsolidatedSediment,
                                0.15, 0.94);
-                rawMaterialHints[cellIndex] = {sandPotential, alluvialPotential, 0.0, hardnessHint};
+                rawMaterialHints[cellIndex] = {sandPotential, alluvialPotential, hardnessHint};
             }
             rowAccumulators[rowIndex] = rowStats;
         }
@@ -374,7 +409,7 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
                 static_cast<std::size_t>(rowIndex) * static_cast<std::size_t>(dimension) + columnIndex;
             const auto& hints = rawMaterialHints[cellIndex];
             const double talusPotential = smoothstepDouble(0.22, 0.65, slopeMagnitude) * (1.0 - 0.5 * hints[0]);
-            output.packedSeedMasksRgba8[cellIndex] = packSeedMaskChannels(hints[0], hints[1], talusPotential, hints[3]);
+            output.packedSeedMasksRgba8[cellIndex] = packSeedMaskChannels(hints[0], hints[1], talusPotential, hints[2]);
         }
     }
 

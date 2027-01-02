@@ -1,10 +1,14 @@
-// Cohesive ColumnContextClipmap cell sampler (376 lines): evaluates planetary/synthetic elevation, archetypes,
-// geological stack recipe, stratigraphy horizons, surficial cover, and fluid state into one 192-byte GPU cell.
+// Cohesive ColumnContextClipmap cell sampler (345 lines): evaluates planetary/synthetic elevation, archetypes,
+// geological stack recipe, stratigraphy horizons, surficial cover, fluid state, and tight GPU-matched Band A vertical
+// margins into one 192-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
 
 #include "branchless-math/fn/BranchlessSelection.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "sparse-sdf/fn/CheckPureSubmergedLiquidOcean.hpp"
+#include "sparse-sdf/fn/ComputeClipmapBandAVerticalMargins.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
+#include "sparse-sdf/fn/PrepareClipmapColumnStackSummary.hpp"
 #include "sparse-sdf/fn/ResolveClipmapGeologicalStackRecipe.hpp"
 #include "sparse-sdf/fn/ResolveColumnContextFluidState.hpp"
 #include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
@@ -16,6 +20,7 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 #include "terrain-archetypes/fn/EvaluateRegionalArchetype.hpp"
+#include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalGeologicalColumnMacroCoupling.hpp"
 #include "terrain-archetypes/fn/InternalLocalFeatureChannels.hpp"
 #include "terrain-archetypes/fn/PrepareGeologicalColumnStack.hpp"
@@ -58,8 +63,6 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     double solidBedMeters = context.solidSeabedElevationMeters;
     ResolvedGeologicalStackRecipe resolvedRecipe{};
     if (hasValidPlanetary) {
-        multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
-        weights = evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
         // Keep CPU base elevation strictly observer-independent across Rings 0..5 (0..6.1 km), matching
         // ContinuousSurfaceElevation, SampleSurfaceCollisionTile, SampleFarFieldAimSupportElevation, and
         // BuildSurfacePointInspectionReport bit-for-bit. Apply cell-spacing Nyquist anti-aliasing strictly on distant
@@ -67,14 +70,43 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         const double baseElevationFilterWidthMeters = (cellSpacingMeters > 96.0f)
                                                           ? static_cast<double>(cellSpacingMeters)
                                                           : canonicalSurfaceBaseElevationFilterWidthMeters;
-        const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
-            context.unitDirection, context, weights, 1.0, baseElevationFilterWidthMeters, &cachedPoint, nullptr,
-            stratigraphyState, false, &multiscaleContext);
-        if (elevationSample.valid) {
-            solidBedMeters = elevationSample.solidBedElevationMeters;
-        }
-        if (!skipBandARecipeAndStratigraphy) {
-            resolvedRecipe = detail::resolveClipmapGeologicalStackRecipe(weights.primaryIdentifier, context, weights);
+        const double sanitizedWaterDepthMeters =
+            engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(context.waterDepthMeters);
+        const double sanitizedBaseElevationMeters =
+            engine::terrainArchetypes::detail::sanitizeFiniteDouble(context.elevationMeters, 0.0);
+        if (detail::isPureSubmergedLiquidOceanContext(context)) {
+            // Analytically exact LiquidWaterOcean=1.0 state: skips all 14 rotated 3D nonic multiscale potentials,
+            // regional scoring, and recipe lookup with 100% bit-exact parity.
+            weights.weights.fill(0.0f);
+            weights.weights[archetypeIdentifierIndex(ArchetypeIdentifier::LiquidWaterOcean)] = 1.0f;
+            weights.primaryIdentifier = ArchetypeIdentifier::LiquidWaterOcean;
+            weights.isFallback = false;
+            if (sanitizedWaterDepthMeters >= seabedMicroReliefFadeDepthMeters ||
+                baseElevationFilterWidthMeters >= 6.0) {
+                solidBedMeters =
+                    sanitizedBaseElevationMeters +
+                    engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(context.liveDepositedThicknessMeters);
+            } else {
+                const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
+                    context.unitDirection, context, weights, 1.0, baseElevationFilterWidthMeters, nullptr, nullptr,
+                    stratigraphyState, false, nullptr);
+                if (elevationSample.valid) {
+                    solidBedMeters = elevationSample.solidBedElevationMeters;
+                }
+            }
+        } else {
+            multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
+            weights = evaluateRegionalArchetype(context, multiscaleContext, solidSettings, false);
+            const ArchetypeLandCornerElevationSample elevationSample = evaluateArchetypeLandCornerElevationSample(
+                context.unitDirection, context, weights, 1.0, baseElevationFilterWidthMeters, &cachedPoint, nullptr,
+                stratigraphyState, false, &multiscaleContext);
+            if (elevationSample.valid) {
+                solidBedMeters = elevationSample.solidBedElevationMeters;
+            }
+            if (!skipBandARecipeAndStratigraphy) {
+                resolvedRecipe =
+                    detail::resolveClipmapGeologicalStackRecipe(weights.primaryIdentifier, context, weights);
+            }
         }
     }
 
@@ -98,13 +130,13 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         activeHorizonsPointer = &output.horizons;
     }
 
-    PreparedGeologicalColumnStack stack = prepareGeologicalColumnStackWithHorizons(context, activeHorizonsPointer);
+    PreparedGeologicalColumnStack stack = detail::prepareClipmapColumnStackSummary(context, activeHorizonsPointer);
     if (cachedPoint.hasGeologicalFieldSample) {
         engine::terrainArchetypes::detail::applyGeologicalColumnMacroCoupling(cachedPoint.geologicalColumnMacroCoupling,
                                                                               stack);
     }
-    output.recipe =
-        (!skipBandARecipeAndStratigraphy && resolvedRecipe.active) ? resolvedRecipe.recipe : GeologicalStackRecipe{};
+    output.hasActiveRecipe = !skipBandARecipeAndStratigraphy && resolvedRecipe.active;
+    output.recipe = output.hasActiveRecipe ? resolvedRecipe.recipe : GeologicalStackRecipe{};
 
     const glm::dvec3 strikeWorld{stack.strikeAxisUnit.coordinateX, stack.strikeAxisUnit.coordinateY,
                                  stack.strikeAxisUnit.coordinateZ};
@@ -303,73 +335,10 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
         }
     }
 
-    const float slopeGate = std::clamp((stack.localSlopeGradient - 0.20f) / 0.55f, 0.0f, 1.0f);
-    if (!skipBandARecipeAndStratigraphy && resolvedRecipe.active && stackWeight > 1.0e-3f) {
-        // Match GPU normal-space vertical displacement DeltaY = DeltaD * sqrt(1 + slope^2) capped identically to
-        // VolumeStackErosion (1.55x) and VolumeStackFracture (2.0x) so steep cliff bricks are never prematurely culled.
-        const float slopeMagnitudeScale = std::sqrt(1.0f + stack.localSlopeGradient * stack.localSlopeGradient);
-        const float boundedErosionSlopeScale = std::min(slopeMagnitudeScale, 1.55f);
-        const float boundedFractureSlopeScale = std::min(slopeMagnitudeScale, 2.0f);
-        const float boundedBlockSlopeScale = std::min(slopeMagnitudeScale, 2.5f);
-        const float mantleDeposit = static_cast<float>(std::max(0.0, output.recipe.talusDepositThicknessMeters) +
-                                                       std::max(0.0, output.recipe.soilMantleCapThicknessMeters) +
-                                                       std::max(0.0, output.recipe.snowAccumulationThicknessMeters) +
-                                                       std::max(0.0, output.recipe.cryosphereIceMantleThicknessMeters) *
-                                                           static_cast<double>(stack.localCryosphereIceMask));
-        const float columnarWeight = static_cast<float>(std::clamp(output.recipe.columnarCoolingJointWeight, 0.0, 1.0));
-        const float columnarStepMeters =
-            static_cast<float>(std::max(0.0, output.recipe.columnarStepFractureSpacingMeters));
-        const float facetedCliffSlopeGate = std::clamp((stack.localSlopeGradient - 0.38f) / 0.44f, 0.0f, 1.0f);
-        const float facetedBlockReach =
-            static_cast<float>(std::clamp(output.recipe.facetedPolyhedralBlockWeight, 0.0, 1.0) *
-                               std::clamp(output.recipe.facetedPolyhedralBlockScaleMeters * 0.24, 0.85, 1.48)) *
-            facetedCliffSlopeGate * (1.0f - 0.85f * columnarWeight) * boundedBlockSlopeScale;
-        const float megablockVerticalProtrusion =
-            static_cast<float>(std::clamp(output.recipe.embeddedMegablockWeight, 0.0, 1.0) *
-                               std::clamp(output.recipe.embeddedMegablockMaximumRadiusMeters * 0.78, 1.2, 3.8)) *
-            (1.0f - 0.75f * columnarWeight);
-        const float effectiveTalusMantle =
-            mantleDeposit * (1.0f - 0.75f * facetedCliffSlopeGate) * (1.0f - 0.80f * columnarWeight);
-        const float cliffProtrusion =
-            static_cast<float>(std::max(0.0, output.recipe.hardLedgeProtrusionMeters) +
-                               std::max(0.0, output.recipe.precipitateTerraceLipOverhangMeters)) *
-                slopeGate * boundedErosionSlopeScale +
-            columnarWeight * (columnarStepMeters * 1.15f + 0.60f) + facetedBlockReach;
-        const float protrusion = std::max(cliffProtrusion + effectiveTalusMantle, megablockVerticalProtrusion + 0.8f);
-        // Paris (2019) SurfaceAnchorSlot 3D alcove/arch carving reaches up to 3.2 m normal depth on steep cliffs;
-        // reserve conservative downward margin so bricks beneath overhanging caprocks are never culled.
-        const float anchorSlotRecessAllowanceMeters = 3.2f * slopeGate * boundedErosionSlopeScale;
-        const float recess = static_cast<float>(std::max(0.0, output.recipe.softLayerRecessDepthMeters)) * 1.35f *
-                                 slopeGate * boundedErosionSlopeScale +
-                             static_cast<float>(std::max(0.0, output.recipe.fractureApertureMeters)) * slopeGate *
-                                 boundedFractureSlopeScale +
-                             columnarWeight * (columnarStepMeters * 0.65f + 0.85f) + facetedBlockReach * 0.55f +
-                             anchorSlotRecessAllowanceMeters;
-        const float archFloorMeters = static_cast<float>(stack.baseMacroElevationMeters +
-                                                         std::max(0.0, output.recipe.basalArchFloorClearanceMeters));
-        const float archApertureHeightMeters =
-            static_cast<float>(std::max(0.0, output.recipe.basalArchApertureHeightMeters));
-        const bool columnArchEligible = engine::branchlessMath::allConditionsBranchless(
-            archApertureHeightMeters > 0.5f, output.recipe.basalArchSpanWidthMeters > 0.5,
-            output.recipe.basalArchCellSpacingMeters > 2.0, slopeGate > 0.15f,
-            (static_cast<float>(solidBedMeters) - 4.0f) > (archFloorMeters + archApertureHeightMeters + 8.0f));
-        const float archAllowance = engine::branchlessMath::selectBranchlessFloat(
-            columnArchEligible,
-            engine::branchlessMath::maximumBranchlessFloat(static_cast<float>(solidBedMeters) - archFloorMeters, 0.0f),
-            0.0f);
-        const float terraceUndercutMarginMeters = engine::branchlessMath::selectBranchlessFloat(
-            output.recipe.precipitateTerraceLipOverhangMeters > 0.25,
-            static_cast<float>(output.recipe.precipitateTerraceLipOverhangMeters) * 2.5f, 0.0f);
-        const float maximumDownwardMarginMeters =
-            engine::branchlessMath::selectBranchlessFloat(columnArchEligible, 36.0f, 24.0f);
-        output.upwardMarginMeters =
-            engine::branchlessMath::clampBranchlessFloat(protrusion + terraceUndercutMarginMeters + 2.0f, 2.0f, 18.0f);
-        output.downwardMarginMeters = engine::branchlessMath::clampBranchlessFloat(
-            recess + archAllowance + terraceUndercutMarginMeters + 2.0f, 2.0f, maximumDownwardMarginMeters);
-    } else {
-        output.upwardMarginMeters = 0.50f;
-        output.downwardMarginMeters = 0.50f;
-    }
+    const detail::ClipmapBandAVerticalMargins bandAMargins =
+        detail::computeClipmapBandAVerticalMargins(stack, output.recipe, output.hasActiveRecipe, stackWeight);
+    output.upwardMarginMeters = bandAMargins.upwardMarginMeters;
+    output.downwardMarginMeters = bandAMargins.downwardMarginMeters;
     return output;
 }
 

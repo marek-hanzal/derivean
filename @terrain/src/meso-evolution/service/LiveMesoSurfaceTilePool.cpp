@@ -1,6 +1,6 @@
-// Cohesive RAII lifecycle, lazy allocation, 2x2 world-locked slot scheduling, and CPU 64x64 heightfield queries
-// (873 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
-// GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
+// Cohesive RAII lifecycle, lazy allocation, idle scratch release, 2x2 world-locked slot scheduling, and CPU 64x64
+// heightfield queries (911 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking,
+// and queries). GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
@@ -55,8 +55,6 @@ bool LiveMesoSurfaceTilePool::initialize(SDL_GPUDevice* gpuDevice, std::string& 
     nearestClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &nearestSamplerInfo);
 
     constexpr SDL_GPUTextureUsageFlags fallbackUsage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-    fallbackElevationArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, 1U,
-                                                           liveMesoTileSlotCount, fallbackUsage);
     fallbackElevationDeltaArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, 1U,
                                                                 liveMesoTileSlotCount, fallbackUsage);
     fallbackWaterArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, 1U,
@@ -68,10 +66,9 @@ bool LiveMesoSurfaceTilePool::initialize(SDL_GPUDevice* gpuDevice, std::string& 
     fallbackTertiaryMasksArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1U,
                                                                liveMesoTileSlotCount, fallbackUsage);
 
-    if (linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr || fallbackElevationArray_ == nullptr ||
-        fallbackElevationDeltaArray_ == nullptr || fallbackWaterArray_ == nullptr ||
-        fallbackPrimaryMasksArray_ == nullptr || fallbackSecondaryMasksArray_ == nullptr ||
-        fallbackTertiaryMasksArray_ == nullptr) {
+    if (linearClampSampler_ == nullptr || nearestClampSampler_ == nullptr || fallbackElevationDeltaArray_ == nullptr ||
+        fallbackWaterArray_ == nullptr || fallbackPrimaryMasksArray_ == nullptr ||
+        fallbackSecondaryMasksArray_ == nullptr || fallbackTertiaryMasksArray_ == nullptr) {
         errorMessageOut =
             std::format("Failed to create LiveMesoSurfaceTilePool fallback resources: {}", SDL_GetError());
         shutdown();
@@ -92,7 +89,9 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
     }
 
     std::string pipelineError;
-    if (!evolutionPipeline_.initialize(gpuDevice_, pipelineError)) {
+    // Live planetary tiles consume only physical masks & deltas (never @catalog's 16 MiB legacyMacroMasksTexture_) and
+    // lazily allocate/release evolution scratch textures strictly around active tile bakes.
+    if (!evolutionPipeline_.initialize(gpuDevice_, pipelineError, false, false, false)) {
         std::fprintf(stderr, "[live-meso] Evolution pipeline init failed: %s\n", pipelineError.c_str());
         return false;
     }
@@ -111,7 +110,7 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
         gpuDevice_, EmbeddedComputePipelineSpecification{
                         .resourcePath = "shader/meso-evolution/FinalizeLiveMesoTileSlot.comp",
                         .readWriteStorageBufferCount = 1U,
-                        .readWriteStorageTextureCount = 6U,
+                        .readWriteStorageTextureCount = 5U,
                         .uniformBufferCount = 1U,
                         .threadCountX = 8U,
                         .threadCountY = 8U,
@@ -132,8 +131,6 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
 
     constexpr SDL_GPUTextureUsageFlags arrayUsage =
         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
-    elevationMetersArray_ = detail::createTexture2dArray(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
-                                                         liveMesoElevationDimension, liveMesoTileSlotCount, arrayUsage);
     elevationDeltaMetersArray_ = detail::createTexture2dArray(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16_FLOAT, liveMesoElevationDimension, liveMesoTileSlotCount, arrayUsage);
     waterSurfaceElevationArray_ = detail::createTexture2dArray(
@@ -149,12 +146,6 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
                                                        liveMesoSeedGridDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
     seedMasks128Texture_ = detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
                                                    liveMesoSeedGridDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
-    upsampledSeedElevationTexture_ =
-        detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, liveMesoElevationDimension,
-                                SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE);
-    upsampledSeedMasksTexture_ =
-        detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, liveMesoElevationDimension,
-                                SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE);
 
     const SDL_GPUTransferBufferCreateInfo seedTransferInfo{
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
@@ -203,20 +194,17 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
     }
 
     if (upsampleSeedPipeline_ == nullptr || finalizeSlotPipeline_ == nullptr || applyToClipmapPipeline_ == nullptr ||
-        elevationMetersArray_ == nullptr || elevationDeltaMetersArray_ == nullptr ||
-        waterSurfaceElevationArray_ == nullptr || primaryPhysicalMasksArray_ == nullptr ||
-        secondaryPhysicalMasksArray_ == nullptr || tertiaryPhysicalMasksArray_ == nullptr ||
-        seedElevation128Texture_ == nullptr || seedMasks128Texture_ == nullptr ||
-        upsampledSeedElevationTexture_ == nullptr || upsampledSeedMasksTexture_ == nullptr ||
-        seedUploadTransferBuffer_ == nullptr || dirtyClipmapBitmaskGpuBuffer_ == nullptr ||
-        dirtyClipmapBitmaskTransferBuffer_ == nullptr || !slotBuffersReady || !ringBuffersReady) {
+        elevationDeltaMetersArray_ == nullptr || waterSurfaceElevationArray_ == nullptr ||
+        primaryPhysicalMasksArray_ == nullptr || secondaryPhysicalMasksArray_ == nullptr ||
+        tertiaryPhysicalMasksArray_ == nullptr || seedElevation128Texture_ == nullptr ||
+        seedMasks128Texture_ == nullptr || seedUploadTransferBuffer_ == nullptr ||
+        dirtyClipmapBitmaskGpuBuffer_ == nullptr || dirtyClipmapBitmaskTransferBuffer_ == nullptr ||
+        !slotBuffersReady || !ringBuffersReady) {
         std::fprintf(stderr, "[live-meso] Failed to allocate planetary tile pool GPU resources: %s\n", SDL_GetError());
         return false;
     }
 
-    // Track exact resident cache array + staging VRAM (176 MiB arrays + 32 MiB upsample seeds + 3-slot DMA ring).
-    const std::size_t elevationArrayBytes = static_cast<std::size_t>(liveMesoElevationDimension) *
-                                            liveMesoElevationDimension * liveMesoTileSlotCount * 4ULL;
+    // Track exact resident cache array + small staging VRAM (112 MiB 2x2 arrays + 128x128 seed + 3-slot DMA ring).
     const std::size_t elevationDeltaArrayBytes = static_cast<std::size_t>(liveMesoElevationDimension) *
                                                  liveMesoElevationDimension * liveMesoTileSlotCount * 2ULL;
     const std::size_t waterArrayBytes =
@@ -224,18 +212,62 @@ bool LiveMesoSurfaceTilePool::ensurePlanetaryGpuResourcesInitialized() noexcept 
     const std::size_t primaryArrayBytes = waterArrayBytes;
     const std::size_t secondaryArrayBytes = waterArrayBytes * 2ULL;
     const std::size_t tertiaryArrayBytes = waterArrayBytes;
-    const std::size_t upsampleSeedBytes =
-        static_cast<std::size_t>(liveMesoElevationDimension) * liveMesoElevationDimension * 8ULL;
-    allocatedGpuBytes_ =
-        elevationArrayBytes + elevationDeltaArrayBytes + waterArrayBytes + primaryArrayBytes + secondaryArrayBytes +
-        tertiaryArrayBytes + upsampleSeedBytes +
-        static_cast<std::size_t>(liveMesoTileSlotCount) * liveMesoReadbackBufferBytes +
+    const std::size_t seed128Bytes =
+        (static_cast<std::size_t>(liveMesoSeedElevationUploadBytes) + liveMesoSeedMasksUploadBytes) * 2ULL;
+    residentPoolGpuBytes_ =
+        elevationDeltaArrayBytes + waterArrayBytes + primaryArrayBytes + secondaryArrayBytes + tertiaryArrayBytes +
+        seed128Bytes + static_cast<std::size_t>(liveMesoTileSlotCount) * liveMesoReadbackBufferBytes +
         static_cast<std::size_t>(liveMesoAsyncReadbackRingSlotCount) * liveMesoAsyncReadbackRingBufferBytes +
         static_cast<std::size_t>(liveMesoDirtyBitmaskBufferBytes) * 2ULL;
+    refreshAllocatedGpuBytes();
     readbackTelemetry_ = {};
     readbackTelemetry_.asyncReadbackRingSlotCapacity = liveMesoAsyncReadbackRingSlotCount;
     planetaryResourcesAllocated_ = true;
     return true;
+}
+
+bool LiveMesoSurfaceTilePool::ensureBakeScratchTexturesAllocated() {
+    if (bakeScratchTexturesAllocated_ && evolutionPipeline_.hasScratchTexturesAllocated()) {
+        return true;
+    }
+    if (!planetaryResourcesAllocated_ || gpuDevice_ == nullptr) {
+        return false;
+    }
+    if (upsampledSeedElevationTexture_ == nullptr) {
+        upsampledSeedElevationTexture_ =
+            detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R32_FLOAT, liveMesoElevationDimension,
+                                    SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE);
+    }
+    if (upsampledSeedMasksTexture_ == nullptr) {
+        upsampledSeedMasksTexture_ =
+            detail::createTexture2d(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, liveMesoElevationDimension,
+                                    SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE);
+    }
+    if (upsampledSeedElevationTexture_ == nullptr || upsampledSeedMasksTexture_ == nullptr ||
+        !evolutionPipeline_.ensureScratchTexturesAllocated()) {
+        std::fprintf(stderr, "[live-meso] Failed to allocate bake scratch textures: %s\n", SDL_GetError());
+        releaseIdleBakeScratchTextures();
+        return false;
+    }
+    bakeScratchGpuBytes_ = static_cast<std::size_t>(liveMesoElevationDimension) * liveMesoElevationDimension * 8ULL;
+    bakeScratchTexturesAllocated_ = true;
+    refreshAllocatedGpuBytes();
+    return true;
+}
+
+void LiveMesoSurfaceTilePool::releaseIdleBakeScratchTextures() noexcept {
+    if (gpuDevice_ != nullptr) {
+        detail::releaseGpuTexture(gpuDevice_, upsampledSeedElevationTexture_);
+        detail::releaseGpuTexture(gpuDevice_, upsampledSeedMasksTexture_);
+    }
+    evolutionPipeline_.releaseScratchTextures();
+    bakeScratchGpuBytes_ = 0U;
+    bakeScratchTexturesAllocated_ = false;
+    refreshAllocatedGpuBytes();
+}
+
+void LiveMesoSurfaceTilePool::refreshAllocatedGpuBytes() noexcept {
+    allocatedGpuBytes_ = residentPoolGpuBytes_ + bakeScratchGpuBytes_ + evolutionPipeline_.allocatedGpuBytes();
 }
 
 void LiveMesoSurfaceTilePool::shutdown() noexcept {
@@ -261,7 +293,6 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
             slot.pendingDownload = false;
             ++slot.activeGeneration;
         }
-        detail::releaseGpuTexture(gpuDevice_, elevationMetersArray_);
         detail::releaseGpuTexture(gpuDevice_, elevationDeltaMetersArray_);
         detail::releaseGpuTexture(gpuDevice_, waterSurfaceElevationArray_);
         detail::releaseGpuTexture(gpuDevice_, primaryPhysicalMasksArray_);
@@ -277,7 +308,6 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
         detail::releaseGpuComputePipeline(gpuDevice_, upsampleSeedPipeline_);
         detail::releaseGpuComputePipeline(gpuDevice_, finalizeSlotPipeline_);
         detail::releaseGpuComputePipeline(gpuDevice_, applyToClipmapPipeline_);
-        detail::releaseGpuTexture(gpuDevice_, fallbackElevationArray_);
         detail::releaseGpuTexture(gpuDevice_, fallbackElevationDeltaArray_);
         detail::releaseGpuTexture(gpuDevice_, fallbackWaterArray_);
         detail::releaseGpuTexture(gpuDevice_, fallbackPrimaryMasksArray_);
@@ -289,6 +319,8 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
     evolutionPipeline_.shutdown();
     gpuDevice_ = nullptr;
     activeQuadrantSlotIndices_.fill(0xFFFFFFFFU);
+    residentPoolGpuBytes_ = 0U;
+    bakeScratchGpuBytes_ = 0U;
     allocatedGpuBytes_ = 0U;
     pendingTileCount_ = 0U;
     bakedTileCountThisFrame_ = 0U;
@@ -298,6 +330,7 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
     readbackTelemetry_ = {};
     initialized_ = false;
     planetaryResourcesAllocated_ = false;
+    bakeScratchTexturesAllocated_ = false;
     active_ = false;
     hasActiveChartFrame_ = false;
 }
@@ -388,6 +421,12 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
     // synthetic uniform optical calibration slabs run pure optical laws while all live planets run full Meso evolution.
     if (!engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(&relief) ||
         !relief.planetaryCells->processFields.valid) {
+        if (planetaryResourcesAllocated_) {
+            pollCompletedReadbacks();
+            if (bakeScratchTexturesAllocated_) {
+                releaseIdleBakeScratchTextures();
+            }
+        }
         if (active_) {
             active_ = false;
             pendingTileCount_ = 0U;
@@ -587,7 +626,6 @@ LiveMesoSurfaceTilePoolBindings LiveMesoSurfaceTilePool::bindings() const noexce
         }
     }
     return LiveMesoSurfaceTilePoolBindings{
-        .elevationMetersArray = useLiveArrays ? elevationMetersArray_ : fallbackElevationArray_,
         .elevationDeltaMetersArray = useLiveArrays ? elevationDeltaMetersArray_ : fallbackElevationDeltaArray_,
         .waterSurfaceElevationArray = useLiveArrays ? waterSurfaceElevationArray_ : fallbackWaterArray_,
         .primaryPhysicalMasksArray = useLiveArrays ? primaryPhysicalMasksArray_ : fallbackPrimaryMasksArray_,

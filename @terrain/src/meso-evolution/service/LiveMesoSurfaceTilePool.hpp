@@ -152,6 +152,9 @@ class LiveMesoSurfaceTilePool final {
     };
 
     [[nodiscard]] bool ensurePlanetaryGpuResourcesInitialized() noexcept;
+    [[nodiscard]] bool ensureBakeScratchTexturesAllocated();
+    void releaseIdleBakeScratchTextures() noexcept;
+    void refreshAllocatedGpuBytes() noexcept;
     void harvestReadbackRingSlot(AsyncReadbackRingSlot& ringSlot) noexcept;
     void refreshReadbackInFlightTelemetry() noexcept;
     void seedCpuElevationCacheFromGrid(CachedTileSlot& slot, const PlanetaryMesoSeedGrid& seedGrid) const noexcept;
@@ -168,7 +171,6 @@ class LiveMesoSurfaceTilePool final {
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
 
     // Tiny 1x1x4 fallback arrays so bindings are never null even before planetary resources allocate.
-    SDL_GPUTexture* fallbackElevationArray_ = nullptr;
     SDL_GPUTexture* fallbackElevationDeltaArray_ = nullptr;
     SDL_GPUTexture* fallbackWaterArray_ = nullptr;
     SDL_GPUTexture* fallbackPrimaryMasksArray_ = nullptr;
@@ -181,7 +183,6 @@ class LiveMesoSurfaceTilePool final {
     SDL_GPUComputePipeline* finalizeSlotPipeline_ = nullptr;
     SDL_GPUComputePipeline* applyToClipmapPipeline_ = nullptr;
 
-    SDL_GPUTexture* elevationMetersArray_ = nullptr;
     SDL_GPUTexture* elevationDeltaMetersArray_ = nullptr;
     SDL_GPUTexture* waterSurfaceElevationArray_ = nullptr;
     SDL_GPUTexture* primaryPhysicalMasksArray_ = nullptr;
@@ -206,6 +207,8 @@ class LiveMesoSurfaceTilePool final {
     std::int32_t activeSplitEastIndex_ = 0;
     std::int32_t activeSplitSouthIndex_ = 0;
     std::uint64_t frameCounter_ = 0U;
+    std::size_t residentPoolGpuBytes_ = 0U;
+    std::size_t bakeScratchGpuBytes_ = 0U;
     std::size_t allocatedGpuBytes_ = 0U;
     std::uint32_t pendingTileCount_ = 0U;
     std::uint32_t bakedTileCountThisFrame_ = 0U;
@@ -218,6 +221,7 @@ class LiveMesoSurfaceTilePool final {
     MesoTilePoolUniforms cachedUniforms_{};
     bool initialized_ = false;
     bool planetaryResourcesAllocated_ = false;
+    bool bakeScratchTexturesAllocated_ = false;
     bool active_ = false;
     bool hasActiveChartFrame_ = false;
 };

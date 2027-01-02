@@ -106,10 +106,13 @@ inline void evictAllSparseSdfRingSlots(SparseSdfBrickPoolState& poolState, std::
         std::fill(ring.slotByWrappedIndex.begin(), ring.slotByWrappedIndex.end(), sparseSdfBrickEmptyAirSentinel);
         std::fill(ring.populatedByWrappedIndex.begin(), ring.populatedByWrappedIndex.end(), 0U);
         poolState.ringInitialized[ringIndex] = false;
+        poolState.ringHasPendingBricks[ringIndex] = false;
     }
     poolState.activeBricksMinimumElevationMeters = -1.0e6f;
     poolState.activeBricksMaximumElevationMeters = 1.0e6f;
     poolState.minimumDistanceToActiveBrickMeters = 1.0e6f;
+    poolState.lastPlannedObserverChartMeters = glm::vec3{0.0f, 0.0f, 0.0f};
+    poolState.hasLastPlannedObserverSnapshot = false;
     poolState.hasPendingRingThreeBricks = false;
     poolState.ringThreeWarmedUp = false;
     poolState.warmedUp = false;

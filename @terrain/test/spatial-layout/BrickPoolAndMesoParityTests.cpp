@@ -57,6 +57,38 @@ namespace {
             }
         }
     }
+
+    // Verify stationary brick-scan skip preserves exact warmed-up state with zero allocations/indirection updates and
+    // resumes streaming immediately once the observer moves across a brick boundary.
+    sparseSdf::SparseSdfBrickPoolState stationaryPool{};
+    sparseSdf::resetSparseSdfBrickPool(stationaryPool);
+    const glm::vec3 stationaryObserver{45.0f, 12.0f, -30.0f};
+    sparseSdf::planSparseSdfFrameBrickStreaming(stationaryPool, stationaryObserver, 5.0f, clipmapState, 1U, false,
+                                                false, indirectionUpdates, bakeJobs);
+    if (!stationaryPool.warmedUp || stationaryPool.hasPendingProgressiveBricks || stationaryPool.activeBricks.empty()) {
+        std::fprintf(stderr, "Sparse SDF full warm-up failed before stationary scan skip check\n");
+        return false;
+    }
+    const float expectedMinElevation = stationaryPool.activeBricksMinimumElevationMeters;
+    const float expectedMaxElevation = stationaryPool.activeBricksMaximumElevationMeters;
+    const float expectedMinDistance = stationaryPool.minimumDistanceToActiveBrickMeters;
+    const std::size_t expectedActiveCount = stationaryPool.activeBricks.size();
+    sparseSdf::planSparseSdfFrameBrickStreaming(stationaryPool, stationaryObserver, 5.0f, clipmapState, 2U, false, true,
+                                                indirectionUpdates, bakeJobs);
+    if (!indirectionUpdates.empty() || !bakeJobs.empty() || stationaryPool.activeBricks.size() != expectedActiveCount ||
+        stationaryPool.activeBricksMinimumElevationMeters != expectedMinElevation ||
+        stationaryPool.activeBricksMaximumElevationMeters != expectedMaxElevation ||
+        stationaryPool.minimumDistanceToActiveBrickMeters != expectedMinDistance) {
+        std::fprintf(stderr, "Sparse SDF stationary scan skip drifted from warmed-up state\n");
+        return false;
+    }
+    const glm::vec3 shiftedObserver{stationaryObserver.x + 12.0f, stationaryObserver.y, stationaryObserver.z};
+    sparseSdf::planSparseSdfFrameBrickStreaming(stationaryPool, shiftedObserver, 5.0f, clipmapState, 3U, false, true,
+                                                indirectionUpdates, bakeJobs);
+    if (indirectionUpdates.empty()) {
+        std::fprintf(stderr, "Sparse SDF stationary scan skip failed to wake up after observer shift\n");
+        return false;
+    }
     return !poolState.activeBricks.empty();
 }
 

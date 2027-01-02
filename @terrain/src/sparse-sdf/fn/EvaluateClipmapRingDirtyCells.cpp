@@ -1,4 +1,4 @@
-// Cohesive clipmap dirty-cell evaluator (344 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
+// Cohesive clipmap dirty-cell evaluator (362 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
 // interns deduplicated geological recipes/stratigraphy tables, updates margins/counters, and emits GPU upload spans.
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
 
@@ -226,11 +226,14 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
                 entry.upwardMarginMeters = sampled.upwardMarginMeters;
                 entry.downwardMarginMeters = sampled.downwardMarginMeters;
                 entry.skipRecipeAndStratigraphy = sampled.skipRecipeAndStratigraphy;
+                entry.hasActiveRecipe = sampled.hasActiveRecipe;
                 entry.cachedStratigraphyColumnIndex = sampled.cachedStratigraphyColumnIndex;
                 entry.fallbackStratigraphyIndex = -1;
                 if (!sampled.skipRecipeAndStratigraphy) {
-                    entry.packedRecipe = packGpuGeologicalStackRecipe(sampled.recipe);
-                    entry.recipeHash = hashPackedGpuRecordBytes(entry.packedRecipe);
+                    if (sampled.hasActiveRecipe) {
+                        entry.packedRecipe = packGpuGeologicalStackRecipe(sampled.recipe);
+                        entry.recipeHash = hashPackedGpuRecordBytes(entry.packedRecipe);
+                    }
                     if (sampled.cachedStratigraphyColumnIndex < 0) {
                         fallbackRecords[index] = packQuantizedFallbackGpuColumnStratigraphyRecord(sampled.horizons);
                         fallbackHashes[index] = hashPackedGpuRecordBytes(fallbackRecords[index]);
@@ -258,6 +261,10 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
                                                             ? sparseSdfStratigraphyRecordsPerEpoch
                                                             : sparseSdfMaximumStratigraphyRecords;
         std::array<std::uint64_t, 4U> dirtyEnvelopeTileMasks{};
+        bool hasPreviousInternedRecipe = false;
+        std::uint64_t previousInternedRecipeHash = 0U;
+        std::uint32_t previousInternedRecipeIndex = 0U;
+        GpuGeologicalStackRecipe previousInternedPackedRecipe{};
         for (std::size_t index = 0U; index < dirtyCoordinates.size(); ++index) {
             if (dirtyCoordinates[index].fluidOnlyPatch) {
                 if (solidMutatedInFluidOnlyPatch) {
@@ -272,11 +279,22 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
             std::uint32_t recipeIndex = 0U;
             std::uint32_t stratigraphyIndex = 0U;
             if (!entry.skipRecipeAndStratigraphy) {
-                recipeIndex =
-                    internPackedGpuRecord(clipmapState, clipmapState.gpuRecipes, clipmapState.recipeInternTable,
+                if (entry.hasActiveRecipe) {
+                    if (hasPreviousInternedRecipe && entry.recipeHash == previousInternedRecipeHash &&
+                        arePackedGpuRecordBytesEqual(entry.packedRecipe, previousInternedPackedRecipe)) {
+                        recipeIndex = previousInternedRecipeIndex;
+                    } else {
+                        recipeIndex = internPackedGpuRecord(
+                                          clipmapState, clipmapState.gpuRecipes, clipmapState.recipeInternTable,
                                           clipmapState.recipeEpochWriteCursor, recipeEpochEndLimit, entry.packedRecipe,
                                           entry.recipeHash, "GeologicalStackRecipe", tablesChangedOut) &
-                    0x3FFU;
+                                      0x3FFU;
+                        hasPreviousInternedRecipe = true;
+                        previousInternedRecipeHash = entry.recipeHash;
+                        previousInternedRecipeIndex = recipeIndex;
+                        previousInternedPackedRecipe = entry.packedRecipe;
+                    }
+                }
                 if (entry.cachedStratigraphyColumnIndex >= 0) {
                     const auto columnIndex = static_cast<std::size_t>(entry.cachedStratigraphyColumnIndex);
                     std::uint32_t& cachedSlotIndex = clipmapState.cachedColumnInternedStratigraphyIndex[columnIndex];

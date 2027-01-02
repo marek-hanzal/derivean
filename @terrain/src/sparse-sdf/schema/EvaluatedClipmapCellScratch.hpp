@@ -16,6 +16,7 @@ struct EvaluatedClipmapCellScratch {
     std::int32_t cachedStratigraphyColumnIndex = -1;
     std::int32_t fallbackStratigraphyIndex = -1;
     bool skipRecipeAndStratigraphy = false;
+    bool hasActiveRecipe = false;
 };
 
 } // namespace derivean::terrain::sparseSdf

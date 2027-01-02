@@ -40,15 +40,13 @@ void executeMesoExtendedDownsample(Sampler2D sourceElevationTexture, Sampler2D s
     destinationTransientFlowTexture.Store(pixelCoordinate, float4(0.0, 0.0, 0.0, 0.0));
 }
 
-void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sourceSurfaceMaterialTexture,
-                                 Sampler2D sourceExtendedStateTexture, Sampler2D sourceTransientFlowTexture,
-                                 Sampler2D referenceCoarseElevationTexture, Sampler2D referenceFineElevationTexture,
-                                 Sampler2D referenceFineMaterialTexture, Sampler2D referenceFineExtendedStateTexture,
-                                 WTexture2D<float> destinationElevationTexture,
-                                 WTexture2D<float4> destinationSurfaceMaterialTexture,
-                                 WTexture2D<float4> destinationExtendedStateTexture, uint passMode,
-                                 uint2 pixelCoordinate, uint gridDimension, bool hasPriorExtendedState,
-                                 MesoExtendedOperatorUniforms uniforms) {
+void executeMesoExtendedUpsampleWithCachedCoarse(
+    Sampler2D sourceSurfaceMaterialTexture, Sampler2D sourceExtendedStateTexture, Sampler2D sourceTransientFlowTexture,
+    Sampler2D referenceFineElevationTexture, Sampler2D referenceFineMaterialTexture,
+    Sampler2D referenceFineExtendedStateTexture, WTexture2D<float> destinationElevationTexture,
+    WTexture2D<float4> destinationSurfaceMaterialTexture, WTexture2D<float4> destinationExtendedStateTexture,
+    uint passMode, uint2 pixelCoordinate, uint gridDimension, bool hasPriorExtendedState,
+    float prefilteredCoarseScalar, MesoExtendedOperatorUniforms uniforms) {
     if (pixelCoordinate.x >= gridDimension || pixelCoordinate.y >= gridDimension) {
         return;
     }
@@ -68,58 +66,14 @@ void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sou
                               : float4(0.0, 0.0, 0.0, 0.0);
     const float4 coarseMaterial =
         sampleGridBilinear(sourceSurfaceMaterialTexture, normalizedCoordinates, mesoEvolutionCoarseDimension);
-    const float4 coarseExtended =
-        sampleGridBilinear(sourceExtendedStateTexture, normalizedCoordinates, mesoEvolutionCoarseDimension);
-    const float4 coarseTransient =
-        sampleGridBilinear(sourceTransientFlowTexture, normalizedCoordinates, mesoEvolutionCoarseDimension);
     const float4 blendedMaterial =
         float4(baseFineMaterial.x, max(lerp(baseFineMaterial.y, coarseMaterial.y, edgeGuard), 0.0),
                max(lerp(baseFineMaterial.z, coarseMaterial.z, edgeGuard), 0.0),
                max(lerp(baseFineMaterial.w, coarseMaterial.w, edgeGuard), 0.0));
 
     if (passMode == 2u) {
-        // Isotropic 9-tap (3x3 circular Gaussian) C2 cubic B-spline filter over +-1.65 coarse texels eliminates ALL
-        // cardinal AND 45-deg diagonal 512x512 cellular stair-stepping along viscous flow walls & beveled snouts!
-        const float stepNormalized = 1.0 / float(mesoEvolutionCoarseDimension - 1u);
-        const float filterOffset = stepNormalized * 1.65;
-        const float solidCenter =
-            max(sampleGridFp32Cubic(sourceExtendedStateTexture, normalizedCoordinates, mesoEvolutionCoarseDimension),
-                0.0);
-        const float solidEast = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
-                                                        normalizedCoordinates + float2(filterOffset, 0.0),
-                                                        mesoEvolutionCoarseDimension),
-                                    0.0);
-        const float solidWest = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
-                                                        normalizedCoordinates - float2(filterOffset, 0.0),
-                                                        mesoEvolutionCoarseDimension),
-                                    0.0);
-        const float solidSouth = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
-                                                         normalizedCoordinates + float2(0.0, filterOffset),
-                                                         mesoEvolutionCoarseDimension),
-                                     0.0);
-        const float solidNorth = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
-                                                         normalizedCoordinates - float2(0.0, filterOffset),
-                                                         mesoEvolutionCoarseDimension),
-                                     0.0);
-        const float solidSouthEast = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
-                                                             normalizedCoordinates + float2(filterOffset, filterOffset),
-                                                             mesoEvolutionCoarseDimension),
-                                         0.0);
-        const float solidSouthWest = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
-                                                             normalizedCoordinates + float2(-filterOffset, filterOffset),
-                                                             mesoEvolutionCoarseDimension),
-                                         0.0);
-        const float solidNorthEast = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
-                                                             normalizedCoordinates + float2(filterOffset, -filterOffset),
-                                                             mesoEvolutionCoarseDimension),
-                                         0.0);
-        const float solidNorthWest = max(sampleGridFp32Cubic(sourceExtendedStateTexture,
-                                                             normalizedCoordinates - float2(filterOffset, filterOffset),
-                                                             mesoEvolutionCoarseDimension),
-                                         0.0);
-        const float solidifiedSmoothMeters =
-            solidCenter * 0.25 + (solidEast + solidWest + solidSouth + solidNorth) * 0.125 +
-            (solidSouthEast + solidSouthWest + solidNorthEast + solidNorthWest) * 0.0625;
+        // Pre-filtered via exact separable 1D+1D groupshared C2 cubic B-spline Gaussian in MesoExtendedOperators.comp.
+        const float solidifiedSmoothMeters = max(prefilteredCoarseScalar, 0.0);
         const float smoothedBaseElevation =
             0.20 * baseFineElevation +
             0.20 * (sampleGridTexelNearest(referenceFineElevationTexture, fineTexel + int2(6, 0), gridDimension).x +
@@ -141,9 +95,10 @@ void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sou
         return;
     }
 
-    const float coarseDeltaMeters = sampleCoarseElevationDeltaCubic(
-        sourceElevationTexture, referenceCoarseElevationTexture, normalizedCoordinates);
+    const float coarseDeltaMeters = prefilteredCoarseScalar;
     if (passMode == 6u) {
+        const float4 coarseTransient =
+            sampleGridBilinear(sourceTransientFlowTexture, normalizedCoordinates, mesoEvolutionCoarseDimension);
         const float stepNormalized = 1.0 / float(mesoEvolutionCoarseDimension - 1u);
         const float debrisOffset = stepNormalized * 1.45;
         const float4 smoothCoarseTransient =
@@ -170,6 +125,8 @@ void executeMesoExtendedUpsample(Sampler2D sourceElevationTexture, Sampler2D sou
         return;
     }
 
+    const float4 coarseExtended =
+        sampleGridBilinear(sourceExtendedStateTexture, normalizedCoordinates, mesoEvolutionCoarseDimension);
     destinationElevationTexture.Store(pixelCoordinate, max(baseFineElevation + coarseDeltaMeters * edgeGuard, 16.0));
     destinationSurfaceMaterialTexture.Store(pixelCoordinate, blendedMaterial);
     destinationExtendedStateTexture.Store(

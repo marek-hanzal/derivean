@@ -24,6 +24,12 @@ struct SparseSdfRingResidentTable {
     std::vector<std::uint32_t> dirtyWrappedIndices;
 };
 
+struct PendingSparseSdfBrickCandidate {
+    glm::ivec3 brickCoordinate{0, 0, 0};
+    std::uint32_t wrappedFlatIndex = 0U;
+    double priorityScore = 0.0;
+};
+
 struct ActiveSparseSdfBrickRecord {
     glm::ivec3 brickCoordinate{0, 0, 0};
     std::uint32_t slotIndex = 0U;
@@ -42,15 +48,19 @@ struct SparseSdfBrickPoolState {
     std::array<SparseSdfRingResidentTable, sparseSdfRingCount> rings{};
     std::array<glm::ivec3, sparseSdfRingCount> ringOrigins{};
     std::array<bool, sparseSdfRingCount> ringInitialized{};
+    std::array<bool, sparseSdfRingCount> ringHasPendingBricks{};
     std::vector<std::uint32_t> freeSlotIndices;
     std::array<std::vector<std::uint32_t>, sparseSdfSlotEvictionQuarantineFrames + 1U> quarantineBuckets{};
     std::array<std::uint64_t, sparseSdfSlotEvictionQuarantineFrames + 1U> quarantineReleaseFrames{};
     std::vector<ActiveSparseSdfBrickRecord> activeBricks;
     std::vector<std::uint32_t> activeBrickIndexBySlot;
+    std::vector<PendingSparseSdfBrickCandidate> scratchPendingRingCandidates;
     std::uint32_t activeAllocatedSlotCount = 0U;
     float activeBricksMinimumElevationMeters = -1.0e6f;
     float activeBricksMaximumElevationMeters = 1.0e6f;
     float minimumDistanceToActiveBrickMeters = 1.0e6f;
+    glm::vec3 lastPlannedObserverChartMeters{0.0f, 0.0f, 0.0f};
+    bool hasLastPlannedObserverSnapshot = false;
     bool hasPendingProgressiveBricks = false;
     bool hasPendingRingThreeBricks = false;
     bool ringThreeWarmedUp = false;

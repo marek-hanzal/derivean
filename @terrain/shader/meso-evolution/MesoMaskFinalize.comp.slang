@@ -49,6 +49,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const uint flags = finalizeUniforms.gridDimensionRegimeSeedAndFlags.w;
     const bool hasFlowData = ((flags & 8u) != 0u);
     const bool hasExtendedState = ((flags & 16u) != 0u);
+    const bool writeLegacyMacroMasks = ((flags & 32u) != 0u);
 
     const float elevationMeters = sampleGridTexelNearest(finalElevationTexture, texelCoordinate, gridDimension).x;
     const float4 flowState =
@@ -71,8 +72,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             float4(updatedRockExposure, depositionBlanket * 0.75, depositionBlanket * 0.25, flowAccumulation));
         secondaryPhysicalMasksTexture.Store(
             threadIdentifier.xy, float4(0.0, 0.0, updatedSharpness, updatedRockExposure));
-        legacyMacroMasksTexture.Store(
-            threadIdentifier.xy, float4(updatedRockExposure, updatedSharpness, updatedIncision, seedMasks.w));
+        if (writeLegacyMacroMasks) {
+            legacyMacroMasksTexture.Store(
+                threadIdentifier.xy, float4(updatedRockExposure, updatedSharpness, updatedIncision, seedMasks.w));
+        }
         waterSurfaceElevationTexture.Store(threadIdentifier.xy, 0.0);
         tertiaryPhysicalMasksTexture.Store(threadIdentifier.xy, float4(0.0, 0.0, 0.0, 0.0));
         return;
@@ -156,9 +159,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     tertiaryPhysicalMasksTexture.Store(
         threadIdentifier.xy,
         float4(effusiveDepositMask, tephraFalloutMask, dissolutionCavityMask, massWastingAndWeatheringMask));
-    legacyMacroMasksTexture.Store(
-        threadIdentifier.xy,
-        float4(bedrockExposure, structuralSharpness, incisionMask, saturate(localSlopeMagnitude * 0.5)));
+    if (writeLegacyMacroMasks) {
+        legacyMacroMasksTexture.Store(
+            threadIdentifier.xy,
+            float4(bedrockExposure, structuralSharpness, incisionMask, saturate(localSlopeMagnitude * 0.5)));
+    }
     waterSurfaceElevationTexture.Store(threadIdentifier.xy,
                                        (standingWaterDatumMeters > 0.0) ? waterSurfaceElevationMeters : 0.0);
 }

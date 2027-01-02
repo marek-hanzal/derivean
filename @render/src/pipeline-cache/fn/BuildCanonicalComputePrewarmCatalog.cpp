@@ -257,7 +257,7 @@ constexpr std::array<ComputePrewarmRow, 74U> canonicalComputePrewarmTable{{
     {{"shader/meso-evolution/MesoExtendedOperators.comp", 0U, 0U, 0U, 4U, 1U, 16U, 16U, 1U, 8U}, true, 3U},
     {{"shader/meso-evolution/MesoMaskFinalize.comp", 0U, 0U, 0U, 5U, 1U, 8U, 8U, 1U, 6U}, true, 3U},
     {{"shader/meso-evolution/UpsampleMesoSeedGrid.comp", 0U, 0U, 0U, 2U, 1U, 8U, 8U, 1U, 2U}, true, 3U},
-    {{"shader/meso-evolution/FinalizeLiveMesoTileSlot.comp", 0U, 1U, 0U, 6U, 1U, 8U, 8U, 1U, 6U}, true, 3U},
+    {{"shader/meso-evolution/FinalizeLiveMesoTileSlot.comp", 0U, 1U, 0U, 5U, 1U, 8U, 8U, 1U, 6U}, true, 3U},
     {{"shader/meso-evolution/ApplyMesoSurfaceToClipmap.comp", 1U, 1U, 0U, 0U, 2U, 64U, 1U, 1U, 5U}, true, 3U},
 }};
 

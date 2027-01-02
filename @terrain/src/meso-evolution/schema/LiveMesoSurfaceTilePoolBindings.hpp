@@ -12,7 +12,6 @@ namespace derivean::terrain::meso_evolution {
 // terrain meshlets, Visibility Buffer deferred resolve, Clay/PBR shading, and Phase 3 #666 surface anchor slots).
 // All texture and sampler pointers are guaranteed non-null via 1x1x4 fallbacks once initialized.
 struct LiveMesoSurfaceTilePoolBindings {
-    SDL_GPUTexture* elevationMetersArray = nullptr;
     SDL_GPUTexture* elevationDeltaMetersArray = nullptr;
     SDL_GPUTexture* waterSurfaceElevationArray = nullptr;
     SDL_GPUTexture* primaryPhysicalMasksArray = nullptr;

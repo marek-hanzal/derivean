@@ -1,4 +1,4 @@
-// Cohesive pass-recording implementation (~296 lines) for Operators 8..11 of MesoSurfaceEvolutionPipeline; kept
+// Cohesive pass-recording implementation (327 lines) for Operators 8..11 of MesoSurfaceEvolutionPipeline; kept
 // together because all 4 extended operators share one coarse/fine ping-pong resource lifecycle and binding contract:
 // - Operator 8: EffusiveFlowAndTephraPass (cellular Bingham-plastic flow + downwind exponential tephra)
 // - Operator 9: KarstDissolutionPass (organic polygonal cockpit dissolution, residual towers, dolines, polje)
@@ -256,8 +256,39 @@ bool MesoSurfaceEvolutionPipeline::recordMassWastingLandslidePass(SDL_GPUCommand
         return false;
     }
     bool coarseIsB = false;
-    // Pass 10a (Mode 4): 1 deterministic coarse pass identifying up to 3 steep-slope failure sectors, carving crisp
-    // arcuate headscarps, and injecting conserved excavated volume into transientFlowCoarse.r (mobileDebris).
+    // Pass 10a-0 (Mode 9, non-planetary only): 1 single workgroup evaluates the 192 global sector candidates once and
+    // stores the 3 winners into transientFlowCoarseTextureA_ (eliminates 1,024x redundant search across workgroups!).
+    if (!recipe.preserveSignedPlanetarySeed) {
+        SDL_GPUTexture* baseFineMaterial =
+            activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_;
+        SDL_GPUTexture* baseFineExtended =
+            hasExtendedState ? (activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_)
+                             : dummyStorageRgba16fTexture_;
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> searchSamplers{{
+            {.texture = elevationCoarseTextureA_, .sampler = nearestClampSampler_},
+            {.texture = surfaceMaterialCoarseTextureA_, .sampler = nearestClampSampler_},
+            {.texture = extendedStateCoarseTextureA_, .sampler = nearestClampSampler_},
+            {.texture = dummyStorageRgba16fTexture_, .sampler = nearestClampSampler_},
+            {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
+            {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
+            {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
+            {.texture = baseFineExtended, .sampler = nearestClampSampler_},
+        }};
+        const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> searchOutputs{{
+            {.texture = elevationCoarseTextureB_, .mip_level = 0U, .layer = 0U, .cycle = false},
+            {.texture = surfaceMaterialCoarseTextureB_, .mip_level = 0U, .layer = 0U, .cycle = false},
+            {.texture = extendedStateCoarseTextureB_, .mip_level = 0U, .layer = 0U, .cycle = false},
+            {.texture = transientFlowCoarseTextureA_, .mip_level = 0U, .layer = 0U, .cycle = false},
+        }};
+        const MesoExtendedOperatorUniforms searchUniforms = packExtendedOperatorUniforms(
+            recipe, 9U, mesoEvolutionCoarseDimension, 0U, 1U, weight, hasExtendedState, false);
+        if (!dispatchMesoEvolutionComputePass(commandBuffer, extendedOperatorsPipeline_, searchSamplers, searchOutputs,
+                                              searchUniforms, 1U)) {
+            return false;
+        }
+    }
+    // Pass 10a (Mode 4): 1 deterministic coarse pass carving crisp arcuate headscarps and injecting conserved excavated
+    // volume into transientFlowCoarse.r (mobileDebris).
     if (!recordExtendedCoarseLoop(commandBuffer, recipe, 4U, 1U, weight, hasExtendedState, coarseIsB, activeMaterialIsB,
                                   activeExtendedStateIsB)) {
         return false;

@@ -1,6 +1,6 @@
 // Copies baked MesoSurfaceEvolutionPipeline outputs into one target layer of the 2x2 LiveMesoSurfaceTilePool
-// Texture2DArray cache, removing the fixed +12,000 m planetary elevation bias back to exact signed planetary meters
-// and writing a compact 64x64 signed elevation buffer for asynchronous CPU readback. Strictly <= 250 lines.
+// Texture2DArray cache, storing pure Meso elevation delta (evolved - upsampledSeed), 1024x1024 water/physical masks,
+// and a compact 64x64 signed elevation & conservative delta envelope for async CPU readback. Strictly <= 250 lines.
 // NOTE: SDL3 GPU binds RWTexture2DArray with .layer = slotIndex as a 1-slice view, so stores always target slice 0u.
 #include "meso-evolution/MesoEvolutionTypes.slang"
 
@@ -16,13 +16,12 @@ Sampler2D sourcePrimaryMasksTexture : register(t2, space0) : register(s2, space0
 Sampler2D sourceSecondaryMasksTexture : register(t3, space0) : register(s3, space0);
 Sampler2D sourceTertiaryMasksTexture : register(t4, space0) : register(s4, space0);
 Sampler2D sourceUpsampledSeedElevationTexture : register(t5, space0) : register(s5, space0);
-RWTexture2DArray<float> destinationElevationArray : register(u0, space1);
-RWTexture2DArray<float> destinationElevationDeltaArray : register(u1, space1);
-RWTexture2DArray<float> destinationWaterArray : register(u2, space1);
-RWTexture2DArray<float4> destinationPrimaryMasksArray : register(u3, space1);
-RWTexture2DArray<float4> destinationSecondaryMasksArray : register(u4, space1);
-RWTexture2DArray<float4> destinationTertiaryMasksArray : register(u5, space1);
-RWStructuredBuffer<float4> destinationReadbackElevationBuffer : register(u6, space1);
+RWTexture2DArray<float> destinationElevationDeltaArray : register(u0, space1);
+RWTexture2DArray<float> destinationWaterArray : register(u1, space1);
+RWTexture2DArray<float4> destinationPrimaryMasksArray : register(u2, space1);
+RWTexture2DArray<float4> destinationSecondaryMasksArray : register(u3, space1);
+RWTexture2DArray<float4> destinationTertiaryMasksArray : register(u4, space1);
+RWStructuredBuffer<float4> destinationReadbackElevationBuffer : register(u5, space1);
 ConstantBuffer<MesoTileSlotFinalizeUniforms> finalizeSlotUniforms : register(b0, space2);
 #else
 ConstantBuffer<MesoTileSlotFinalizeUniforms> finalizeSlotUniforms;
@@ -32,7 +31,6 @@ Sampler2D sourcePrimaryMasksTexture;
 Sampler2D sourceSecondaryMasksTexture;
 Sampler2D sourceTertiaryMasksTexture;
 Sampler2D sourceUpsampledSeedElevationTexture;
-RWTexture2DArray<float> destinationElevationArray;
 RWTexture2DArray<float> destinationElevationDeltaArray;
 RWTexture2DArray<float> destinationWaterArray;
 RWTexture2DArray<float4> destinationPrimaryMasksArray;
@@ -127,13 +125,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
         return;
     }
 
-    // Mode 0: Copy full-resolution 2048x2048 signed elevation & pure Meso delta (evolved - upsampledSeed) into slot.
+    // Mode 0: Write full-resolution 2048x2048 pure Meso delta (evolved - upsampledSeed) into slot layer.
     if (passMode == 0u) {
         const float biasedElevation =
             sampleGridTexelNearest(sourceElevationTexture, int2(threadIdentifier.xy), sourceDimension).x;
         const float biasedSeedElevation =
             sampleGridTexelNearest(sourceUpsampledSeedElevationTexture, int2(threadIdentifier.xy), sourceDimension).x;
-        destinationElevationArray[uint3(threadIdentifier.xy, 0u)] = biasedElevation - elevationBiasMeters;
         destinationElevationDeltaArray[uint3(threadIdentifier.xy, 0u)] = biasedElevation - biasedSeedElevation;
         return;
     }

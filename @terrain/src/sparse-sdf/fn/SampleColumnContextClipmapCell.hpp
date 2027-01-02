@@ -23,6 +23,7 @@ struct EvaluatedColumnContextSample {
     float downwardMarginMeters = 2.0f;
     std::int32_t cachedStratigraphyColumnIndex = -1;
     bool skipRecipeAndStratigraphy = false;
+    bool hasActiveRecipe = false;
 };
 
 [[nodiscard]] EvaluatedColumnContextSample sampleColumnContextClipmapCell(

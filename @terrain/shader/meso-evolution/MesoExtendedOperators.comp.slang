@@ -1,5 +1,6 @@
-// Cohesive unified compute pass for Operators 8..11 of MesoSurfaceEvolutionPipeline (Modes 0..8, 263 lines):
-// deterministic 16x16 workgroups with 20x20 groupshared tiles (zero atomics, bit-exact determinism, zero abbreviations).
+// Cohesive unified compute pass for Operators 8..11 of MesoSurfaceEvolutionPipeline (Modes 0..9, 480 lines):
+// deterministic 16x16 workgroups with groupshared tiles (separable 1D+1D Op 8 upsample, 1-workgroup landslide search,
+// workgroup-cached planetary landslide nucleation, and 20x20 cellular flow tiles; zero atomics, zero abbreviations).
 
 #include "meso-evolution/MesoExtendedCellularCommit.slang"
 
@@ -41,21 +42,129 @@ groupshared float tileExtendedOutflowDepth[324];
 groupshared float4 tileSectorCandidates[192];
 groupshared float4 tileSectorWinners[3];
 
-void executeLandslideNucleationPass(uint3 dispatchThreadIdentifier, uint3 groupThreadIdentifier, uint gridDimension) {
-    const bool isPlanetarySeed = (extendedUniforms.worldOriginAndPlanetaryFlags.z > 0.5);
-    if (isPlanetarySeed) {
-        if (dispatchThreadIdentifier.x >= gridDimension || dispatchThreadIdentifier.y >= gridDimension) { return; }
-        const int2 centerTexel = int2(dispatchThreadIdentifier.xy);
-        evaluatePlanetaryWorldLockedLandslideExcavation(
-            sourceElevationTexture, sourceSurfaceMaterialTexture, dispatchThreadIdentifier.xy, gridDimension,
-            sampleGridTexelNearest(sourceElevationTexture, centerTexel, gridDimension).x,
-            sampleGridTexelNearest(sourceSurfaceMaterialTexture, centerTexel, gridDimension),
-            sampleGridTexelNearest(sourceExtendedStateTexture, centerTexel, gridDimension), extendedUniforms,
-            destinationElevationTexture, destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
-            destinationTransientFlowTexture);
-        return;
+float4 computeCubicBSplineWeights1D(float fraction) {
+    const float fractionSquared = fraction * fraction;
+    const float fractionCubed = fractionSquared * fraction;
+    const float oneMinus = 1.0 - fraction;
+    return float4(
+        (1.0 / 6.0) * oneMinus * oneMinus * oneMinus,
+        (1.0 / 6.0) * (3.0 * fractionCubed - 6.0 * fractionSquared + 4.0),
+        (1.0 / 6.0) * (-3.0 * fractionCubed + 3.0 * fractionSquared + 3.0 * fraction + 1.0),
+        (1.0 / 6.0) * fractionCubed);
+}
+
+float evaluateSharedCubicBSpline1D12(uint rowBase, float coarseCoordinate, int tileOrigin) {
+    const int baseTexel = int(floor(coarseCoordinate));
+    const float4 weights = computeCubicBSplineWeights1D(coarseCoordinate - float(baseTexel));
+    const int localBase = baseTexel - tileOrigin;
+    return tileExtendedElevation[rowBase + uint(clamp(localBase - 1, 0, 11))] * weights.x +
+           tileExtendedElevation[rowBase + uint(clamp(localBase, 0, 11))] * weights.y +
+           tileExtendedElevation[rowBase + uint(clamp(localBase + 1, 0, 11))] * weights.z +
+           tileExtendedElevation[rowBase + uint(clamp(localBase + 2, 0, 11))] * weights.w;
+}
+
+float evaluateSharedCubicBSplineVertical16(uint columnOffset, float coarseCoordinate, int tileOrigin) {
+    const int baseTexel = int(floor(coarseCoordinate));
+    const float4 weights = computeCubicBSplineWeights1D(coarseCoordinate - float(baseTexel));
+    const int localBase = baseTexel - tileOrigin;
+    return tileExtendedFlowDepth[uint(clamp(localBase - 1, 0, 11)) * 16u + columnOffset] * weights.x +
+           tileExtendedFlowDepth[uint(clamp(localBase, 0, 11)) * 16u + columnOffset] * weights.y +
+           tileExtendedFlowDepth[uint(clamp(localBase + 1, 0, 11)) * 16u + columnOffset] * weights.z +
+           tileExtendedFlowDepth[uint(clamp(localBase + 2, 0, 11)) * 16u + columnOffset] * weights.w;
+}
+
+float evaluateSharedCoarseDeltaCubic8x8(float2 coarseCoordinate, int2 tileOrigin) {
+    const int2 baseTexel = int2(floor(coarseCoordinate));
+    float2 weight0 = float2(0.0, 0.0);
+    float2 weight1 = float2(0.0, 0.0);
+    float2 weight2 = float2(0.0, 0.0);
+    float2 weight3 = float2(0.0, 0.0);
+    computeCubicBSplineWeights(coarseCoordinate - float2(baseTexel), weight0, weight1, weight2, weight3);
+    const float weightsEast[4] = {weight0.x, weight1.x, weight2.x, weight3.x};
+    const float weightsSouth[4] = {weight0.y, weight1.y, weight2.y, weight3.y};
+    const int2 localBase = baseTexel - tileOrigin;
+    float weightedDelta = 0.0;
+    [unroll]
+    for (int rowOffset = -1; rowOffset <= 2; ++rowOffset) {
+        const uint rowIndex = uint(clamp(localBase.y + rowOffset, 0, 7)) * 8u;
+        float rowSum = 0.0;
+        [unroll]
+        for (int columnOffset = -1; columnOffset <= 2; ++columnOffset) {
+            rowSum += tileExtendedElevation[rowIndex + uint(clamp(localBase.x + columnOffset, 0, 7))] *
+                      weightsEast[columnOffset + 1];
+        }
+        weightedDelta += rowSum * weightsSouth[rowOffset + 1];
+    }
+    return weightedDelta;
+}
+
+void executeTiledExtendedUpsamplePass(uint3 dispatchThreadIdentifier, uint3 groupThreadIdentifier,
+                                      uint3 groupIdentifier, uint passMode, uint gridDimension,
+                                      bool hasPriorExtendedState) {
+    const uint linearLocalIndex = groupThreadIdentifier.y * 16u + groupThreadIdentifier.x;
+    const float maximumCoarseIndex = float(mesoEvolutionCoarseDimension - 1u);
+    const float coarseScale = maximumCoarseIndex / max(float(gridDimension - 1u), 1.0);
+    const float2 groupOriginCoarse = float2(groupIdentifier.xy * 16u) * coarseScale;
+    float prefilteredScalar = 0.0;
+
+    if (passMode == 2u) {
+        // Exact separable 1D+1D groupshared C2 cubic B-spline Gaussian over +-1.65 coarse texels (0.56 vs 144 fetches/px).
+        const int2 tileOrigin = int2(floor(groupOriginCoarse)) - int2(3, 3);
+        if (linearLocalIndex < 144u) {
+            const int2 tileOffset = int2(int(linearLocalIndex % 12u), int(linearLocalIndex / 12u));
+            tileExtendedElevation[linearLocalIndex] = max(
+                sampleGridTexelNearest(sourceExtendedStateTexture, tileOrigin + tileOffset, mesoEvolutionCoarseDimension)
+                    .x,
+                0.0);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (linearLocalIndex < 192u) {
+            const uint localFineX = linearLocalIndex & 15u;
+            const uint coarseRow = linearLocalIndex >> 4u;
+            const uint finePixelX = min(groupIdentifier.x * 16u + localFineX, gridDimension - 1u);
+            const float centerCoarseX = float(finePixelX) * coarseScale;
+            const float leftCoarseX = max(centerCoarseX - 1.65, 0.0);
+            const float rightCoarseX = min(centerCoarseX + 1.65, maximumCoarseIndex);
+            const uint rowBase = coarseRow * 12u;
+            tileExtendedFlowDepth[coarseRow * 16u + localFineX] =
+                0.50 * evaluateSharedCubicBSpline1D12(rowBase, centerCoarseX, tileOrigin.x) +
+                0.25 * evaluateSharedCubicBSpline1D12(rowBase, leftCoarseX, tileOrigin.x) +
+                0.25 * evaluateSharedCubicBSpline1D12(rowBase, rightCoarseX, tileOrigin.x);
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (dispatchThreadIdentifier.x < gridDimension && dispatchThreadIdentifier.y < gridDimension) {
+            const float centerCoarseY = float(dispatchThreadIdentifier.y) * coarseScale;
+            const float northCoarseY = max(centerCoarseY - 1.65, 0.0);
+            const float southCoarseY = min(centerCoarseY + 1.65, maximumCoarseIndex);
+            prefilteredScalar =
+                0.50 * evaluateSharedCubicBSplineVertical16(groupThreadIdentifier.x, centerCoarseY, tileOrigin.y) +
+                0.25 * evaluateSharedCubicBSplineVertical16(groupThreadIdentifier.x, northCoarseY, tileOrigin.y) +
+                0.25 * evaluateSharedCubicBSplineVertical16(groupThreadIdentifier.x, southCoarseY, tileOrigin.y);
+        }
+    } else {
+        // Modes 6 & 8: cache 8x8 coarse elevation delta tile once per 16x16 workgroup (0.50 vs 32 fetches/px).
+        const int2 tileOrigin = int2(floor(groupOriginCoarse)) - int2(1, 1);
+        if (linearLocalIndex < 64u) {
+            const int2 coarseTexel = tileOrigin + int2(int(linearLocalIndex & 7u), int(linearLocalIndex >> 3u));
+            tileExtendedElevation[linearLocalIndex] =
+                sampleGridTexelNearest(sourceElevationTexture, coarseTexel, mesoEvolutionCoarseDimension).x -
+                sampleGridTexelNearest(referenceCoarseElevationTexture, coarseTexel, mesoEvolutionCoarseDimension).x;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        if (dispatchThreadIdentifier.x < gridDimension && dispatchThreadIdentifier.y < gridDimension) {
+            prefilteredScalar =
+                evaluateSharedCoarseDeltaCubic8x8(float2(dispatchThreadIdentifier.xy) * coarseScale, tileOrigin);
+        }
     }
 
+    executeMesoExtendedUpsampleWithCachedCoarse(
+        sourceSurfaceMaterialTexture, sourceExtendedStateTexture, sourceTransientFlowTexture,
+        referenceFineElevationTexture, referenceFineMaterialTexture, referenceFineExtendedStateTexture,
+        destinationElevationTexture, destinationSurfaceMaterialTexture, destinationExtendedStateTexture, passMode,
+        dispatchThreadIdentifier.xy, gridDimension, hasPriorExtendedState, prefilteredScalar, extendedUniforms);
+}
+
+void executeLandslideSectorSearchSingleWorkgroup(uint3 groupThreadIdentifier, uint gridDimension) {
     const uint linearLocalIndex = groupThreadIdentifier.y * 16u + groupThreadIdentifier.x;
     const uint triggerSeed =
         extendedUniforms.passModeDimensionIterationAndSeed.w ^ extendedUniforms.landslideSeedAndCounts.x;
@@ -76,7 +185,116 @@ void executeLandslideNucleationPass(uint3 dispatchThreadIdentifier, uint3 groupT
             const float4 candidate = tileSectorCandidates[sectorStartOffset + candidateOffset];
             if (candidate.x > bestCandidate.x) { bestCandidate = candidate; }
         }
-        tileSectorWinners[linearLocalIndex] = bestCandidate;
+        const float scoreHigh = f16tof32(f32tof16(bestCandidate.x));
+        const float angleHigh = f16tof32(f32tof16(bestCandidate.w));
+        destinationTransientFlowTexture.Store(uint2(linearLocalIndex, 0u),
+                                              float4(scoreHigh, bestCandidate.y, bestCandidate.z, angleHigh));
+        destinationTransientFlowTexture.Store(
+            uint2(linearLocalIndex, 1u), float4(bestCandidate.x - scoreHigh, bestCandidate.w - angleHigh, 0.0, 0.0));
+    }
+}
+
+void executeLandslideNucleationPass(uint3 dispatchThreadIdentifier, uint3 groupThreadIdentifier,
+                                    uint3 groupIdentifier, uint gridDimension) {
+    const uint linearLocalIndex = groupThreadIdentifier.y * 16u + groupThreadIdentifier.x;
+    const bool isPlanetarySeed = (extendedUniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    if (isPlanetarySeed) {
+        static const float landslideWorldCellSpanMeters = 2800.0;
+        const float cellSpacingMeters = extendedUniforms.cellSpacingDomainWeightAndFlags.x;
+        const float domainSpanMeters = extendedUniforms.cellSpacingDomainWeightAndFlags.y;
+        if (16.0 * cellSpacingMeters < landslideWorldCellSpanMeters) {
+            // Hoist the 4x4 planetary 2,800 m lattice cell candidate search ONCE per 16x16 workgroup (16 vs 2,304).
+            const float2 groupOriginHorizontal = texelCoordinateToWorldHorizontal(
+                groupIdentifier.xy * 16u, gridDimension, domainSpanMeters,
+                extendedUniforms.worldOriginAndPlanetaryFlags.xy);
+            const int2 groupBaseWorldCell = int2(floor(groupOriginHorizontal / landslideWorldCellSpanMeters));
+            const int2 cacheOriginWorldCell = groupBaseWorldCell - int2(1, 1);
+            if (linearLocalIndex < 16u) {
+                const int2 candidateWorldCell =
+                    cacheOriginWorldCell + int2(int(linearLocalIndex & 3u), int(linearLocalIndex >> 2u));
+                float2 candidateWorldMeters = float2(0.0, 0.0);
+                float2 downslopeUnit = float2(0.0, 0.0);
+                const bool active = evaluatePlanetaryWorldLockedLandslideCellCandidate(
+                    sourceElevationTexture, sourceSurfaceMaterialTexture, candidateWorldCell, gridDimension,
+                    extendedUniforms, candidateWorldMeters, downslopeUnit);
+                tileExtendedElevation[linearLocalIndex] = active ? 1.0 : 0.0;
+                tileSectorCandidates[linearLocalIndex] =
+                    float4(candidateWorldMeters.x, candidateWorldMeters.y, downslopeUnit.x, downslopeUnit.y);
+            }
+            GroupMemoryBarrierWithGroupSync();
+            if (dispatchThreadIdentifier.x >= gridDimension || dispatchThreadIdentifier.y >= gridDimension) { return; }
+            const int2 centerTexel = int2(dispatchThreadIdentifier.xy);
+            const float2 domainHorizontalMeters = texelCoordinateToWorldHorizontal(
+                dispatchThreadIdentifier.xy, gridDimension, domainSpanMeters,
+                extendedUniforms.worldOriginAndPlanetaryFlags.xy);
+            const int2 baseWorldCell = int2(floor(domainHorizontalMeters / landslideWorldCellSpanMeters));
+            const float headscarpDropMeters = extendedUniforms.landslideThresholdsAndRunout.y;
+            const float headscarpExtentScale = clamp(headscarpDropMeters / 168.0, 0.56, 1.18);
+            const float scarLengthMeters = 1080.0 * headscarpExtentScale;
+            const float scarHalfWidthMeters = 600.0 * headscarpExtentScale;
+            const float maximumInfluenceRadiusSquared =
+                (scarLengthMeters + scarHalfWidthMeters) * (scarLengthMeters + scarHalfWidthMeters);
+            const uint triggerSeed =
+                extendedUniforms.passModeDimensionIterationAndSeed.w ^ extendedUniforms.landslideSeedAndCounts.x;
+            float totalExcavatedMeters = 0.0;
+            float2 selectedRunoutDirection = float2(0.0, 0.0);
+            [unroll]
+            for (int offsetSouth = -1; offsetSouth <= 1; ++offsetSouth) {
+                [unroll]
+                for (int offsetEast = -1; offsetEast <= 1; ++offsetEast) {
+                    const int2 worldCell = baseWorldCell + int2(offsetEast, offsetSouth);
+                    const int2 localCacheOffset = worldCell - cacheOriginWorldCell;
+                    if (localCacheOffset.x < 0 || localCacheOffset.x > 3 || localCacheOffset.y < 0 ||
+                        localCacheOffset.y > 3) {
+                        continue;
+                    }
+                    const uint cacheIndex = uint(localCacheOffset.y * 4 + localCacheOffset.x);
+                    if (tileExtendedElevation[cacheIndex] < 0.5) { continue; }
+                    const float4 cachedCandidate = tileSectorCandidates[cacheIndex];
+                    const float2 offsetToCandidate = domainHorizontalMeters - cachedCandidate.xy;
+                    if (dot(offsetToCandidate, offsetToCandidate) > maximumInfluenceRadiusSquared) { continue; }
+                    const uint cellScarSeed =
+                        triggerSeed ^ (uint(worldCell.x) * 73856093u) ^ (uint(worldCell.y) * 19349663u);
+                    const float carvedMeters = evaluateArcuateHeadscarpCarveMeters(
+                        domainHorizontalMeters, cachedCandidate.xy, cachedCandidate.zw, headscarpDropMeters,
+                        scarLengthMeters, scarHalfWidthMeters, cellScarSeed);
+                    if (carvedMeters > totalExcavatedMeters) {
+                        totalExcavatedMeters = carvedMeters;
+                        selectedRunoutDirection = cachedCandidate.zw;
+                    }
+                }
+            }
+            commitPlanetaryLandslideExcavation(
+                dispatchThreadIdentifier.xy,
+                sampleGridTexelNearest(sourceElevationTexture, centerTexel, gridDimension).x,
+                sampleGridTexelNearest(sourceSurfaceMaterialTexture, centerTexel, gridDimension),
+                sampleGridTexelNearest(sourceExtendedStateTexture, centerTexel, gridDimension), totalExcavatedMeters,
+                selectedRunoutDirection, extendedUniforms.cellSpacingDomainWeightAndFlags.z,
+                computeGridEdgeFade(dispatchThreadIdentifier.xy, gridDimension, 0.46, 0.495),
+                destinationElevationTexture, destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
+                destinationTransientFlowTexture);
+            return;
+        }
+        if (dispatchThreadIdentifier.x >= gridDimension || dispatchThreadIdentifier.y >= gridDimension) { return; }
+        const int2 centerTexel = int2(dispatchThreadIdentifier.xy);
+        evaluatePlanetaryWorldLockedLandslideExcavation(
+            sourceElevationTexture, sourceSurfaceMaterialTexture, dispatchThreadIdentifier.xy, gridDimension,
+            sampleGridTexelNearest(sourceElevationTexture, centerTexel, gridDimension).x,
+            sampleGridTexelNearest(sourceSurfaceMaterialTexture, centerTexel, gridDimension),
+            sampleGridTexelNearest(sourceExtendedStateTexture, centerTexel, gridDimension), extendedUniforms,
+            destinationElevationTexture, destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
+            destinationTransientFlowTexture);
+        return;
+    }
+
+    // Non-planetary mode reads the 3 global sector winners computed once by passMode == 9u (1,024x fewer searches).
+    if (linearLocalIndex < 3u) {
+        const float4 winnerHigh =
+            sampleGridTexelNearest(sourceTransientFlowTexture, int2(int(linearLocalIndex), 0), gridDimension);
+        const float4 winnerLow =
+            sampleGridTexelNearest(sourceTransientFlowTexture, int2(int(linearLocalIndex), 1), gridDimension);
+        tileSectorWinners[linearLocalIndex] =
+            float4(winnerHigh.x + winnerLow.x, winnerHigh.y, winnerHigh.z, winnerHigh.w + winnerLow.y);
     }
     GroupMemoryBarrierWithGroupSync();
     if (dispatchThreadIdentifier.x >= gridDimension || dispatchThreadIdentifier.y >= gridDimension) { return; }
@@ -110,16 +328,16 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
         return;
     }
     if (passMode == 2u || passMode == 6u || passMode == 8u) {
-        executeMesoExtendedUpsample(sourceElevationTexture, sourceSurfaceMaterialTexture, sourceExtendedStateTexture,
-                                    sourceTransientFlowTexture, referenceCoarseElevationTexture,
-                                    referenceFineElevationTexture, referenceFineMaterialTexture,
-                                    referenceFineExtendedStateTexture, destinationElevationTexture,
-                                    destinationSurfaceMaterialTexture, destinationExtendedStateTexture, passMode,
-                                    dispatchThreadIdentifier.xy, gridDimension, hasPriorExtendedState, extendedUniforms);
+        executeTiledExtendedUpsamplePass(dispatchThreadIdentifier, groupThreadIdentifier, groupIdentifier, passMode,
+                                         gridDimension, hasPriorExtendedState);
+        return;
+    }
+    if (passMode == 9u) {
+        executeLandslideSectorSearchSingleWorkgroup(groupThreadIdentifier, gridDimension);
         return;
     }
     if (passMode == 4u) {
-        executeLandslideNucleationPass(dispatchThreadIdentifier, groupThreadIdentifier, gridDimension);
+        executeLandslideNucleationPass(dispatchThreadIdentifier, groupThreadIdentifier, groupIdentifier, gridDimension);
         return;
     }
 

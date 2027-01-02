@@ -1,5 +1,5 @@
 // Cohesive cellular flow/debris commit and world-locked planetary landslide nucleation owner for
-// MesoExtendedOperators.comp.slang (263 lines; strictly physical-geometric mechanisms, zero abbreviations).
+// MesoExtendedOperators.comp.slang (293 lines; strictly physical-geometric mechanisms, zero abbreviations).
 #pragma once
 
 #include "meso-evolution/MesoExtendedOperatorStages.slang"
@@ -181,35 +181,81 @@ void evaluateLandslideSectorExcavation(uint2 pixelCoordinate, uint gridDimension
         float4(clampedCarvedMeters, clampedCarvedMeters, selectedRunoutDirection.x, selectedRunoutDirection.y));
 }
 
-// World-locked planetary landslide nucleation over a 2,800 m coarse cell lattice so adjacent 10 km tiles sharing a
-// 2,048 m overlap halo trigger identical arcuate headscarps without tile-local sector discontinuities.
+// Evaluates one world-locked planetary 2,800 m landslide cell candidate ONCE per workgroup into cache outputs.
+bool evaluatePlanetaryWorldLockedLandslideCellCandidate(
+    Sampler2D sourceElevationTexture, Sampler2D sourceSurfaceMaterialTexture, int2 worldCell, uint gridDimension,
+    MesoExtendedOperatorUniforms uniforms, out float2 candidateWorldMetersOut, out float2 downslopeUnitOut) {
+    static const float landslideWorldCellSpanMeters = 2800.0;
+    const float cellSpacingMeters = uniforms.cellSpacingDomainWeightAndFlags.x;
+    const float domainSpanMeters = uniforms.cellSpacingDomainWeightAndFlags.y;
+    const float slopeThresholdTangent = uniforms.landslideThresholdsAndRunout.x;
+    const float minimumFailureElevationMeters = uniforms.worldOriginAndPlanetaryFlags.w + 180.0;
+    const uint triggerSeed = uniforms.passModeDimensionIterationAndSeed.w ^ uniforms.landslideSeedAndCounts.x;
+    const float2 worldOrigin = uniforms.worldOriginAndPlanetaryFlags.xy;
+    const float offsetFractionEast = 0.18 + 0.64 * hashLatticeCellUnit(worldCell, triggerSeed ^ 0x4C4E5831u);
+    const float offsetFractionSouth = 0.18 + 0.64 * hashLatticeCellUnit(worldCell, triggerSeed ^ 0x4C4E5932u);
+    candidateWorldMetersOut =
+        (float2(worldCell) + float2(offsetFractionEast, offsetFractionSouth)) * landslideWorldCellSpanMeters;
+    downslopeUnitOut = float2(0.0, 0.0);
+
+    const float maximumGridIndex = max(float(gridDimension - 1u), 1.0);
+    const int borderMarginTexels = 2;
+    const int maximumValidTexel = int(gridDimension) - 1 - borderMarginTexels;
+    const float2 normalizedInTile =
+        domainHorizontalToGridNormalized(candidateWorldMetersOut - worldOrigin, domainSpanMeters);
+    const int2 candidateTexel = int2(round(normalizedInTile * maximumGridIndex));
+    if (candidateTexel.x < borderMarginTexels || candidateTexel.x > maximumValidTexel ||
+        candidateTexel.y < borderMarginTexels || candidateTexel.y > maximumValidTexel) {
+        return false;
+    }
+    const float4 evaluated = evaluateLandslideCandidateScore(
+        sourceElevationTexture, sourceSurfaceMaterialTexture, candidateTexel, gridDimension, cellSpacingMeters,
+        slopeThresholdTangent, minimumFailureElevationMeters, worldCell, triggerSeed);
+    if (evaluated.x <= 0.25) {
+        return false;
+    }
+    downslopeUnitOut = evaluated.yz;
+    return true;
+}
+
+void commitPlanetaryLandslideExcavation(uint2 pixelCoordinate, float centerElevation, float4 centerMaterial,
+                                        float4 centerExtended, float totalExcavatedMeters, float2 selectedRunoutDirection,
+                                        float operatorWeight, float edgeBorderFade,
+                                        WTexture2D<float> destinationElevationTexture,
+                                        WTexture2D<float4> destinationSurfaceMaterialTexture,
+                                        WTexture2D<float4> destinationExtendedStateTexture,
+                                        WTexture2D<float4> destinationTransientFlowTexture) {
+    const float clampedCarvedMeters =
+        min(totalExcavatedMeters * operatorWeight * edgeBorderFade, max(centerElevation - 24.0, 0.0));
+    destinationElevationTexture.Store(pixelCoordinate, max(centerElevation - clampedCarvedMeters, 16.0));
+    destinationSurfaceMaterialTexture.Store(pixelCoordinate, centerMaterial);
+    destinationExtendedStateTexture.Store(pixelCoordinate, centerExtended);
+    destinationTransientFlowTexture.Store(
+        pixelCoordinate,
+        float4(clampedCarvedMeters, clampedCarvedMeters, selectedRunoutDirection.x, selectedRunoutDirection.y));
+}
+
+// Fallback per-pixel world-locked planetary landslide nucleation for domains whose workgroup exceeds 2,800 m.
 void evaluatePlanetaryWorldLockedLandslideExcavation(
     Sampler2D sourceElevationTexture, Sampler2D sourceSurfaceMaterialTexture, uint2 pixelCoordinate, uint gridDimension,
     float centerElevation, float4 centerMaterial, float4 centerExtended, MesoExtendedOperatorUniforms uniforms,
     WTexture2D<float> destinationElevationTexture, WTexture2D<float4> destinationSurfaceMaterialTexture,
     WTexture2D<float4> destinationExtendedStateTexture, WTexture2D<float4> destinationTransientFlowTexture) {
-    const float cellSpacingMeters = uniforms.cellSpacingDomainWeightAndFlags.x;
+    static const float landslideWorldCellSpanMeters = 2800.0;
     const float domainSpanMeters = uniforms.cellSpacingDomainWeightAndFlags.y;
     const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
-    const float slopeThresholdTangent = uniforms.landslideThresholdsAndRunout.x;
     const float headscarpDropMeters = uniforms.landslideThresholdsAndRunout.y;
-    const float minimumFailureElevationMeters = uniforms.worldOriginAndPlanetaryFlags.w + 180.0;
     const uint triggerSeed = uniforms.passModeDimensionIterationAndSeed.w ^ uniforms.landslideSeedAndCounts.x;
-    const float2 worldOrigin = uniforms.worldOriginAndPlanetaryFlags.xy;
     const float2 domainHorizontalMeters =
-        texelCoordinateToWorldHorizontal(pixelCoordinate, gridDimension, domainSpanMeters, worldOrigin);
+        texelCoordinateToWorldHorizontal(pixelCoordinate, gridDimension, domainSpanMeters,
+                                         uniforms.worldOriginAndPlanetaryFlags.xy);
     const float edgeBorderFade = computeGridEdgeFade(pixelCoordinate, gridDimension, 0.46, 0.495);
-
-    static const float landslideWorldCellSpanMeters = 2800.0;
     const int2 baseWorldCell = int2(floor(domainHorizontalMeters / landslideWorldCellSpanMeters));
     const float headscarpExtentScale = clamp(headscarpDropMeters / 168.0, 0.56, 1.18);
     const float scarLengthMeters = 1080.0 * headscarpExtentScale;
     const float scarHalfWidthMeters = 600.0 * headscarpExtentScale;
-    const float maximumGridIndex = max(float(gridDimension - 1u), 1.0);
-    // Keep candidate margin minimal (2 texels; sampleGridTexelNearest clamps safely) so adjacent 10 km tiles sharing
-    // a 2,048 m overlap halo evaluate identical world-locked landslide sites right across tile borders.
-    const int borderMarginTexels = 2;
-    const int maximumValidTexel = int(gridDimension) - 1 - borderMarginTexels;
+    const float maximumInfluenceRadiusSquared =
+        (scarLengthMeters + scarHalfWidthMeters) * (scarLengthMeters + scarHalfWidthMeters);
 
     float totalExcavatedMeters = 0.0;
     float2 selectedRunoutDirection = float2(0.0, 0.0);
@@ -218,29 +264,17 @@ void evaluatePlanetaryWorldLockedLandslideExcavation(
         [unroll]
         for (int offsetEast = -1; offsetEast <= 1; ++offsetEast) {
             const int2 worldCell = baseWorldCell + int2(offsetEast, offsetSouth);
-            const float offsetFractionEast = 0.18 + 0.64 * hashLatticeCellUnit(worldCell, triggerSeed ^ 0x4C4E5831u);
-            const float offsetFractionSouth = 0.18 + 0.64 * hashLatticeCellUnit(worldCell, triggerSeed ^ 0x4C4E5932u);
-            const float2 candidateWorldMeters =
-                (float2(worldCell) + float2(offsetFractionEast, offsetFractionSouth)) * landslideWorldCellSpanMeters;
+            float2 candidateWorldMeters = float2(0.0, 0.0);
+            float2 downslopeUnit = float2(0.0, 0.0);
+            if (!evaluatePlanetaryWorldLockedLandslideCellCandidate(
+                    sourceElevationTexture, sourceSurfaceMaterialTexture, worldCell, gridDimension, uniforms,
+                    candidateWorldMeters, downslopeUnit)) {
+                continue;
+            }
             const float2 offsetToCandidate = domainHorizontalMeters - candidateWorldMeters;
-            const float maximumInfluenceRadius = scarLengthMeters + scarHalfWidthMeters;
-            if (dot(offsetToCandidate, offsetToCandidate) > maximumInfluenceRadius * maximumInfluenceRadius) {
+            if (dot(offsetToCandidate, offsetToCandidate) > maximumInfluenceRadiusSquared) {
                 continue;
             }
-            const float2 normalizedInTile =
-                domainHorizontalToGridNormalized(candidateWorldMeters - worldOrigin, domainSpanMeters);
-            const int2 candidateTexel = int2(round(normalizedInTile * maximumGridIndex));
-            if (candidateTexel.x < borderMarginTexels || candidateTexel.x > maximumValidTexel ||
-                candidateTexel.y < borderMarginTexels || candidateTexel.y > maximumValidTexel) {
-                continue;
-            }
-            const float4 evaluated = evaluateLandslideCandidateScore(
-                sourceElevationTexture, sourceSurfaceMaterialTexture, candidateTexel, gridDimension, cellSpacingMeters,
-                slopeThresholdTangent, minimumFailureElevationMeters, worldCell, triggerSeed);
-            if (evaluated.x <= 0.25) {
-                continue;
-            }
-            const float2 downslopeUnit = evaluated.yz;
             const uint cellScarSeed =
                 triggerSeed ^ (uint(worldCell.x) * 73856093u) ^ (uint(worldCell.y) * 19349663u);
             const float carvedMeters = evaluateArcuateHeadscarpCarveMeters(
@@ -252,12 +286,8 @@ void evaluatePlanetaryWorldLockedLandslideExcavation(
             }
         }
     }
-    const float clampedCarvedMeters =
-        min(totalExcavatedMeters * operatorWeight * edgeBorderFade, max(centerElevation - 24.0, 0.0));
-    destinationElevationTexture.Store(pixelCoordinate, max(centerElevation - clampedCarvedMeters, 16.0));
-    destinationSurfaceMaterialTexture.Store(pixelCoordinate, centerMaterial);
-    destinationExtendedStateTexture.Store(pixelCoordinate, centerExtended);
-    destinationTransientFlowTexture.Store(
-        pixelCoordinate,
-        float4(clampedCarvedMeters, clampedCarvedMeters, selectedRunoutDirection.x, selectedRunoutDirection.y));
+    commitPlanetaryLandslideExcavation(
+        pixelCoordinate, centerElevation, centerMaterial, centerExtended, totalExcavatedMeters, selectedRunoutDirection,
+        operatorWeight, edgeBorderFade, destinationElevationTexture, destinationSurfaceMaterialTexture,
+        destinationExtendedStateTexture, destinationTransientFlowTexture);
 }

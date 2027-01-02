@@ -1,4 +1,4 @@
-// Cohesive pass-recording implementation (~428 lines) for Operators 1..7 and MaskFinalize of
+// Cohesive pass-recording implementation (446 lines) for Operators 1..7 and MaskFinalize of
 // MesoSurfaceEvolutionPipeline (tectonic/stratigraphy, multi-scale hydraulic/alluvial, glacial/coastal/aeolian
 // transport, standalone thermal talus, and 12-channel physical mask finalization).
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
@@ -12,7 +12,7 @@ namespace derivean::terrain::meso_evolution {
 bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCommandBuffer* commandBuffer,
                                                                        const MesoEvolutionRecipe& recipe,
                                                                        SDL_GPUTexture* externalSeedElevationTexture,
-                                                                       SDL_GPUTexture* externalSeedMasksTexture,
+                                                                       SDL_GPUTexture* activeSeedMasksTexture,
                                                                        bool& activeElevationIsBOut,
                                                                        bool& activeMaterialIsBOut) {
     constexpr std::uint32_t fineGroups8 = mesoEvolutionFineDimension / 8U;
@@ -27,11 +27,6 @@ bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCo
                            mesoEvolutionFineDimension, true)) {
             return false;
         }
-        if (externalSeedMasksTexture != nullptr &&
-            !copyTexture2D(commandBuffer, externalSeedMasksTexture, seedMasksFineTexture_, mesoEvolutionFineDimension,
-                           true)) {
-            return false;
-        }
     }
 
     if (!hasExternalSeed || recipe.tectonicUpliftAndFault.weight > 0.0F) {
@@ -39,7 +34,7 @@ bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCo
         const std::array<SDL_GPUTextureSamplerBinding, 2U> samplers{{
             {.texture = hasExternalSeed ? elevationFineTextureA_ : seedElevationFineTexture_,
              .sampler = nearestClampSampler_},
-            {.texture = hasExternalSeed ? seedMasksFineTexture_ : dummyStorageRgba8Texture_,
+            {.texture = hasExternalSeed ? activeSeedMasksTexture : dummyStorageRgba8Texture_,
              .sampler = nearestClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 3U> targets{{
@@ -92,6 +87,7 @@ bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCo
 
 bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUCommandBuffer* commandBuffer,
                                                                     const MesoEvolutionRecipe& recipe,
+                                                                    SDL_GPUTexture* activeSeedMasksTexture,
                                                                     bool& activeElevationIsB, bool& activeMaterialIsB,
                                                                     bool& activeFlowIsB) {
     constexpr std::uint32_t coarseGroups = mesoEvolutionCoarseDimension / 16U;
@@ -107,7 +103,7 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
             {.texture = initialFineElevation, .sampler = nearestClampSampler_},
             {.texture = flowCoarseTextureB_, .sampler = nearestClampSampler_},
             {.texture = seedElevationFineTexture_, .sampler = nearestClampSampler_},
-            {.texture = seedMasksFineTexture_, .sampler = nearestClampSampler_},
+            {.texture = activeSeedMasksTexture, .sampler = nearestClampSampler_},
             {.texture = initialFineMaterial, .sampler = nearestClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> outputs{{
@@ -200,7 +196,7 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
     // 4. Mode 1 (Fine 2048x2048 hydraulic + alluvial + thermal ping-pong).
     return recordFineHydraulicOrThermalLoop(
         commandBuffer, recipe, 1U, recipe.hydraulicErosionAndAlluvial.fineIterationCount, baseElevationCoarseTexture_,
-        activeElevationIsB, activeMaterialIsB, activeFlowIsB);
+        activeSeedMasksTexture, activeElevationIsB, activeMaterialIsB, activeFlowIsB);
 }
 
 bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(
@@ -338,8 +334,8 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(
 
 bool MesoSurfaceEvolutionPipeline::recordFineHydraulicOrThermalLoop(
     SDL_GPUCommandBuffer* commandBuffer, const MesoEvolutionRecipe& recipe, std::uint32_t passMode,
-    std::uint32_t iterationCount, SDL_GPUTexture* referenceElevationTexture, bool& activeElevationIsB,
-    bool& activeMaterialIsB, bool& activeFlowIsB) {
+    std::uint32_t iterationCount, SDL_GPUTexture* referenceElevationTexture, SDL_GPUTexture* activeSeedMasksTexture,
+    bool& activeElevationIsB, bool& activeMaterialIsB, bool& activeFlowIsB) {
     constexpr std::uint32_t fineGroups = mesoEvolutionFineDimension / 16U;
     for (std::uint32_t iterationIndex = 0U; iterationIndex < iterationCount; ++iterationIndex) {
         const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
@@ -347,7 +343,7 @@ bool MesoSurfaceEvolutionPipeline::recordFineHydraulicOrThermalLoop(
              .sampler = nearestClampSampler_},
             {.texture = activeFlowIsB ? flowFineTextureB_ : flowFineTextureA_, .sampler = nearestClampSampler_},
             {.texture = referenceElevationTexture, .sampler = nearestClampSampler_},
-            {.texture = seedMasksFineTexture_, .sampler = nearestClampSampler_},
+            {.texture = activeSeedMasksTexture, .sampler = nearestClampSampler_},
             {.texture = activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_,
              .sampler = nearestClampSampler_},
         }};
@@ -381,45 +377,67 @@ bool MesoSurfaceEvolutionPipeline::recordFineHydraulicOrThermalLoop(
 
 bool MesoSurfaceEvolutionPipeline::recordStandaloneThermalPass(SDL_GPUCommandBuffer* commandBuffer,
                                                                const MesoEvolutionRecipe& recipe,
+                                                               SDL_GPUTexture* activeSeedMasksTexture,
                                                                bool& activeElevationIsB, bool& activeMaterialIsB,
                                                                bool& activeFlowIsB) {
     return recordFineHydraulicOrThermalLoop(commandBuffer, recipe, 3U, recipe.thermalTalus.iterationCount,
-                                            seedElevationFineTexture_, activeElevationIsB, activeMaterialIsB,
-                                            activeFlowIsB);
+                                            seedElevationFineTexture_, activeSeedMasksTexture, activeElevationIsB,
+                                            activeMaterialIsB, activeFlowIsB);
 }
 
 bool MesoSurfaceEvolutionPipeline::recordMaskFinalizePass(SDL_GPUCommandBuffer* commandBuffer,
                                                           const MesoEvolutionRecipe& recipe, bool hasExternalSeed,
+                                                          SDL_GPUTexture* activeSeedMasksTexture,
                                                           bool activeElevationIsB, bool activeMaterialIsB,
                                                           bool activeFlowIsB, bool activeExtendedStateIsB,
                                                           bool hasExtendedState) {
     constexpr std::uint32_t fineGroups8 = mesoEvolutionFineDimension / 8U;
+    SDL_GPUTexture* activeElevationTexture = activeElevationIsB ? elevationFineTextureB_ : elevationFineTextureA_;
+    SDL_GPUTexture* inactiveElevationTexture = activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_;
+    SDL_GPUTexture* activeFlowTexture = activeFlowIsB ? flowFineTextureB_ : flowFineTextureA_;
+    SDL_GPUTexture* inactiveFlowTexture = activeFlowIsB ? flowFineTextureA_ : flowFineTextureB_;
+    SDL_GPUTexture* activeMaterialTexture =
+        activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_;
+    SDL_GPUTexture* inactiveMaterialTexture =
+        activeMaterialIsB ? surfaceMaterialFineTextureA_ : surfaceMaterialFineTextureB_;
     SDL_GPUTexture* activeExtendedTexture =
         hasExtendedState ? (activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_)
                          : dummyStorageRgba16fTexture_;
+    SDL_GPUTexture* inactiveExtendedTexture =
+        activeExtendedStateIsB ? extendedStateFineTextureA_ : extendedStateFineTextureB_;
+
     const std::array<SDL_GPUTextureSamplerBinding, 6U> samplers{{
-        {.texture = activeElevationIsB ? elevationFineTextureB_ : elevationFineTextureA_,
-         .sampler = nearestClampSampler_},
-        {.texture = activeFlowIsB ? flowFineTextureB_ : flowFineTextureA_, .sampler = nearestClampSampler_},
-        {.texture = activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_,
-         .sampler = nearestClampSampler_},
-        {.texture = seedMasksFineTexture_, .sampler = nearestClampSampler_},
+        {.texture = activeElevationTexture, .sampler = nearestClampSampler_},
+        {.texture = activeFlowTexture, .sampler = nearestClampSampler_},
+        {.texture = activeMaterialTexture, .sampler = nearestClampSampler_},
+        {.texture = activeSeedMasksTexture, .sampler = nearestClampSampler_},
         {.texture = seedElevationFineTexture_, .sampler = nearestClampSampler_},
         {.texture = activeExtendedTexture, .sampler = nearestClampSampler_},
     }};
+    const bool writeLegacyMacroMasks = allocateLegacyMacroMasks_ && (legacyMacroMasksTexture_ != nullptr);
     const std::array<SDL_GPUStorageTextureReadWriteBinding, 5U> outputs{{
-        {.texture = primaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
-        {.texture = secondaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
-        {.texture = legacyMacroMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
-        {.texture = waterSurfaceElevationTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
-        {.texture = tertiaryPhysicalMasksTexture_, .mip_level = 0U, .layer = 0U, .cycle = true},
+        {.texture = inactiveFlowTexture, .mip_level = 0U, .layer = 0U, .cycle = true},
+        {.texture = inactiveMaterialTexture, .mip_level = 0U, .layer = 0U, .cycle = true},
+        {.texture = writeLegacyMacroMasks ? legacyMacroMasksTexture_ : dummyStorageRgba8Texture_,
+         .mip_level = 0U,
+         .layer = 0U,
+         .cycle = writeLegacyMacroMasks},
+        {.texture = inactiveElevationTexture, .mip_level = 0U, .layer = 0U, .cycle = true},
+        {.texture = inactiveExtendedTexture, .mip_level = 0U, .layer = 0U, .cycle = true},
     }};
+    finalizedPrimaryMasksTexture_ = inactiveFlowTexture;
+    finalizedSecondaryMasksTexture_ = inactiveMaterialTexture;
+    finalizedWaterSurfaceTexture_ = inactiveElevationTexture;
+    finalizedTertiaryMasksTexture_ = inactiveExtendedTexture;
     MesoMaskFinalizeUniforms uniforms = packMaskFinalizeUniforms(recipe, hasExternalSeed);
     if (recipe.hydraulicErosionAndAlluvial.weight > 0.0F) {
         uniforms.gridDimensionRegimeSeedAndFlags.w |= 8U;
     }
     if (hasExtendedState) {
         uniforms.gridDimensionRegimeSeedAndFlags.w |= 16U;
+    }
+    if (writeLegacyMacroMasks) {
+        uniforms.gridDimensionRegimeSeedAndFlags.w |= 32U;
     }
     return dispatchMesoEvolutionComputePass(commandBuffer, maskFinalizePipeline_, samplers, outputs, uniforms,
                                             fineGroups8);

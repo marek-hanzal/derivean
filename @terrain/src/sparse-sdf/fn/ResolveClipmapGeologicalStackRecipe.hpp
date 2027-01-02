@@ -53,36 +53,55 @@ namespace derivean::terrain::sparseSdf::detail {
         return ResolvedGeologicalStackRecipe{};
     }
 
-    RegionalArchetypeWeights quantizedWeights{};
-    quantizedWeights.weights.fill(0.0f);
-    quantizedWeights.primaryIdentifier = firstIdentifier;
-    quantizedWeights.isFallback = false;
-
     constexpr int blendQuantizationStepCount = 8;
     constexpr double inverseBlendQuantizationSteps = 1.0 / static_cast<double>(blendQuantizationStepCount);
+    int secondSteps = 0;
     if (secondIdentifier != ArchetypeIdentifier::Fallback && secondWeight > 1.0e-5) {
         const double pairWeightSum = firstWeight + secondWeight;
-        const int secondSteps =
-            std::clamp(static_cast<int>(std::lround((secondWeight / pairWeightSum) *
-                                                    static_cast<double>(blendQuantizationStepCount))),
-                       0, blendQuantizationStepCount / 2);
-        const int firstSteps = blendQuantizationStepCount - secondSteps;
-        quantizedWeights.weights[archetypeIdentifierIndex(firstIdentifier)] =
-            static_cast<float>(static_cast<double>(firstSteps) * inverseBlendQuantizationSteps);
-        if (secondSteps > 0) {
-            quantizedWeights.weights[archetypeIdentifierIndex(secondIdentifier)] =
-                static_cast<float>(static_cast<double>(secondSteps) * inverseBlendQuantizationSteps);
-        }
-    } else {
-        quantizedWeights.weights[archetypeIdentifierIndex(firstIdentifier)] = 1.0f;
+        secondSteps = std::clamp(static_cast<int>(std::lround((secondWeight / pairWeightSum) *
+                                                              static_cast<double>(blendQuantizationStepCount))),
+                                 0, blendQuantizationStepCount / 2);
     }
 
-    ResolvedGeologicalStackRecipe resolved =
-        resolveArchetypeGeologicalStackRecipe(firstIdentifier, worldContext, quantizedWeights);
-    resolved.activeWeight = static_cast<float>(std::clamp(totalLandWeight, 0.0, 1.0));
-    if (!resolved.active) {
-        return resolved;
+    ResolvedGeologicalStackRecipe resolved{};
+    if (secondSteps == 0) {
+        if (!engine::terrainArchetypes::detail::buildSingleArchetypeGeologicalStackRecipe(firstIdentifier, worldContext,
+                                                                                          resolved.recipe)) {
+            return ResolvedGeologicalStackRecipe{};
+        }
+        resolved.active = true;
+    } else {
+        const double firstNormalizedWeight =
+            static_cast<double>(blendQuantizationStepCount - secondSteps) * inverseBlendQuantizationSteps;
+        const double secondNormalizedWeight = static_cast<double>(secondSteps) * inverseBlendQuantizationSteps;
+        GeologicalStackRecipe firstComponentRecipe{};
+        GeologicalStackRecipe secondComponentRecipe{};
+        const bool firstBuilt = engine::terrainArchetypes::detail::buildSingleArchetypeGeologicalStackRecipe(
+            firstIdentifier, worldContext, firstComponentRecipe);
+        const bool secondBuilt = engine::terrainArchetypes::detail::buildSingleArchetypeGeologicalStackRecipe(
+            secondIdentifier, worldContext, secondComponentRecipe);
+        if (!firstBuilt && !secondBuilt) {
+            return ResolvedGeologicalStackRecipe{};
+        }
+        resolved.recipe = engine::terrainArchetypes::detail::makeZeroGeologicalStackRecipe();
+        double weightedJointSetCount = 0.0;
+        if (firstBuilt) {
+            engine::terrainArchetypes::detail::accumulateWeightedGeologicalStackRecipe(
+                firstComponentRecipe, firstNormalizedWeight, resolved.recipe);
+            weightedJointSetCount +=
+                firstNormalizedWeight * static_cast<double>(firstComponentRecipe.conjugateJointSetCount);
+        }
+        if (secondBuilt) {
+            engine::terrainArchetypes::detail::accumulateWeightedGeologicalStackRecipe(
+                secondComponentRecipe, secondNormalizedWeight, resolved.recipe);
+            weightedJointSetCount +=
+                secondNormalizedWeight * static_cast<double>(secondComponentRecipe.conjugateJointSetCount);
+        }
+        resolved.recipe.conjugateJointSetCount =
+            static_cast<std::uint32_t>(std::clamp(std::lround(weightedJointSetCount), 0L, 3L));
+        resolved.active = true;
     }
+    resolved.activeWeight = static_cast<float>(std::clamp(totalLandWeight, 0.0, 1.0));
 
     const double rawTopOffsetMeters = resolved.recipe.stratigraphicReferenceTopOffsetMeters;
     const double positiveTopOffsetMeters =

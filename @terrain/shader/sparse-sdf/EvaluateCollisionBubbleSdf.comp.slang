@@ -4,6 +4,7 @@
 // Uses one thread per (x, z) column with groupshared pair packing so every packed uint32 word is written ONCE to the
 // write-only storage buffer (zero read-modify-write |= undefined behavior, 2x thread occupancy).
 #include "sparse-sdf/SparseSdfCliffDistanceEnvelope.slang"
+#include "sparse-sdf/SparseSdfClipmapElevationTileCache.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/VolumeStackSignedDistance.slang"
 
@@ -27,7 +28,8 @@ groupshared uint sharedColumnHalfWords[8][8];
 
 [numthreads(8, 8, 1)]
 [shader("compute")]
-void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThreadIdentifier : SV_GroupThreadID) {
+void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupIdentifier : SV_GroupID,
+                 uint3 groupThreadIdentifier : SV_GroupThreadID) {
     const uint dimensionX = bubbleUniforms.gridDimensionsAndReserved.x;
     const uint dimensionY = bubbleUniforms.gridDimensionsAndReserved.y;
     const uint dimensionZ = bubbleUniforms.gridDimensionsAndReserved.z;
@@ -36,6 +38,18 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
     const bool columnInBounds = (xIndex < dimensionX) && (zIndex < dimensionZ);
 
     const float spacingMeters = max(bubbleUniforms.originChartAndSpacingMeters.w, 0.1);
+    const float2 workgroupMinimumXZ =
+        float2(bubbleUniforms.originChartAndSpacingMeters.x + float(groupIdentifier.x * 8u) * spacingMeters,
+               bubbleUniforms.originChartAndSpacingMeters.z + float(groupIdentifier.y * 8u) * spacingMeters);
+    const float2 workgroupMaximumXZ = workgroupMinimumXZ + float2(7.0 * spacingMeters, 7.0 * spacingMeters);
+    const ClipmapElevationTileCacheHeader tileCacheHeader =
+        resolveClipmapElevationTileCacheHeader(gridUniforms, workgroupMinimumXZ, workgroupMaximumXZ, 6.5);
+    if (tileCacheHeader.valid) {
+        const uint linearLocalThreadIndex = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
+        populateClipmapElevationTileCache(columnContextClipmap, tileCacheHeader, linearLocalThreadIndex, 64u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     const float eastMeters = bubbleUniforms.originChartAndSpacingMeters.x + float(xIndex) * spacingMeters;
     const float southMeters = bubbleUniforms.originChartAndSpacingMeters.z + float(zIndex) * spacingMeters;
 
@@ -53,16 +67,18 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
         columnContext = sampleColumnContextCellWithFluidSupport(
             gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), fluidSupportElevationMeters,
             fluidPresenceWeight);
-        terrainGradientXZ = sampleColumnElevationGradientXZ(
-            gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x);
+        terrainGradientXZ = sampleTileCachedColumnElevationGradientXZ(
+            gridUniforms, columnContextClipmap, tileCacheHeader, float2(eastMeters, southMeters),
+            columnContext.elevationAndWater.x);
         const uint packedMetadata = columnContext.packedMetadata;
         recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, packedMetadata & 0x3FFu);
         stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
-        terraceStepProfile = sampleHorizontalTerraceStepProfile(
-            gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), recipe.pass3ArchAndPrecipitate.z);
-        cliffDistanceStencil = sampleColumnCliffDistanceStencil(
-            gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x,
-            max(columnContext.elevationAndWater.w, 0.0));
+        terraceStepProfile = sampleTileCachedHorizontalTerraceStepProfile(
+            gridUniforms, columnContextClipmap, tileCacheHeader, float2(eastMeters, southMeters),
+            recipe.pass3ArchAndPrecipitate.z);
+        cliffDistanceStencil = sampleTileCachedColumnCliffDistanceStencil(
+            gridUniforms, columnContextClipmap, tileCacheHeader, float2(eastMeters, southMeters),
+            columnContext.elevationAndWater.x, max(columnContext.elevationAndWater.w, 0.0));
         const uint columnFlags = (packedMetadata >> 24u) & sparseSdfColumnFlagsBitMask;
         const bool isSolidifiedFluidSurface =
             ((columnFlags & (sparseSdfColumnFlagConsolidatedSeaIce | sparseSdfColumnFlagMoltenPlate)) != 0u);

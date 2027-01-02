@@ -2,6 +2,7 @@
 // Uses [numthreads(9, 9, 1)] looping vertically ly = 0..8 so ColumnContextClipmap, stack recipe, and 16-horizon
 // stratigraphy are sampled ONCE per (lx, lz) column (9x memory bandwidth reduction). ALWAYS bound with cycle = false!
 #include "sparse-sdf/SparseSdfCliffDistanceEnvelope.slang"
+#include "sparse-sdf/SparseSdfClipmapElevationTileCache.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/VolumeStackSignedDistance.slang"
 
@@ -53,23 +54,35 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
 
     const float voxelSizeMeters = brickEdgeMeters * 0.125;
     const float3 brickOriginChartMeters = float3(job.brickOriginAndRing.xyz) * brickEdgeMeters;
+    const float2 workgroupMinimumXZ = brickOriginChartMeters.xz;
+    const float2 workgroupMaximumXZ = brickOriginChartMeters.xz + float2(brickEdgeMeters, brickEdgeMeters);
+    const ClipmapElevationTileCacheHeader tileCacheHeader =
+        resolveClipmapElevationTileCacheHeader(gridUniforms, workgroupMinimumXZ, workgroupMaximumXZ, 6.5);
+    if (tileCacheHeader.valid) {
+        const uint linearLocalThreadIndex = groupThreadIdentifier.y * 9u + groupThreadIdentifier.x;
+        populateClipmapElevationTileCache(columnContextClipmap, tileCacheHeader, linearLocalThreadIndex, 81u);
+    }
+    GroupMemoryBarrierWithGroupSync();
+
     const float eastMeters = brickOriginChartMeters.x + float(groupThreadIdentifier.x) * voxelSizeMeters;
     const float southMeters = brickOriginChartMeters.z + float(groupThreadIdentifier.y) * voxelSizeMeters;
 
     // Sample column context, elevation gradient, recipe, and conserved stratigraphy ONCE per (lx, lz) column.
     const GpuColumnContextCell columnContext =
         sampleColumnContextCell(gridUniforms, columnContextClipmap, float2(eastMeters, southMeters));
-    const float2 terrainGradientXZ = sampleColumnElevationGradientXZ(
-        gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x);
+    const float2 terrainGradientXZ = sampleTileCachedColumnElevationGradientXZ(
+        gridUniforms, columnContextClipmap, tileCacheHeader, float2(eastMeters, southMeters),
+        columnContext.elevationAndWater.x);
     const uint packedMetadata = columnContext.packedMetadata;
     const uint recipeIndex = packedMetadata & 0x3FFu;
     const uint stratigraphyIndex = (packedMetadata >> 10u) & 0x3FFu;
     const GpuGeologicalStackRecipe recipe = loadGeologicalStackRecipeFromBuffer(stackRecipes, recipeIndex);
-    const float4 terraceStepProfile = sampleHorizontalTerraceStepProfile(
-        gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), recipe.pass3ArchAndPrecipitate.z);
-    const ColumnCliffDistanceStencil cliffDistanceStencil = sampleColumnCliffDistanceStencil(
-        gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x,
-        max(columnContext.elevationAndWater.w, 0.0));
+    const float4 terraceStepProfile = sampleTileCachedHorizontalTerraceStepProfile(
+        gridUniforms, columnContextClipmap, tileCacheHeader, float2(eastMeters, southMeters),
+        recipe.pass3ArchAndPrecipitate.z);
+    const ColumnCliffDistanceStencil cliffDistanceStencil = sampleTileCachedColumnCliffDistanceStencil(
+        gridUniforms, columnContextClipmap, tileCacheHeader, float2(eastMeters, southMeters),
+        columnContext.elevationAndWater.x, max(columnContext.elevationAndWater.w, 0.0));
 
     const uint slotIndex = job.atlasSlotAndFlags.x;
     const uint slotX = slotIndex % sparseSdfAtlasBricksX;

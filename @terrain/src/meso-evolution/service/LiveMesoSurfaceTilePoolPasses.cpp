@@ -1,4 +1,4 @@
-// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (419 lines; single owner for
+// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (431 lines; single owner for
 // LiveMesoSurfaceTilePool GPU command encoding and generation-checked SDL_QueryGPUFence harvest): 128x128 seed upload,
 // GPU Catmull-Rom upsample, 11-operator MesoSurfaceEvolutionPipeline bake, 2048x2048 / 1024x1024 / 64x64 slot
 // finalization, clipmap apply, and 3-slot non-blocking DMA ring harvest (0.00 ms main-thread fence wait).
@@ -18,6 +18,9 @@ bool LiveMesoSurfaceTilePool::uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* co
                                                         const PlanetaryMesoSeedGrid& seedGrid,
                                                         const MesoEvolutionRecipe& recipe) {
     if (commandBuffer == nullptr || slotIndex >= liveMesoTileSlotCount || !planetaryResourcesAllocated_) {
+        return false;
+    }
+    if (!ensureBakeScratchTexturesAllocated()) {
         return false;
     }
 
@@ -110,9 +113,9 @@ bool LiveMesoSurfaceTilePool::uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* co
     }
     const MesoEvolutionOutputs evolved = evolutionPipeline_.outputs();
 
-    // 4. Finalize slot layer: remove +12,000 m bias into 2048x2048 elevationMetersArray[slot], write pure Meso delta
-    //    (evolved - upsampledSeed) into elevationDeltaMetersArray[slot], 2x2 box-filter water & 3 physical masks into
-    //    1024x1024 arrays[slot], and write 64x64 delta/height envelope for async CPU readback.
+    // 4. Finalize slot layer: write pure Meso delta (evolved - upsampledSeed) into 2048x2048
+    //    elevationDeltaMetersArray[slot], 2x2 box-filter water & 3 physical masks into 1024x1024 arrays[slot], and
+    //    write 64x64 delta/height envelope for async CPU readback.
     const std::array<SDL_GPUTextureSamplerBinding, 6U> finalizeSamplers{{
         {.texture = evolved.elevationMetersTexture, .sampler = nearestClampSampler_},
         {.texture = evolved.waterSurfaceElevationTexture, .sampler = nearestClampSampler_},
@@ -121,8 +124,7 @@ bool LiveMesoSurfaceTilePool::uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* co
         {.texture = evolved.tertiaryPhysicalMasksTexture, .sampler = nearestClampSampler_},
         {.texture = upsampledSeedElevationTexture_, .sampler = nearestClampSampler_},
     }};
-    const std::array<SDL_GPUStorageTextureReadWriteBinding, 6U> finalizeTextureTargets{{
-        {.texture = elevationMetersArray_, .mip_level = 0U, .layer = slotIndex, .cycle = false},
+    const std::array<SDL_GPUStorageTextureReadWriteBinding, 5U> finalizeTextureTargets{{
         {.texture = elevationDeltaMetersArray_, .mip_level = 0U, .layer = slotIndex, .cycle = false},
         {.texture = waterSurfaceElevationArray_, .mip_level = 0U, .layer = slotIndex, .cycle = false},
         {.texture = primaryPhysicalMasksArray_, .mip_level = 0U, .layer = slotIndex, .cycle = false},
@@ -266,7 +268,17 @@ void LiveMesoSurfaceTilePool::finishSubmission(bool wasSubmitted) noexcept {
         if (anyRolledBack) {
             refreshUniforms();
         }
+        if (bakeScratchTexturesAllocated_ && pendingTileCount_ == 0U) {
+            releaseIdleBakeScratchTextures();
+        }
         return;
+    }
+
+    // All compute passes using the transient 2048x2048/512x512 bake scratch textures have already been submitted (and
+    // finalized into persistent tile pool arrays + 64x64 readback buffers); release transient scratch immediately once
+    // no progressive burst tiles remain so SDL_GPU frees the 292 MiB heap upon GPU completion with 0.00 ms CPU stall.
+    if (bakeScratchTexturesAllocated_ && pendingTileCount_ == 0U) {
+        releaseIdleBakeScratchTextures();
     }
 
     std::uint32_t pendingCount = 0U;

@@ -1,4 +1,4 @@
-// Cohesive unified 9-ring toroidal 2D ColumnContextClipmap bilinear sampler (357 lines) with 8-cell C^1 cross-ring
+// Cohesive unified 9-ring toroidal 2D ColumnContextClipmap bilinear sampler (363 lines) with 8-cell C^1 cross-ring
 // boundary blending, slim field-by-field loads, shared Band A<->B macro-normal/curvature sampling, and terrace step
 // profile lookup shared across Band A/B/C, collision bubble, fluid, and surfels.
 #pragma once
@@ -326,6 +326,21 @@ void sampleSharedMacroTerrainNormalAndCurvatureChart(SparseSdfGridUniforms grid,
                               -1.5, 1.5);
 }
 
+float4 buildHorizontalTerraceStepProfileFromCardinals(float eastElevationMeters, float westElevationMeters,
+                                                      float southElevationMeters, float northElevationMeters,
+                                                      float probeRadiusMeters) {
+    const float downhillRecessedElevationMeters = polynomialSmoothMin(
+        polynomialSmoothMin(eastElevationMeters, westElevationMeters, 0.35),
+        polynomialSmoothMin(southElevationMeters, northElevationMeters, 0.35), 0.35);
+    const float uphillRimElevationMeters = polynomialSmoothMax(
+        polynomialSmoothMax(eastElevationMeters, westElevationMeters, 0.35),
+        polynomialSmoothMax(southElevationMeters, northElevationMeters, 0.35), 0.35);
+    const float broadSlopeGradient =
+        length(float2(eastElevationMeters - westElevationMeters, southElevationMeters - northElevationMeters)) *
+        (0.5 / probeRadiusMeters);
+    return float4(downhillRecessedElevationMeters, uphillRimElevationMeters, 0.0, max(broadSlopeGradient, 1.0e-3));
+}
+
 // Samples rotation-invariant fixed-radius 4-cardinal terrace step extrema ONCE per (x, z) column for independent 3D
 // undercut terrace ledges (returns float4(0) immediately on non-terrace recipes with zero extra clipmap reads).
 // Fixed-radius smooth min/max strictly preserves |grad| <= max(|grad h|) everywhere with zero direction-vector stretch.
@@ -343,14 +358,6 @@ float4 sampleHorizontalTerraceStepProfile(SparseSdfGridUniforms grid, ColumnCont
         sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ + float2(0.0, probeRadiusMeters)).x;
     const float northElevationMeters =
         sampleColumnElevationAndSlope(grid, clipmapBuffer, chartXZ - float2(0.0, probeRadiusMeters)).x;
-    const float downhillRecessedElevationMeters = polynomialSmoothMin(
-        polynomialSmoothMin(eastElevationMeters, westElevationMeters, 0.35),
-        polynomialSmoothMin(southElevationMeters, northElevationMeters, 0.35), 0.35);
-    const float uphillRimElevationMeters = polynomialSmoothMax(
-        polynomialSmoothMax(eastElevationMeters, westElevationMeters, 0.35),
-        polynomialSmoothMax(southElevationMeters, northElevationMeters, 0.35), 0.35);
-    const float broadSlopeGradient =
-        length(float2(eastElevationMeters - westElevationMeters, southElevationMeters - northElevationMeters)) *
-        (0.5 / probeRadiusMeters);
-    return float4(downhillRecessedElevationMeters, uphillRimElevationMeters, 0.0, max(broadSlopeGradient, 1.0e-3));
+    return buildHorizontalTerraceStepProfileFromCardinals(
+        eastElevationMeters, westElevationMeters, southElevationMeters, northElevationMeters, probeRadiusMeters);
 }

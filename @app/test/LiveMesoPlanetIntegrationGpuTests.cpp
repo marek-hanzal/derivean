@@ -365,12 +365,13 @@ using namespace terrain::meso_evolution;
         return false;
     }
 
-    // Read back exact 2048x2048 R32_FLOAT layers for SW (-1, 0) and SE (0, 0) along the shared East=0 border and verify
-    // continuous cross-tile heights across the 512 m Hermite blend zone!
+    // Read back exact 2048x2048 R16_FLOAT elevation-delta layers for SW (-1, 0) and SE (0, 0) along the shared
+    // East=0 border and verify BOTH strict seam-added kink (< 0.01 m, isolating pure cross-tile blend error from
+    // single-tile bilinear caprock curvature) AND total bounded curvature (< 0.08 m)!
     const std::uint32_t layerWest = bindings.uniforms.quadrantLayerIndices.z; // SW (-1, 0)
     const std::uint32_t layerEast = bindings.uniforms.quadrantLayerIndices.w; // SE (0, 0)
     constexpr std::uint32_t dim = liveMesoElevationDimension;
-    constexpr std::uint32_t layerBytes = dim * dim * static_cast<std::uint32_t>(sizeof(float));
+    constexpr std::uint32_t layerBytes = dim * dim * static_cast<std::uint32_t>(sizeof(std::uint16_t));
     const SDL_GPUTransferBufferCreateInfo downloadInfo{
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
         .size = layerBytes * 2U,
@@ -391,8 +392,8 @@ using namespace terrain::meso_evolution;
         pool.shutdown();
         return false;
     }
-    const SDL_GPUTextureRegion srcWest{bindings.elevationMetersArray, 0U, layerWest, 0U, 0U, 0U, dim, dim, 1U};
-    const SDL_GPUTextureRegion srcEast{bindings.elevationMetersArray, 0U, layerEast, 0U, 0U, 0U, dim, dim, 1U};
+    const SDL_GPUTextureRegion srcWest{bindings.elevationDeltaMetersArray, 0U, layerWest, 0U, 0U, 0U, dim, dim, 1U};
+    const SDL_GPUTextureRegion srcEast{bindings.elevationDeltaMetersArray, 0U, layerEast, 0U, 0U, 0U, dim, dim, 1U};
     const SDL_GPUTextureTransferInfo dstWest{downloadBuffer, 0U, dim, dim};
     const SDL_GPUTextureTransferInfo dstEast{downloadBuffer, layerBytes, dim, dim};
     SDL_DownloadFromGPUTexture(copyPass, &srcWest, &dstWest);
@@ -404,16 +405,18 @@ using namespace terrain::meso_evolution;
         SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
     }
 
-    const auto* mappedFloats =
-        static_cast<const float*>(SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer, false));
-    bool allFinite = (mappedFloats != nullptr);
+    const auto* mappedHalves = static_cast<const std::uint16_t*>(
+        SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer, false));
+    bool allFinite = (mappedHalves != nullptr);
     double maxCrossBlendedJumpMeters = 0.0;
+    double maxSeamAddedKinkMeters = 0.0;
     double meanHaloAgreementMeters = 0.0;
     std::uint32_t sampleCount = 0U;
-    if (mappedFloats != nullptr) {
-        const float* westHeights = mappedFloats;
-        const float* eastHeights = mappedFloats + static_cast<std::size_t>(dim) * dim;
-        auto sampleBilinear = [](const float* grid, double normalizedEast, double normalizedSouth) noexcept -> double {
+    if (mappedHalves != nullptr) {
+        const std::uint16_t* westHeights = mappedHalves;
+        const std::uint16_t* eastHeights = mappedHalves + static_cast<std::size_t>(dim) * dim;
+        auto sampleBilinear = [](const std::uint16_t* grid, double normalizedEast,
+                                 double normalizedSouth) noexcept -> double {
             const double cx = std::clamp(normalizedEast, 0.0, 1.0) * static_cast<double>(dim - 1U);
             const double cy = std::clamp(normalizedSouth, 0.0, 1.0) * static_cast<double>(dim - 1U);
             const auto x0 = static_cast<std::uint32_t>(std::floor(cx));
@@ -422,18 +425,21 @@ using namespace terrain::meso_evolution;
             const std::uint32_t y1 = std::min(y0 + 1U, dim - 1U);
             const double fx = cx - static_cast<double>(x0);
             const double fy = cy - static_cast<double>(y0);
-            const double v00 = static_cast<double>(grid[y0 * dim + x0]);
-            const double v10 = static_cast<double>(grid[y0 * dim + x1]);
-            const double v01 = static_cast<double>(grid[y1 * dim + x0]);
-            const double v11 = static_cast<double>(grid[y1 * dim + x1]);
+            const double v00 = static_cast<double>(engine::surfaceExplorer::decodeBinary16ToFloat(grid[y0 * dim + x0]));
+            const double v10 = static_cast<double>(engine::surfaceExplorer::decodeBinary16ToFloat(grid[y0 * dim + x1]));
+            const double v01 = static_cast<double>(engine::surfaceExplorer::decodeBinary16ToFloat(grid[y1 * dim + x0]));
+            const double v11 = static_cast<double>(engine::surfaceExplorer::decodeBinary16ToFloat(grid[y1 * dim + x1]));
             return (v00 * (1.0 - fx) + v10 * fx) * (1.0 - fy) + (v01 * (1.0 - fx) + v11 * fx) * fy;
         };
-        auto evaluateBlended = [&](double eastMeters, double southMeters) noexcept -> double {
-            const double uWest = (eastMeters - (-5000.0)) / liveMesoTileTotalSpanMeters + 0.5;
-            const double uEast = (eastMeters - 5000.0) / liveMesoTileTotalSpanMeters + 0.5;
+        auto sampleSingleTile = [&](const std::uint16_t* grid, double tileCenterEastMeters, double eastMeters,
+                                    double southMeters) noexcept -> double {
+            const double u = (eastMeters - tileCenterEastMeters) / liveMesoTileTotalSpanMeters + 0.5;
             const double v = (southMeters - 5000.0) / liveMesoTileTotalSpanMeters + 0.5;
-            const double hWest = sampleBilinear(westHeights, uWest, v);
-            const double hEast = sampleBilinear(eastHeights, uEast, v);
+            return sampleBilinear(grid, u, v);
+        };
+        auto evaluateBlended = [&](double eastMeters, double southMeters) noexcept -> double {
+            const double hWest = sampleSingleTile(westHeights, -5000.0, eastMeters, southMeters);
+            const double hEast = sampleSingleTile(eastHeights, 5000.0, eastMeters, southMeters);
             const double t = std::clamp((eastMeters + 256.0) / 512.0, 0.0, 1.0);
             const double smooth = t * t * (3.0 - 2.0 * t);
             return hWest * (1.0 - smooth) + hEast * smooth;
@@ -441,21 +447,28 @@ using namespace terrain::meso_evolution;
 
         for (int southStep = 1000; southStep <= 9000; southStep += 100) {
             const double southMeters = static_cast<double>(southStep);
+            const double hLeftNeighbor = evaluateBlended(-1.5, southMeters);
             const double hLeft = evaluateBlended(-0.5, southMeters);
             const double hRight = evaluateBlended(0.5, southMeters);
-            if (!std::isfinite(hLeft) || !std::isfinite(hRight)) {
+            if (!std::isfinite(hLeftNeighbor) || !std::isfinite(hLeft) || !std::isfinite(hRight)) {
                 allFinite = false;
             }
-            // Compare adjacent 1 m step straddling exact East=0 border after C^1 Hermite cross-blend.
-            const double hLeftNeighbor = evaluateBlended(-1.5, southMeters);
-            const double slopeExtrapolated = hLeft + (hLeft - hLeftNeighbor);
-            maxCrossBlendedJumpMeters = std::max(maxCrossBlendedJumpMeters, std::abs(hRight - slopeExtrapolated));
+            // Compare adjacent 1 m second difference straddling exact East=0 border after C^1 Hermite cross-blend and
+            // subtract the mean single-tile bilinear texel-knot curvature to isolate pure seam-added discontinuity.
+            const double blendedSecondDifference = hRight - 2.0 * hLeft + hLeftNeighbor;
+            const double westSecondDifference = sampleSingleTile(westHeights, -5000.0, 0.5, southMeters) -
+                                                2.0 * sampleSingleTile(westHeights, -5000.0, -0.5, southMeters) +
+                                                sampleSingleTile(westHeights, -5000.0, -1.5, southMeters);
+            const double eastSecondDifference = sampleSingleTile(eastHeights, 5000.0, 0.5, southMeters) -
+                                                2.0 * sampleSingleTile(eastHeights, 5000.0, -0.5, southMeters) +
+                                                sampleSingleTile(eastHeights, 5000.0, -1.5, southMeters);
+            const double singleTileMeanSecondDifference = 0.5 * (westSecondDifference + eastSecondDifference);
+            maxCrossBlendedJumpMeters = std::max(maxCrossBlendedJumpMeters, std::abs(blendedSecondDifference));
+            maxSeamAddedKinkMeters =
+                std::max(maxSeamAddedKinkMeters, std::abs(blendedSecondDifference - singleTileMeanSecondDifference));
 
-            const double uWest0 = 5000.0 / liveMesoTileTotalSpanMeters + 0.5;
-            const double uEast0 = -5000.0 / liveMesoTileTotalSpanMeters + 0.5;
-            const double v0 = (southMeters - 5000.0) / liveMesoTileTotalSpanMeters + 0.5;
-            meanHaloAgreementMeters +=
-                std::abs(sampleBilinear(westHeights, uWest0, v0) - sampleBilinear(eastHeights, uEast0, v0));
+            meanHaloAgreementMeters += std::abs(sampleSingleTile(westHeights, -5000.0, 0.0, southMeters) -
+                                                sampleSingleTile(eastHeights, 5000.0, 0.0, southMeters));
             ++sampleCount;
         }
         SDL_UnmapGPUTransferBuffer(graphicsDevice.deviceHandle(), downloadBuffer);
@@ -464,11 +477,11 @@ using namespace terrain::meso_evolution;
     pool.shutdown();
 
     meanHaloAgreementMeters /= static_cast<double>(std::max(sampleCount, 1U));
-    const bool passed = allFinite && maxCrossBlendedJumpMeters < 0.05;
-    std::printf(
-        "  [live-meso] gpu-tile-seam validTiles=%u finite=%d maxSeamJump=%.5fm rawHaloMeanDelta=%.3fm vram=%.1fMiB\n",
-        bindings.cachedValidTileCount, allFinite ? 1 : 0, maxCrossBlendedJumpMeters, meanHaloAgreementMeters,
-        static_cast<double>(bindings.allocatedGpuBytes) / (1024.0 * 1024.0));
+    const bool passed = allFinite && maxSeamAddedKinkMeters < 0.01 && maxCrossBlendedJumpMeters < 0.08;
+    std::printf("  [live-meso] gpu-tile-seam validTiles=%u finite=%d maxSeamKink=%.5fm maxTotalJump=%.5fm "
+                "rawHaloMeanDelta=%.3fm vram=%.1fMiB\n",
+                bindings.cachedValidTileCount, allFinite ? 1 : 0, maxSeamAddedKinkMeters, maxCrossBlendedJumpMeters,
+                meanHaloAgreementMeters, static_cast<double>(bindings.allocatedGpuBytes) / (1024.0 * 1024.0));
     return passed;
 }
 
@@ -511,9 +524,8 @@ using namespace terrain::meso_evolution;
     bool hasExactMesoDelta = renderer.liveMesoSurfaceTilePool().sampleGroundElevationDeltaMeters(
         walkExplorer.chartMeters.x, walkExplorer.chartMeters.y, exactMesoDeltaMeters);
     bool physicalMasksPopulatedAndFinite = false;
-    if (mesoBindings.active && mesoBindings.elevationMetersArray != nullptr &&
-        mesoBindings.elevationDeltaMetersArray != nullptr && mesoBindings.primaryPhysicalMasksArray != nullptr &&
-        mesoBindings.secondaryPhysicalMasksArray != nullptr) {
+    if (mesoBindings.active && mesoBindings.elevationDeltaMetersArray != nullptr &&
+        mesoBindings.primaryPhysicalMasksArray != nullptr && mesoBindings.secondaryPhysicalMasksArray != nullptr) {
         const std::uint32_t layerSE = mesoBindings.uniforms.quadrantLayerIndices.w;
         const double normalizedEast = (walkExplorer.chartMeters.x - 5000.0) / liveMesoTileTotalSpanMeters + 0.5;
         const double normalizedSouth = (walkExplorer.chartMeters.y - 5000.0) / liveMesoTileTotalSpanMeters + 0.5;
@@ -528,13 +540,12 @@ using namespace terrain::meso_evolution;
         const double fractionEast = continuousEast - static_cast<double>(elevationTexelX);
         const double fractionSouth = continuousSouth - static_cast<double>(elevationTexelY);
         constexpr std::uint32_t maskPatchSide = 16U;
-        constexpr std::uint32_t elevationPatchBytes = 4U * sizeof(float);
         constexpr std::uint32_t deltaPatchBytes = 4U * sizeof(std::uint16_t);
         constexpr std::uint32_t primaryPatchBytes = maskPatchSide * maskPatchSide * 4U;
         constexpr std::uint32_t secondaryPatchBytes = maskPatchSide * maskPatchSide * 8U;
         const SDL_GPUTransferBufferCreateInfo probeDownloadInfo{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-            .size = elevationPatchBytes + deltaPatchBytes + primaryPatchBytes + secondaryPatchBytes,
+            .size = deltaPatchBytes + primaryPatchBytes + secondaryPatchBytes,
             .props = 0U,
         };
         if (SDL_GPUTransferBuffer* probeDownload =
@@ -543,16 +554,6 @@ using namespace terrain::meso_evolution;
             if (SDL_GPUCommandBuffer* probeCommand = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 probeCommand != nullptr) {
                 if (SDL_GPUCopyPass* probeCopy = SDL_BeginGPUCopyPass(probeCommand); probeCopy != nullptr) {
-                    const SDL_GPUTextureRegion elevRegion{mesoBindings.elevationMetersArray,
-                                                          0U,
-                                                          layerSE,
-                                                          elevationTexelX,
-                                                          elevationTexelY,
-                                                          0U,
-                                                          2U,
-                                                          2U,
-                                                          1U};
-                    const SDL_GPUTextureTransferInfo elevDest{probeDownload, 0U, 2U, 2U};
                     const SDL_GPUTextureRegion deltaRegion{mesoBindings.elevationDeltaMetersArray,
                                                            0U,
                                                            layerSE,
@@ -562,7 +563,7 @@ using namespace terrain::meso_evolution;
                                                            2U,
                                                            2U,
                                                            1U};
-                    const SDL_GPUTextureTransferInfo deltaDest{probeDownload, elevationPatchBytes, 2U, 2U};
+                    const SDL_GPUTextureTransferInfo deltaDest{probeDownload, 0U, 2U, 2U};
                     const SDL_GPUTextureRegion primaryRegion{mesoBindings.primaryPhysicalMasksArray,
                                                              0U,
                                                              layerSE,
@@ -572,8 +573,8 @@ using namespace terrain::meso_evolution;
                                                              maskPatchSide,
                                                              maskPatchSide,
                                                              1U};
-                    const SDL_GPUTextureTransferInfo primaryDest{probeDownload, elevationPatchBytes + deltaPatchBytes,
-                                                                 maskPatchSide, maskPatchSide};
+                    const SDL_GPUTextureTransferInfo primaryDest{probeDownload, deltaPatchBytes, maskPatchSide,
+                                                                 maskPatchSide};
                     const SDL_GPUTextureRegion secondaryRegion{mesoBindings.secondaryPhysicalMasksArray,
                                                                0U,
                                                                layerSE,
@@ -583,10 +584,8 @@ using namespace terrain::meso_evolution;
                                                                maskPatchSide,
                                                                maskPatchSide,
                                                                1U};
-                    const SDL_GPUTextureTransferInfo secondaryDest{
-                        probeDownload, elevationPatchBytes + deltaPatchBytes + primaryPatchBytes, maskPatchSide,
-                        maskPatchSide};
-                    SDL_DownloadFromGPUTexture(probeCopy, &elevRegion, &elevDest);
+                    const SDL_GPUTextureTransferInfo secondaryDest{probeDownload, deltaPatchBytes + primaryPatchBytes,
+                                                                   maskPatchSide, maskPatchSide};
                     SDL_DownloadFromGPUTexture(probeCopy, &deltaRegion, &deltaDest);
                     SDL_DownloadFromGPUTexture(probeCopy, &primaryRegion, &primaryDest);
                     SDL_DownloadFromGPUTexture(probeCopy, &secondaryRegion, &secondaryDest);
@@ -598,19 +597,8 @@ using namespace terrain::meso_evolution;
                         if (const auto* mappedBytes = static_cast<const std::byte*>(
                                 SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), probeDownload, false));
                             mappedBytes != nullptr) {
-                            std::array<float, 4U> corners{};
-                            std::memcpy(corners.data(), mappedBytes, sizeof(corners));
-                            const double northRow = static_cast<double>(corners[0U]) * (1.0 - fractionEast) +
-                                                    static_cast<double>(corners[1U]) * fractionEast;
-                            const double southRow = static_cast<double>(corners[2U]) * (1.0 - fractionEast) +
-                                                    static_cast<double>(corners[3U]) * fractionEast;
-                            const double exactSample = northRow * (1.0 - fractionSouth) + southRow * fractionSouth;
-                            if (std::isfinite(exactSample)) {
-                                exactMesoElevationMeters = exactSample;
-                                hasExactMesoElevation = true;
-                            }
                             std::array<std::uint16_t, 4U> deltaHalf{};
-                            std::memcpy(deltaHalf.data(), mappedBytes + elevationPatchBytes, sizeof(deltaHalf));
+                            std::memcpy(deltaHalf.data(), mappedBytes, sizeof(deltaHalf));
                             const double deltaNorth =
                                 static_cast<double>(engine::surfaceExplorer::decodeBinary16ToFloat(deltaHalf[0U])) *
                                     (1.0 - fractionEast) +
@@ -626,10 +614,10 @@ using namespace terrain::meso_evolution;
                                 exactMesoDeltaMeters = exactDelta;
                                 hasExactMesoDelta = true;
                             }
-                            const auto* primaryRgba = reinterpret_cast<const std::uint8_t*>(
-                                mappedBytes + elevationPatchBytes + deltaPatchBytes);
+                            const auto* primaryRgba =
+                                reinterpret_cast<const std::uint8_t*>(mappedBytes + deltaPatchBytes);
                             const auto* secondaryHalf = reinterpret_cast<const std::uint16_t*>(
-                                mappedBytes + elevationPatchBytes + deltaPatchBytes + primaryPatchBytes);
+                                mappedBytes + deltaPatchBytes + primaryPatchBytes);
                             bool nonZeroMask = false;
                             bool allMaskFinite = true;
                             for (std::uint32_t i = 0U; i < maskPatchSide * maskPatchSide * 4U; ++i) {

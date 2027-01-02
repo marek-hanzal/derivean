@@ -29,7 +29,7 @@ struct MesoEvolutionOutputs {
     [[nodiscard]] bool isValid() const noexcept {
         return elevationMetersTexture != nullptr && waterSurfaceElevationTexture != nullptr &&
                primaryPhysicalMasksTexture != nullptr && secondaryPhysicalMasksTexture != nullptr &&
-               tertiaryPhysicalMasksTexture != nullptr && legacyMacroMasksTexture != nullptr && gridDimension > 0U;
+               tertiaryPhysicalMasksTexture != nullptr && gridDimension > 0U;
     }
 };
 
