@@ -124,6 +124,7 @@ void PlanetControl::synchronizeLiveSeismicState(const engine::planetRun::Snapsho
 
 PlanetControl::Result PlanetControl::advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot,
                                                                     double deltaSeconds,
+                                                                    double playerImpulseDeltaSeconds,
                                                                     bool& seismicTerrainChangedOut) {
     seismicTerrainChangedOut = false;
     auto& surface = surfaceSession_.surface;
@@ -136,7 +137,8 @@ PlanetControl::Result PlanetControl::advanceLiveSeismicStateForStep(const engine
     const auto couplingTarget = makeSurfaceCouplingTarget(surfaceSession_, surfaceFlow_);
     auto stepped = advanceGuardedLiveSeismicStep(
         run_, *liveHazards_.liveSeismicSystem, snapshot, computeEffectiveBolideTimestamp(snapshot), couplingTarget,
-        deltaSeconds, surface.localGravityMetersPerSecondSquared, surface.seismicCameraDisplacementChartMeters);
+        deltaSeconds, surface.localGravityMetersPerSecondSquared, surface.seismicCameraDisplacementChartMeters,
+        playerImpulseDeltaSeconds);
     if (!stepped) {
         return std::unexpected(std::move(stepped.error()));
     }

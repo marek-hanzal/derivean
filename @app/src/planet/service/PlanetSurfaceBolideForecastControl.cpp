@@ -115,6 +115,8 @@ PlanetControl::Result PlanetControl::finalizePendingWatchBolide(const UpcomingBo
         return landingResult;
     }
 
+    surface.dayNightTimeScalePreset = engine::liveSurfaceTime::DayNightTimeScalePreset::RealTime;
+    surface.resumedDayNightTimeScalePreset = engine::liveSurfaceTime::DayNightTimeScalePreset::RealTime;
     surface.liveTimePlaying = true;
 
     const auto status = read();

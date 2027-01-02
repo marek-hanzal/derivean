@@ -4,6 +4,7 @@
 #include "surface-session/fn/AdvanceSurfaceTimeTransition.hpp"
 #include "surface-session/fn/BeginSurfaceTimeTransition.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -51,10 +52,16 @@ PlanetControl::Result PlanetControl::finalizePendingDayTimeJump(const engine::pl
         surfaceFlow_.store = std::make_unique<engine::surfaceFlowPatch::PersistentSurfaceFlowStore>();
     }
     // Preserve resident shallow-water waves, tsunami, emergent fissure melt, and accreted solid beds across Day-Time
-    // advances on the same geological epoch while rebasing session elapsed seconds to the carried sub-second remainder.
-    static_cast<void>(engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreForSnapshot(
-        *surfaceFlow_.store, snapshot, targetSubSecondRemainder));
+    // advances on the same geological epoch while rebasing astronomical clocks to the carried sub-second remainder
+    // and keeping localSurfacePhysicsElapsedSeconds monotonically aligned with the flow store.
+    const auto synchronizationResult = engine::surfaceFlowPatch::synchronizePersistentSurfaceFlowStoreForSnapshot(
+        *surfaceFlow_.store, snapshot, targetSubSecondRemainder);
     surface.localElapsedSeconds = targetSubSecondRemainder;
+    surface.localSurfacePhysicsElapsedSeconds =
+        synchronizationResult ==
+                engine::surfaceFlowPatch::PersistentSurfaceFlowSessionSynchronizationResult::ResetForGeologicalEpoch
+            ? 0.0
+            : std::max(0.0, surfaceFlow_.store->sessionElapsedSeconds);
     surface.seismicCameraDisplacementChartMeters = {0.0, 0.0, 0.0};
     synchronizeSurfaceWithSnapshot(snapshot);
     refreshSurfaceSelection(snapshot);

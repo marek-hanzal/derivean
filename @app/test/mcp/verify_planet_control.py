@@ -309,7 +309,43 @@ def verify_surface_landing_unlock_contract(client, previous_run):
 
     entered = client.call("game_enter_surface", {"flying": False, "yawRadians": 0.5, "pitchRadians": -0.1})
     assert entered["surface"]["active"] is True and entered["surface"]["flying"] is False, entered["surface"]
+    assert entered["surface"]["dayNightTimeScalePreset"] == "30x", entered["surface"]
+    assert entered["surface"]["dayNightTimeScaleMultiplier"] == 30, entered["surface"]
+    assert entered["surface"]["liveTimePlaying"] is True, entered["surface"]
     assert entered["surface"]["streamedChunkCount"] > 50, entered["surface"]
+    sun_before = entered["surface"]["sunDirectionUnit"]
+    timelapse = client.call(
+        "game_move_surface",
+        {"dayNightTimeScalePreset": "600x", "liveWallClockStepSeconds": 10.0},
+    )
+    assert timelapse["surface"]["dayNightTimeScalePreset"] == "600x", timelapse["surface"]
+    assert timelapse["surface"]["dayNightTimeScaleMultiplier"] == 600, timelapse["surface"]
+    assert abs(timelapse["surface"]["localElapsedSeconds"] - 6000.0) < 1.0e-6, timelapse["surface"]
+    assert abs(timelapse["surface"]["localSurfacePhysicsElapsedSeconds"] - 10.0) < 1.0e-6, timelapse["surface"]
+    sun_after = timelapse["surface"]["sunDirectionUnit"]
+    sun_dot = max(-1.0, min(1.0, sum(a * b for a, b in zip(sun_before, sun_after))))
+    assert math.degrees(math.acos(sun_dot)) > 20.0, (sun_before, sun_after)
+    paused_surface = client.call(
+        "game_move_surface",
+        {"dayNightTimeScalePreset": "paused", "liveWallClockStepSeconds": 5.0},
+    )
+    assert paused_surface["surface"]["liveTimePlaying"] is False, paused_surface["surface"]
+    assert abs(paused_surface["surface"]["localElapsedSeconds"] - 6000.0) < 1.0e-6, paused_surface["surface"]
+    # Save while paused at +6000 s astronomical (remembered 600x preset), reload, and verify Day-Night clock,
+    # fresh local physics clock (0.0 s), paused state, Sun direction, and remembered 600x resume preset survive!
+    client.call("game_save_planet", {"slot": "day-night-roundtrip"})
+    client.call("game_load_planet", {"slot": "day-night-roundtrip"})
+    reloaded_state = client.call("game_get_state")
+    assert reloaded_state["surface"]["active"] is True, reloaded_state["surface"]
+    assert reloaded_state["surface"]["liveTimePlaying"] is False, reloaded_state["surface"]
+    assert reloaded_state["surface"]["dayNightTimeScalePreset"] == "paused", reloaded_state["surface"]
+    assert abs(reloaded_state["surface"]["localElapsedSeconds"] - 6000.0) < 1.0e-6, reloaded_state["surface"]
+    assert abs(reloaded_state["surface"]["localSurfacePhysicsElapsedSeconds"]) < 1.0e-6, reloaded_state["surface"]
+    sun_reloaded = reloaded_state["surface"]["sunDirectionUnit"]
+    assert all(abs(a - b) < 1.0e-6 for a, b in zip(sun_after, sun_reloaded)), (sun_after, sun_reloaded)
+    resumed_surface = client.call("game_move_surface", {"liveTimePlaying": True})
+    assert resumed_surface["surface"]["dayNightTimeScalePreset"] == "600x", resumed_surface["surface"]
+    client.call("game_move_surface", {"dayNightTimeScalePreset": "30x"})
     inspected = client.call("game_inspect_surface_point", {"showOverlay": True})
     assert inspected["hit"] is True and inspected["overlayVisible"] is True, inspected
     assert "locationAndMesh" in inspected and "geologyAndMeso" in inspected, inspected

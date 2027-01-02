@@ -1,5 +1,6 @@
 #pragma once
 
+#include "live-surface-time/constant/DayNightTimeScaleConstants.hpp"
 #include "planet-persistence/schema/SurfaceEditDeltaRecord.hpp"
 #include "planet-view/schema/View.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -24,6 +25,8 @@ struct PlayerSessionState {
     double surfaceCruiseMetersPerSecond = surfaceExplorer::flightMetersPerSecond;
     double surfaceLocalElapsedSeconds = 0.0;
     bool surfaceLiveTimePlaying = true;
+    std::uint32_t surfaceDayNightTimeScalePreset =
+        static_cast<std::uint32_t>(liveSurfaceTime::defaultDayNightTimeScalePreset);
     std::uint32_t surfaceFlashlightMode = 0U;
     std::vector<SurfaceEditDeltaRecord> liveSurfaceEditDeltas{};
 };

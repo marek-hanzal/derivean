@@ -1,7 +1,8 @@
-// Cohesive application-layer PlanetControl facade (314 lines): owns PlanetRun plus viewport, map-cache, surface,
+// Cohesive application-layer PlanetControl facade (322 lines): owns PlanetRun plus viewport, map-cache, surface,
 // flow, hazard, storage, and presentation states behind one synchronized command boundary.
 #pragma once
 
+#include "live-surface-time/schema/DayNightTimeScalePreset.hpp"
 #include "planet-run/schema/SurfaceLandingAvailability.hpp"
 #include "planet-run/service/PlanetRun.hpp"
 #include "planet-storage/schema/DiscoveredPlanetArchive.hpp"
@@ -148,8 +149,11 @@ class PlanetControl final {
     [[nodiscard]] Result cycleSurfaceFlashlightMode();
     [[nodiscard]] Result setSurfaceLiveTimePlaying(bool playing);
     [[nodiscard]] Result toggleSurfaceLiveTime();
+    [[nodiscard]] Result setSurfaceDayNightTimeScalePreset(engine::liveSurfaceTime::DayNightTimeScalePreset preset);
+    [[nodiscard]] Result stepSurfaceDayNightTimeScalePreset(int deltaSteps);
     [[nodiscard]] Result setSurfaceTemporalAntialiasingEnabled(bool enabled);
     [[nodiscard]] Result stepSurfaceLiveTime(double deltaSeconds);
+    [[nodiscard]] Result stepSurfaceWallClockLiveTime(double wallClockDeltaSeconds);
     [[nodiscard]] Result stepSurfaceDayTimeJumpPreset(int deltaSteps);
     [[nodiscard]] Result requestJumpSurfaceDayTime();
     [[nodiscard]] Result jumpSurfaceDayTime();
@@ -290,11 +294,15 @@ class PlanetControl final {
         const engine::planetRun::Snapshot& snapshot) const noexcept;
     void refreshUpcomingBolideForecast(const engine::planetRun::Snapshot& snapshot, std::uint64_t configurationSeed);
     void synchronizeLiveBolideState(const engine::planetRun::Snapshot& snapshot);
+    [[nodiscard]] Result advanceSurfaceLiveTimeInternal(double astronomicalDeltaSeconds,
+                                                        double localSurfacePhysicsDeltaSeconds,
+                                                        double playerPhysicsDeltaSeconds);
     [[nodiscard]] Result advanceLiveBolideStateForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
                                                        bool& craterExcavatedOut);
     void synchronizeLiveSeismicState(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] Result advanceLiveSeismicStateForStep(const engine::planetRun::Snapshot& snapshot,
-                                                        double deltaSeconds, bool& seismicTerrainChangedOut);
+                                                        double deltaSeconds, double playerImpulseDeltaSeconds,
+                                                        bool& seismicTerrainChangedOut);
     void advanceLiveStratifiedDaytimeForStep(const engine::planetRun::Snapshot& snapshot, double deltaSeconds,
                                              bool& stratifiedTerrainChangedOut);
     void refreshSurfaceDynamicBolidePresentation(const engine::planetRun::Snapshot& snapshot);

@@ -1,3 +1,5 @@
+// Cohesive localized neighborhood surface-flow domain coordinator (254 lines): acquires/catches up canonical 3x3
+// domains, attaches wet Moore neighbors onto dry tiles, and steps synchronized wet domains with exact tidal alignment.
 #include "surface-flow-patch/fn/LocalizedNeighborhoodSurfaceFlowDomains.hpp"
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
@@ -135,10 +137,35 @@ std::expected<LocalSurfaceFlowPatch*, std::string> selectDryTileNeighborhoodSurf
     return &store.tiles.at(selectedKey).patch;
 }
 
+simulation::time::SimulationClock resolveSynchronizedSubstepAstronomicalClock(
+    const simulation::time::SimulationClock& tileLastClock,
+    const simulation::time::SimulationClock& canonicalBoundaryAstronomicalClock, double canonicalDeltaSeconds,
+    double nominalAstronomicalClockScale, double& effectiveAstronomicalClockScaleOut) noexcept {
+    effectiveAstronomicalClockScaleOut = nominalAstronomicalClockScale;
+    if (!(canonicalDeltaSeconds > 0.0)) {
+        return tileLastClock;
+    }
+    const double spanSeconds =
+        simulation::time::computeSimulationClockDifferenceSeconds(canonicalBoundaryAstronomicalClock, tileLastClock);
+    if (nominalAstronomicalClockScale == 1.0 && std::isfinite(spanSeconds) &&
+        std::abs(spanSeconds - canonicalDeltaSeconds) <= 1.0e-9) {
+        return tileLastClock;
+    }
+    const double maximumContinuousSpanSeconds =
+        std::max(canonicalDeltaSeconds * nominalAstronomicalClockScale, canonicalDeltaSeconds * 600.0) + 1.0;
+    if (std::isfinite(spanSeconds) && spanSeconds > 0.0 && spanSeconds <= maximumContinuousSpanSeconds) {
+        effectiveAstronomicalClockScaleOut = spanSeconds / canonicalDeltaSeconds;
+        return tileLastClock;
+    }
+    return simulation::time::advanceSimulationClock(canonicalBoundaryAstronomicalClock,
+                                                    -canonicalDeltaSeconds * nominalAstronomicalClockScale);
+}
+
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocalizedNeighborhoodWetSurfaceFlowDomains(
     PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch,
     std::span<std::vector<LocalSurfaceFlowPatch*>> wetDomainGroups, std::uint64_t targetSubsteps,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, const simulation::time::SimulationClock* astronomicalBoundaryClockOverride,
+    double astronomicalClockScale) {
     const std::uint64_t currentSubsteps = wetDomainGroups.front().front()->completedCanonicalSubsteps;
     if (targetSubsteps <= currentSubsteps) {
         return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
@@ -151,9 +178,15 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     std::uint32_t totalIterations = 0U;
     const std::uint64_t accessStamp = ++store.nextAccessSequence;
     for (auto& domainGroup : wetDomainGroups) {
-        const simulation::time::SimulationClock domainStartClock = domainGroup.front()->lastSimulationClock;
-        auto stepped =
-            stepCoupledSurfaceFlowTiles(store, domainGroup, domainStartClock, canonicalDeltaSeconds, workQueue, false);
+        double effectiveClockScale = astronomicalClockScale;
+        const simulation::time::SimulationClock domainStartClock =
+            astronomicalBoundaryClockOverride != nullptr
+                ? resolveSynchronizedSubstepAstronomicalClock(domainGroup.front()->lastSimulationClock,
+                                                              *astronomicalBoundaryClockOverride, canonicalDeltaSeconds,
+                                                              astronomicalClockScale, effectiveClockScale)
+                : domainGroup.front()->lastSimulationClock;
+        auto stepped = stepCoupledSurfaceFlowTiles(store, domainGroup, domainStartClock, canonicalDeltaSeconds,
+                                                   workQueue, false, {}, effectiveClockScale);
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }

@@ -36,7 +36,7 @@ bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& st
 // geological epoch jump occurs (Deep-Time step or >= 1 kyr elapsed).
 PersistentSurfaceFlowSessionSynchronizationResult synchronizePersistentSurfaceFlowStoreForSnapshot(
     PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
-    double rebasedSessionElapsedSeconds = 0.0);
+    double rebasedAstronomicalClockOffsetSeconds = 0.0);
 
 // Returns true when moving to currentDirectionUnit warrants switching to a different world-space tile.
 [[nodiscard]] bool shouldSwitchPersistentSurfaceFlowTile(const PersistentSurfaceFlowStore& store,
@@ -50,10 +50,14 @@ PersistentSurfaceFlowSessionSynchronizationResult synchronizePersistentSurfaceFl
     double currentSessionElapsedSeconds, bool forceCanonicalSelection = false, core::WorkQueue* workQueue = nullptr);
 
 // Advances the currently active tile by deltaSeconds and updates store.sessionElapsedSeconds identically.
+// Optional astronomicalClockScale accelerates the astronomical tidal/solar forcing clock independently of local
+// CFL-bounded hydrodynamic substeps (1.0 preserves exact 1:1 coupling). When synchronizeAstronomicalClock is true,
+// tile tidal clocks track startClock continuously across speed switches (including 30x/600x -> 1x) and tile catch-up.
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string>
 stepActivePersistentSurfaceFlowTile(PersistentSurfaceFlowStore& store,
                                     const simulation::time::SimulationClock& startClock, double deltaSeconds,
-                                    core::WorkQueue* workQueue = nullptr);
+                                    core::WorkQueue* workQueue = nullptr, double astronomicalClockScale = 1.0,
+                                    bool synchronizeAstronomicalClock = false);
 
 // Returns a pointer to the currently active tile, or nullptr if none is active.
 [[nodiscard]] LocalSurfaceFlowPatch* activePersistentSurfaceFlowTile(PersistentSurfaceFlowStore& store) noexcept;

@@ -143,6 +143,13 @@
             <div id="sightTop"></div><div id="sightBottom"></div>
         </div>
         <div id="planetaryClockBar"><div id="planetaryClockPill" class="number"></div></div>
+        <div id="surfaceTimeScaleControls" class="line">
+            <button id="surfaceTimeScale_paused" class="quiet">Pause</button>
+            <button id="surfaceTimeScale_1x" class="quiet number">1×</button>
+            <button id="surfaceTimeScale_30x" class="quiet number chosen">30×</button>
+            <button id="surfaceTimeScale_120x" class="quiet number">120×</button>
+            <button id="surfaceTimeScale_600x" class="quiet number">600×</button>
+        </div>
         <div id="bolideCountdownPill" class="number"></div>
         <div id="localTerrainStatus" class="number"></div>
         <div id="shortcutStrip">P Flat Map · R Reset · +/- Zoom · V Vectors · I Inspector · Esc Menu</div>
@@ -337,6 +344,7 @@
             <div class="split"><div>Flashlight (4 modes)</div><span>F</span></div>
             <div class="split"><div>Surface Inspector (Click to pick)</div><span>I</span></div>
             <div class="split"><div>Pause / resume live time</div><span>P</span></div>
+            <div class="split"><div>Day-Night speed (Pause, 1×–600×)</div><span>0–4 / − =</span></div>
             <div class="split"><div>Time jump step (1m–6h)</div><span>,  .</span></div>
             <div class="split"><div>Jump Day Time by step</div><span>T</span></div>
             <div class="split"><div>In-game map ↔ 3D play</div><span>Tab</span></div>

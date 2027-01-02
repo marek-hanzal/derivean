@@ -29,6 +29,6 @@ namespace derivean::engine::surfaceFlowPatch {
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupledSurfaceFlowTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue = nullptr,
-    bool externalInputsAlreadyChecked = false, std::stop_token cancellation = {});
+    bool externalInputsAlreadyChecked = false, std::stop_token cancellation = {}, double astronomicalClockScale = 1.0);
 
 } // namespace derivean::engine::surfaceFlowPatch

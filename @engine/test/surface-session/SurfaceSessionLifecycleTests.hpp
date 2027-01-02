@@ -27,6 +27,7 @@ namespace detail {
 [[nodiscard]] bool verifyTwoThreadRunControllerHazardStress();
 [[nodiscard]] bool verifyNonBlockingAsynchronousTimeTransitionsAndUtilityQueue();
 [[nodiscard]] bool verifySurfaceFlowCancellationAndMesoscaleFilterContract();
+[[nodiscard]] bool verifyDayNightTimeScaleDecouplingAndReplay();
 
 } // namespace detail
 

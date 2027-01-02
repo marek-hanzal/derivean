@@ -1,7 +1,8 @@
-// Cohesive 3D surface input router (295 lines): owns pointer lock, mouse look, wheel cruise speed, aim-teleport,
-// Surface Inspector click-to-pick and clipboard actions, and surface keyboard movement controls for DiagnosticHud.
+// Cohesive 3D surface input router (334 lines): owns pointer lock, mouse look, wheel cruise speed, aim-teleport,
+// Surface Inspector click-to-pick and clipboard actions, and surface keyboard movement and time-scale controls.
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
+#include "live-surface-time/schema/DayNightTimeScalePreset.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
 #include "surface-inspection/fn/FormatSurfacePointInspectionReport.hpp"
@@ -186,12 +187,50 @@ void DiagnosticHud::handleSurfaceKeyboard(const SDL_KeyboardEvent& event) {
     if ((event.mod & SDL_KMOD_CTRL) != 0U && !isFlightContinuousAdjustKey) {
         return;
     }
-    switch (key) {
+    const SDL_Keycode shortcut = event.scancode == SDL_SCANCODE_0        ? SDLK_0
+                                 : event.scancode == SDL_SCANCODE_1      ? SDLK_1
+                                 : event.scancode == SDL_SCANCODE_2      ? SDLK_2
+                                 : event.scancode == SDL_SCANCODE_3      ? SDLK_3
+                                 : event.scancode == SDL_SCANCODE_4      ? SDLK_4
+                                 : event.scancode == SDL_SCANCODE_MINUS  ? SDLK_MINUS
+                                 : event.scancode == SDL_SCANCODE_EQUALS ? SDLK_EQUALS
+                                                                         : key;
+    using engine::liveSurfaceTime::DayNightTimeScalePreset;
+    switch (shortcut) {
     case SDLK_F:
         reportIfFailed(planet_->cycleSurfaceFlashlightMode());
         break;
     case SDLK_P:
         reportIfFailed(planet_->toggleSurfaceLiveTime());
+        break;
+    case SDLK_0:
+    case SDLK_KP_0:
+        reportIfFailed(planet_->setSurfaceDayNightTimeScalePreset(DayNightTimeScalePreset::Paused));
+        break;
+    case SDLK_1:
+    case SDLK_KP_1:
+        reportIfFailed(planet_->setSurfaceDayNightTimeScalePreset(DayNightTimeScalePreset::RealTime));
+        break;
+    case SDLK_2:
+    case SDLK_KP_2:
+        reportIfFailed(planet_->setSurfaceDayNightTimeScalePreset(DayNightTimeScalePreset::DefaultAccelerated));
+        break;
+    case SDLK_3:
+    case SDLK_KP_3:
+        reportIfFailed(planet_->setSurfaceDayNightTimeScalePreset(DayNightTimeScalePreset::Fast));
+        break;
+    case SDLK_4:
+    case SDLK_KP_4:
+        reportIfFailed(planet_->setSurfaceDayNightTimeScalePreset(DayNightTimeScalePreset::TimeLapse));
+        break;
+    case SDLK_MINUS:
+    case SDLK_KP_MINUS:
+        reportIfFailed(planet_->stepSurfaceDayNightTimeScalePreset(-1));
+        break;
+    case SDLK_EQUALS:
+    case SDLK_PLUS:
+    case SDLK_KP_PLUS:
+        reportIfFailed(planet_->stepSurfaceDayNightTimeScalePreset(1));
         break;
     case SDLK_COMMA:
         reportIfFailed(planet_->stepSurfaceDayTimeJumpPreset(-1));

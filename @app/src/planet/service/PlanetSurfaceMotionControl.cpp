@@ -1,3 +1,4 @@
+#include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -131,17 +132,47 @@ PlanetControl::Result PlanetControl::cycleSurfaceFlashlightMode() {
     return setSurfaceFlashlightMode(render::world::nextSurfaceFlashlightMode(surfaceSession_.surface.flashlightMode));
 }
 
+PlanetControl::Result PlanetControl::setSurfaceDayNightTimeScalePreset(
+    engine::liveSurfaceTime::DayNightTimeScalePreset preset) {
+    auto& surface = surfaceSession_.surface;
+    if (!surface.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    const auto clampedPreset = engine::liveSurfaceTime::clampDayNightTimeScalePreset(preset);
+    const bool playing = engine::liveSurfaceTime::isDayNightTimeScalePlaying(clampedPreset);
+    const auto nextResumedPreset =
+        playing
+            ? clampedPreset
+            : engine::liveSurfaceTime::resolveResumedDayNightTimeScalePreset(surface.resumedDayNightTimeScalePreset);
+    if (surface.dayNightTimeScalePreset != clampedPreset || surface.liveTimePlaying != playing ||
+        surface.resumedDayNightTimeScalePreset != nextResumedPreset) {
+        surface.dayNightTimeScalePreset = clampedPreset;
+        surface.liveTimePlaying = playing;
+        surface.resumedDayNightTimeScalePreset = nextResumedPreset;
+        surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
+        invalidatePreparedFrame();
+    }
+    return {};
+}
+
+PlanetControl::Result PlanetControl::stepSurfaceDayNightTimeScalePreset(int deltaSteps) {
+    auto& surface = surfaceSession_.surface;
+    if (!surface.active) {
+        return std::unexpected("Not in 3D surface mode.");
+    }
+    return setSurfaceDayNightTimeScalePreset(
+        engine::liveSurfaceTime::stepDayNightTimeScalePreset(surface.dayNightTimeScalePreset, deltaSteps));
+}
+
 PlanetControl::Result PlanetControl::setSurfaceLiveTimePlaying(bool playing) {
     auto& surface = surfaceSession_.surface;
     if (!surface.active) {
         return std::unexpected("Not in 3D surface mode.");
     }
-    if (surface.liveTimePlaying != playing) {
-        surface.liveTimePlaying = playing;
-        surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-        invalidatePreparedFrame();
-    }
-    return {};
+    const auto targetPreset =
+        playing ? engine::liveSurfaceTime::resolveResumedDayNightTimeScalePreset(surface.resumedDayNightTimeScalePreset)
+                : engine::liveSurfaceTime::DayNightTimeScalePreset::Paused;
+    return setSurfaceDayNightTimeScalePreset(targetPreset);
 }
 
 PlanetControl::Result PlanetControl::toggleSurfaceLiveTime() {

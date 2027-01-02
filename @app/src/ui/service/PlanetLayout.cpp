@@ -71,6 +71,7 @@ void DiagnosticHud::updateLayout() {
     const bool showNavigation = visibility.globeAvailable && visibility.interactive && !hideChromeForSurface;
     const bool showPlanetaryClock = inThreeDimensionalSurface && visibility.globeAvailable && !visibility.setupVisible;
     show(document, "planetaryClockBar", showPlanetaryClock);
+    show(document, "surfaceTimeScaleControls", showPlanetaryClock);
     const float stageWidthLogical = static_cast<float>(viewport.w) / displayDensityScale_;
     show(document, "performanceOverlay", visibility.performanceOverlayVisible);
     element(document, "performanceOverlay")

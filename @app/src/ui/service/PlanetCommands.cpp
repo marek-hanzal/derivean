@@ -1,3 +1,4 @@
+#include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "ui/planet/fn/Elements.hpp"
@@ -210,6 +211,12 @@ void DiagnosticHud::activate(const std::string& action) {
     } else if (action == "nextVectorOverlay") {
         outcome = planet_->cycleVectorOverlay();
         refreshMapOverlays();
+    } else if (action.starts_with("surfaceTimeScale_")) {
+        if (const auto preset =
+                engine::liveSurfaceTime::parseDayNightTimeScalePreset(std::string_view{action}.substr(17U));
+            preset) {
+            outcome = planet_->setSurfaceDayNightTimeScalePreset(*preset);
+        }
     } else if (action.starts_with("inspectorVector_")) {
         if (const auto vectorOverlay = findPlanetVectorOverlayByKey(std::string_view{action}.substr(16U));
             vectorOverlay) {

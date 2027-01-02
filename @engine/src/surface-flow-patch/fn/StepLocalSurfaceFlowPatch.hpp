@@ -29,6 +29,6 @@ void computeLocalSurfaceFlowSubstepSchedule(double deltaSeconds, int& substepCou
     LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock, double deltaSeconds,
     simulation::surfaceFlow::SurfaceFlowWorkspace* externalWorkspace = nullptr, core::WorkQueue* workQueue = nullptr,
     simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer = nullptr, std::uint64_t explicitPatchRevision = 0U,
-    bool publishSnapshot = true, std::stop_token cancellation = {});
+    bool publishSnapshot = true, std::stop_token cancellation = {}, double astronomicalClockScale = 1.0);
 
 } // namespace derivean::engine::surfaceFlowPatch

@@ -1,6 +1,7 @@
 #include "mcp/fn/ListMcpTools.hpp"
 
 #include "camera/fn/OrbitalGlobeConstants.hpp"
+#include "live-surface-time/constant/DayNightTimeScaleConstants.hpp"
 #include "planet-run/constant/InitialPointCount.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
@@ -155,6 +156,11 @@ json definitions() {
 
     const json unitAxis{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
     const json flashlightMode{{"type", "string"}, {"enum", {"off", "pocket", "searchlight", "flood"}}};
+    json dayNightTimeScalePresets = json::array();
+    for (const auto& descriptor : engine::liveSurfaceTime::dayNightTimeScaleDescriptors) {
+        dayNightTimeScalePresets.push_back(descriptor.identifier);
+    }
+    const json dayNightTimeScalePreset{{"type", "string"}, {"enum", std::move(dayNightTimeScalePresets)}};
     add("game_enter_surface",
         "Land in 3D surface mode at the selected Voronoi site, specified direction/coordinates, or camera center. "
         "Available on Deep Time planets once generation completes at 4.568 Gyr.",
@@ -166,6 +172,7 @@ json definitions() {
          {"yawRadians", number},
          {"pitchRadians", number},
          {"flashlightMode", flashlightMode},
+         {"dayNightTimeScalePreset", dayNightTimeScalePreset},
          {"temporalAntialiasingEnabled", boolean}},
         true);
     add("game_leave_surface", "Return from 3D surface mode cleanly to the orbital globe.");
@@ -192,7 +199,9 @@ json definitions() {
          {"flashlightMode", flashlightMode},
          {"temporalAntialiasingEnabled", boolean},
          {"liveTimePlaying", boolean},
+         {"dayNightTimeScalePreset", dayNightTimeScalePreset},
          {"liveTimeStepSeconds", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 120}}},
+         {"liveWallClockStepSeconds", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 120}}},
          {"watchUpcomingBolide", boolean}},
         true);
     add("game_inspect_surface_point",

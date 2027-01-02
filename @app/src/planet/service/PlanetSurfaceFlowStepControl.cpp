@@ -1,3 +1,4 @@
+#include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet/fn/BuildSurfacePlayerMarker.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -85,6 +86,33 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     if (hasPendingSurfaceTimeTransition()) {
         return {};
     }
+    return advanceSurfaceLiveTimeInternal(deltaSeconds, deltaSeconds, std::min(deltaSeconds, 0.05));
+}
+
+PlanetControl::Result PlanetControl::stepSurfaceWallClockLiveTime(double wallClockDeltaSeconds) {
+    auto& surface = surfaceSession_.surface;
+    if (!surface.active || surface.mapOverlayOpen) {
+        return std::unexpected("Not in active 3D surface mode.");
+    }
+    if (!std::isfinite(wallClockDeltaSeconds) || !(wallClockDeltaSeconds > 0.0)) {
+        return std::unexpected("Live surface wall-clock duration must be finite and positive.");
+    }
+    if (hasPendingSurfaceTimeTransition()) {
+        return {};
+    }
+    const auto schedule = engine::liveSurfaceTime::computeLiveSurfaceWallClockStepSchedule(
+        wallClockDeltaSeconds, surface.dayNightTimeScalePreset);
+    if (!schedule.advancesWorldTime) {
+        return {};
+    }
+    return advanceSurfaceLiveTimeInternal(schedule.astronomicalDeltaSeconds, schedule.localSurfacePhysicsDeltaSeconds,
+                                          schedule.playerPhysicsDeltaSeconds);
+}
+
+PlanetControl::Result PlanetControl::advanceSurfaceLiveTimeInternal(double astronomicalDeltaSeconds,
+                                                                    double localSurfacePhysicsDeltaSeconds,
+                                                                    double playerPhysicsDeltaSeconds) {
+    auto& surface = surfaceSession_.surface;
     const auto status = read();
     if (!status.snapshot) {
         return std::unexpected("No planet available.");
@@ -96,23 +124,28 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     }
     const auto startClock = simulation::time::advanceSimulationClock(
         snapshot.sample->time.elapsedSeconds.toSimulationClock(), surface.localElapsedSeconds);
+    const double astronomicalClockScale =
+        (localSurfacePhysicsDeltaSeconds > 0.0) ? (astronomicalDeltaSeconds / localSurfacePhysicsDeltaSeconds) : 1.0;
 
     surfaceFlow_.lastStepMilliseconds = 0.0;
     surfaceSession_.lastSurfaceCollisionMilliseconds = 0.0;
     const bool motionSteppedAlready = std::exchange(surfaceSession_.motionSteppedSinceLiveStep, false);
     bool needsStationaryAdvance = false;
     if (!surfaceFlow_.store) {
-        surface.localElapsedSeconds += deltaSeconds;
+        surface.localElapsedSeconds += astronomicalDeltaSeconds;
+        surface.localSurfacePhysicsElapsedSeconds += localSurfacePhysicsDeltaSeconds;
     } else {
         const auto flowStart = std::chrono::steady_clock::now();
-        auto stepped = stepActivePersistentSurfaceFlowTile(*surfaceFlow_.store, startClock, deltaSeconds,
-                                                           ensureInteractiveWorkQueue());
+        auto stepped =
+            stepActivePersistentSurfaceFlowTile(*surfaceFlow_.store, startClock, localSurfacePhysicsDeltaSeconds,
+                                                ensureInteractiveWorkQueue(), astronomicalClockScale, true);
         surfaceFlow_.lastStepMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - flowStart).count();
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }
-        surface.localElapsedSeconds += deltaSeconds;
+        surface.localElapsedSeconds += astronomicalDeltaSeconds;
+        surface.localSurfacePhysicsElapsedSeconds += localSurfacePhysicsDeltaSeconds;
         if (surfaceFlow_.catchUpWorker) {
             surfaceFlow_.catchUpWorker->updateLatestSessionElapsedSeconds(surfaceFlow_.store->sessionElapsedSeconds);
         }
@@ -130,17 +163,18 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
         }
     }
     bool bolideCraterExcavated = false;
-    if (auto bolideStepped = advanceLiveBolideStateForStep(snapshot, deltaSeconds, bolideCraterExcavated);
+    if (auto bolideStepped = advanceLiveBolideStateForStep(snapshot, astronomicalDeltaSeconds, bolideCraterExcavated);
         !bolideStepped) {
         return bolideStepped;
     }
     bool seismicTerrainChanged = false;
-    if (auto seismicStepped = advanceLiveSeismicStateForStep(snapshot, deltaSeconds, seismicTerrainChanged);
+    if (auto seismicStepped = advanceLiveSeismicStateForStep(snapshot, astronomicalDeltaSeconds,
+                                                             playerPhysicsDeltaSeconds, seismicTerrainChanged);
         !seismicStepped) {
         return seismicStepped;
     }
     bool stratifiedTerrainChanged = false;
-    advanceLiveStratifiedDaytimeForStep(snapshot, deltaSeconds, stratifiedTerrainChanged);
+    advanceLiveStratifiedDaytimeForStep(snapshot, localSurfacePhysicsDeltaSeconds, stratifiedTerrainChanged);
     const bool postMotionHazardMutation =
         !surface.explorer.flying && (bolideCraterExcavated || seismicTerrainChanged || stratifiedTerrainChanged);
     if (bolideCraterExcavated || seismicTerrainChanged || stratifiedTerrainChanged) {
@@ -151,7 +185,7 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
         if (!surfaceSession_.surfaceCollision) {
             surfaceSession_.surfaceCollision = std::make_unique<SurfacePlayerCollision>();
         }
-        const double collisionStepSeconds = motionSteppedAlready ? 1.0e-4 : std::min(deltaSeconds, 0.05);
+        const double collisionStepSeconds = motionSteppedAlready ? 1.0e-4 : std::min(playerPhysicsDeltaSeconds, 0.05);
         const auto collisionStart = std::chrono::steady_clock::now();
         advanceSurfaceExplorer(*surfaceSession_.surfaceCollision, surface.explorer, SurfaceMotion{}, radiusMeters,
                                surface.localGravityMetersPerSecondSquared, maximumSurfaceAltitudeMeters,

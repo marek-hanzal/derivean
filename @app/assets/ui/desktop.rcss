@@ -395,6 +395,16 @@ button.bolideWatchButton.inactive {
     background-color: #0b1118c8; border: 1dp #33435188;
     border-radius: 6dp; color: #e6edf2; pointer-events: none;
 }
+#surfaceTimeScaleControls {
+    position: absolute; top: 10dp; right: 12dp; gap: 3dp; z-index: 2;
+    pointer-events: none;
+}
+#surfaceTimeScaleControls button {
+    pointer-events: auto; height: 24dp; line-height: 22dp; padding: 0 7dp; font-size: 11.5dp;
+    background-color: #0b1118c8; border: 1dp #2a3a4788; color: #b7c8d6;
+}
+#surfaceTimeScaleControls button:hover { background-color: #243340; border-color: #4a6375; color: #ffffff; }
+#surfaceTimeScaleControls button.chosen { background-color: #193734e8; border-color: #4a9388; color: #9ff0dd; }
 #performanceOverlay {
     position: absolute; left: 12dp; top: 10dp; z-index: 7;
     padding: 5dp 9dp;
@@ -654,6 +664,8 @@ button.archiveRow.chosen, button.checkpointRow.chosen {
 .narrow #bolidePopover { width: 240dp; padding: 8dp; }
 .narrow #planetaryClockBar { top: 8dp; }
 .narrow #planetaryClockPill { padding: 4dp 10dp; font-size: 11dp; }
+.narrow #surfaceTimeScaleControls { top: 8dp; right: 8dp; gap: 2dp; }
+.narrow #surfaceTimeScaleControls button { height: 22dp; line-height: 20dp; padding: 0 5dp; font-size: 10dp; }
 .narrow #performanceOverlay { left: 8dp; top: 8dp; padding: 4dp 7dp; font-size: 9.5dp; line-height: 13dp; }
 .narrow #performanceOverlay.belowTopChrome { top: 38dp; }
 .narrow #bolideCountdownPill { top: 40dp; margin-left: -165dp; width: 330dp; font-size: 11dp; padding: 4dp 8dp; }
@@ -696,6 +708,7 @@ button.archiveRow.chosen, button.checkpointRow.chosen {
 .compact #surfaceLandingControls { top: 8dp; }
 .compact #surfaceLandingControls.stackedBelowNavigation { top: 36dp; }
 .compact #planetaryClockBar { top: 6dp; }
+.compact #surfaceTimeScaleControls { top: 6dp; }
 .compact #performanceOverlay { top: 6dp; }
 .compact #performanceOverlay.belowTopChrome { top: 36dp; }
 .compact #home { padding: 10dp 0 12dp; }

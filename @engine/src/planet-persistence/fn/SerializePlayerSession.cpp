@@ -99,6 +99,7 @@ std::expected<void, std::string> savePlayerSession(const std::filesystem::path& 
     writer.writeScalar(sessionState.surfaceCruiseMetersPerSecond);
     writer.writeScalar(sessionState.surfaceLocalElapsedSeconds);
     writer.writeBoolean(sessionState.surfaceLiveTimePlaying);
+    writer.writeScalar(sessionState.surfaceDayNightTimeScalePreset);
     writer.writeScalar(sessionState.surfaceFlashlightMode);
 
     writer.writeScalar<std::uint64_t>(static_cast<std::uint64_t>(sessionState.liveSurfaceEditDeltas.size()));
@@ -221,7 +222,9 @@ std::expected<PlayerSessionState, std::string> loadPlayerSession(
         return std::unexpected(std::move(status.error()));
     }
     std::uint64_t editDeltaCount = 0U;
-    if (auto status = detail::applyAllFields(readScalar, session.surfaceFlashlightMode, editDeltaCount); !status) {
+    if (auto status = detail::applyAllFields(readScalar, session.surfaceDayNightTimeScalePreset,
+                                             session.surfaceFlashlightMode, editDeltaCount);
+        !status) {
         return std::unexpected(std::move(status.error()));
     }
     if (editDeltaCount > maximumPlayerSessionEditDeltaCount) {

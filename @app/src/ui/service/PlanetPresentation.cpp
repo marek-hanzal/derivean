@@ -1,7 +1,8 @@
-// Cohesive desktop planet-presentation sync unit (281 lines): updates 3D surface status bar, timeline, landing
+// Cohesive desktop planet-presentation sync unit (290 lines): updates 3D surface status bar, timeline, landing
 // controls, inspector, and visibility/overlay synchronization from immutable PlanetFrame snapshots.
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
+#include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -103,13 +104,21 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     const std::size_t activeTileCount =
         planet_ != nullptr ? planet_->surfaceVisibleChunkCount() : frame.surface.activeTerrainTileCount;
     const std::string chunkText = std::format("{} tiles", activeTileCount);
-    const std::string liveClockText = frame.surface.liveTimePlaying
-                                          ? (frame.surface.localElapsedSeconds >= 0.5
-                                                 ? std::format("LIVE +{:.0f}s", frame.surface.localElapsedSeconds)
-                                                 : std::string{"LIVE"})
-                                          : std::string{"PAUSED"};
+    const std::string_view speedShortLabel =
+        engine::liveSurfaceTime::dayNightTimeScaleShortLabel(frame.surface.dayNightTimeScalePreset);
+    const std::string liveClockText =
+        frame.surface.liveTimePlaying
+            ? (frame.surface.localElapsedSeconds >= 0.5
+                   ? std::format("LIVE {} +{:.0f}s", speedShortLabel, frame.surface.localElapsedSeconds)
+                   : std::format("LIVE {}", speedShortLabel))
+            : std::string{"PAUSED"};
     const std::string liveSegment =
         std::format("{} · T +{}", liveClockText, surfaceDayTimeJumpLabel(frame.surface.dayTimeJumpPresetIndex));
+    for (const auto& descriptor : engine::liveSurfaceTime::dayNightTimeScaleDescriptors) {
+        const std::string buttonIdentifier = std::format("surfaceTimeScale_{}", descriptor.identifier);
+        element(document, buttonIdentifier)
+            .SetClass("chosen", frame.surface.dayNightTimeScalePreset == descriptor.preset);
+    }
 
     const double feetElevationMeters = engine::surfaceExplorer::hasActiveAbsoluteFlightElevation(explorer)
                                            ? explorer.absoluteFlightElevationMeters

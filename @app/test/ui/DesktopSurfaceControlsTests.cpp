@@ -1,7 +1,10 @@
-// Cohesive 3D surface controls and in-game map test (566 lines): Deep Time 3D landing lock + Sandbox unlock,
+// Cohesive 3D surface controls and in-game map test (670 lines): Deep Time 3D landing lock + Sandbox unlock,
 // double-click & button landing, compact HUD altitude and planet-center radial distance telemetry, flight/look
-// controls, Day-Time jump controls, 2:1 map teleport, Archive Browser modal guards, and Home/Help overlays.
+// controls, Day-Night speed presets decoupled from 1:1 player motion, Day-Time jump controls, 2:1 map teleport,
+// Archive Browser modal guards, and Home/Help overlays.
 #include "camera/fn/OrbitalGlobeConstants.hpp"
+#include "desktop/fn/StepDesktopSurfaceMotion.hpp"
+#include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -166,23 +169,86 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
             std::string::npos) {
         return fail("O unexpectedly changed HUD status or showed WATER OFF in 3D surface.");
     }
-    // P toggles Live Day-Time playback (LIVE <-> PAUSED) cleanly in 3D surface mode.
-    if (!scene.planet.surfaceState().liveTimePlaying) {
-        return fail("Expected Live Day-Time enabled by default when entering 3D surface.");
+    // P toggles Live Day-Time playback (LIVE 30x <-> PAUSED) cleanly in 3D surface mode, and 0-4 / - = / HUD chips
+    // switch Day-Night speed presets (Pause, 1x, 30x default, 120x, 600x) decoupled from 1:1 player physics.
+    using engine::liveSurfaceTime::DayNightTimeScalePreset;
+    if (!scene.planet.surfaceState().liveTimePlaying ||
+        scene.planet.surfaceState().dayNightTimeScalePreset != DayNightTimeScalePreset::DefaultAccelerated) {
+        return fail("Expected Live Day-Time enabled at 30x default when entering 3D surface.");
+    }
+    const auto clockPillBounds = readElementBoundsLogical(desktop, "planetaryClockPill");
+    const auto timeScaleBarBounds = readElementBoundsLogical(desktop, "surfaceTimeScaleControls");
+    if (!desktop.document()->GetElementById("surfaceTimeScaleControls")->IsVisible(true) ||
+        !desktop.document()->GetElementById("surfaceTimeScale_30x")->IsClassSet("chosen") ||
+        timeScaleBarBounds.left < clockPillBounds.left + clockPillBounds.width + 2.0f) {
+        return fail("Top-right #surfaceTimeScaleControls missing, wrong default highlight, or overlapping clock pill.");
     }
     sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
     sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
-    if (scene.planet.surfaceState().liveTimePlaying || !drawTestFrame(graphics, desktop, scene) ||
-        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("PAUSED") == std::string::npos) {
+    if (scene.planet.surfaceState().liveTimePlaying ||
+        scene.planet.surfaceState().dayNightTimeScalePreset != DayNightTimeScalePreset::Paused ||
+        !drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("PAUSED") == std::string::npos ||
+        !desktop.document()->GetElementById("surfaceTimeScale_paused")->IsClassSet("chosen")) {
         return fail("P did not pause Live Day-Time and display PAUSED in HUD.");
     }
     sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
     sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
-    if (!scene.planet.surfaceState().liveTimePlaying || !drawTestFrame(graphics, desktop, scene) ||
-        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("LIVE") == std::string::npos ||
+    if (!scene.planet.surfaceState().liveTimePlaying ||
+        scene.planet.surfaceState().dayNightTimeScalePreset != DayNightTimeScalePreset::DefaultAccelerated ||
+        !drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("LIVE 30×") == std::string::npos ||
         desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("T +15m") == std::string::npos) {
-        return fail("Second P did not resume Live Day-Time and display LIVE · T +15m in HUD.");
+        return fail("Second P did not resume Live Day-Time at 30x and display LIVE 30x · T +15m in HUD.");
     }
+    // 4a. Direct keys 0-4 (verified via physical scancodes for Czech/non-US layouts) and - / = step speeds;
+    //     P remembers the chosen playing preset (120x) across pause/resume; clicking HUD chip sets 600x.
+    sendKeyDown(desktop, SDLK_UNKNOWN, SDL_KMOD_NONE, SDL_SCANCODE_3);
+    sendKeyUp(desktop, SDLK_UNKNOWN, SDL_SCANCODE_3);
+    if (scene.planet.surfaceState().dayNightTimeScalePreset != DayNightTimeScalePreset::Fast) {
+        return fail("Physical key 3 scancode did not switch Day-Night speed to 120x.");
+    }
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
+    sendKeyDown(desktop, SDLK_P, SDL_KMOD_NONE, SDL_SCANCODE_P);
+    sendKeyUp(desktop, SDLK_P, SDL_SCANCODE_P);
+    if (scene.planet.surfaceState().dayNightTimeScalePreset != DayNightTimeScalePreset::Fast) {
+        return fail("P pause/resume cycle failed to restore remembered 120x Day-Night preset.");
+    }
+    sendKeyDown(desktop, SDLK_MINUS, SDL_KMOD_NONE, SDL_SCANCODE_MINUS);
+    sendKeyUp(desktop, SDLK_MINUS, SDL_SCANCODE_MINUS);
+    sendKeyDown(desktop, SDLK_MINUS, SDL_KMOD_NONE, SDL_SCANCODE_MINUS);
+    sendKeyUp(desktop, SDLK_MINUS, SDL_SCANCODE_MINUS);
+    if (scene.planet.surfaceState().dayNightTimeScalePreset != DayNightTimeScalePreset::RealTime) {
+        return fail("Minus key did not step Day-Night speed down from 120x -> 30x -> 1x.");
+    }
+    sendKeyDown(desktop, SDLK_EQUALS, SDL_KMOD_NONE, SDL_SCANCODE_EQUALS);
+    sendKeyUp(desktop, SDLK_EQUALS, SDL_SCANCODE_EQUALS);
+    sendKeyDown(desktop, SDLK_EQUALS, SDL_KMOD_NONE, SDL_SCANCODE_EQUALS);
+    sendKeyUp(desktop, SDLK_EQUALS, SDL_SCANCODE_EQUALS);
+    sendKeyDown(desktop, SDLK_EQUALS, SDL_KMOD_NONE, SDL_SCANCODE_EQUALS);
+    sendKeyUp(desktop, SDLK_EQUALS, SDL_SCANCODE_EQUALS);
+    if (scene.planet.surfaceState().dayNightTimeScalePreset != DayNightTimeScalePreset::TimeLapse ||
+        !drawTestFrame(graphics, desktop, scene) ||
+        desktop.document()->GetElementById("localTerrainStatus")->GetInnerRML().find("LIVE 600×") ==
+            std::string::npos ||
+        !desktop.document()->GetElementById("surfaceTimeScale_600x")->IsClassSet("chosen")) {
+        return fail("Equals key did not step Day-Night speed up to 600x time-lapse.");
+    }
+    // Click #surfaceTimeScale_30x button when pointer is unlocked and verify button activation works cleanly.
+    desktop.releaseSurfacePointerLock();
+    const auto thirtyTimesBounds = readElementBoundsLogical(desktop, "surfaceTimeScale_30x");
+    const float thirtyTimesX = thirtyTimesBounds.left + thirtyTimesBounds.width * 0.5f;
+    const float thirtyTimesY = thirtyTimesBounds.top + thirtyTimesBounds.height * 0.5f;
+    sendMouseMotion(desktop, thirtyTimesX, thirtyTimesY);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, thirtyTimesX, thirtyTimesY, 1U,
+                    500'000'000U);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, thirtyTimesX, thirtyTimesY, 1U, 520'000'000U);
+    if (scene.planet.surfaceState().dayNightTimeScalePreset != DayNightTimeScalePreset::DefaultAccelerated ||
+        !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Clicking #surfaceTimeScale_30x button failed to restore 30x default speed.");
+    }
+    desktop.acquireSurfacePointerLock(true);
     // 4b. , / . cycle 3D Day-Time jump presets [1m, 5m, 10m, 15m, 30m, 1h, 6h] with clamping; T auto-enters Day-Time
     //     and advances authoritative Day-Time by the selected jump (carrying localElapsedSeconds cleanly).
     for (const std::size_t expectedIndex : {2U, 1U, 0U, 0U}) {
@@ -334,6 +400,44 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     if (scene.planet.surfaceMapOverlayOpen() || !drawTestFrame(graphics, desktop, scene)) {
         return fail("Failed to return to 3D surface after Tab map T mode toggle.");
     }
+    // 4c. Step 0.05 s wall-clock via stepDesktopSurfaceMotion at 600x: astronomical time advances +30 s while local
+    //     physics advances +0.05 s; pausing with key 0 freezes astronomical and local surface time completely while
+    //     player WASD locomotion still steps 1:1 in real-time; top-right speed pill never overlaps #planetaryClockPill.
+    sendKeyDown(desktop, SDLK_4, SDL_KMOD_NONE, SDL_SCANCODE_4);
+    sendKeyUp(desktop, SDLK_4, SDL_SCANCODE_4);
+    const double astronomicalBeforeTimeLapse = scene.planet.surfaceState().localElapsedSeconds;
+    const double localPhysicsBeforeTimeLapse = scene.planet.surfaceState().localSurfacePhysicsElapsedSeconds;
+    if (!stepDesktopSurfaceMotion(scene, desktop, 0.05) ||
+        std::abs((scene.planet.surfaceState().localElapsedSeconds - astronomicalBeforeTimeLapse) - 30.0) > 1.0e-6 ||
+        std::abs((scene.planet.surfaceState().localSurfacePhysicsElapsedSeconds - localPhysicsBeforeTimeLapse) - 0.05) >
+            1.0e-6) {
+        return fail("stepDesktopSurfaceMotion at 600x did not advance astronomical +30 s and local physics +0.05 s.");
+    }
+    sendKeyDown(desktop, SDLK_0, SDL_KMOD_NONE, SDL_SCANCODE_0);
+    sendKeyUp(desktop, SDLK_0, SDL_SCANCODE_0);
+    const double astronomicalWhilePaused = scene.planet.surfaceState().localElapsedSeconds;
+    const double localPhysicsWhilePaused = scene.planet.surfaceState().localSurfacePhysicsElapsedSeconds;
+    const glm::dvec2 explorerPositionBeforePausedWalk = scene.planet.surfaceState().explorer.chartMeters;
+    sendKeyDown(desktop, SDLK_W, SDL_KMOD_NONE, SDL_SCANCODE_W);
+    const bool pausedWalkStepped = stepDesktopSurfaceMotion(scene, desktop, 0.05);
+    sendKeyUp(desktop, SDLK_W, SDL_SCANCODE_W);
+    const double pausedWalkDistanceMeters =
+        glm::length(scene.planet.surfaceState().explorer.chartMeters - explorerPositionBeforePausedWalk);
+    if (!pausedWalkStepped || !(pausedWalkDistanceMeters > 0.05) ||
+        scene.planet.surfaceState().localElapsedSeconds != astronomicalWhilePaused ||
+        scene.planet.surfaceState().localSurfacePhysicsElapsedSeconds != localPhysicsWhilePaused) {
+        return fail("Key 0 (Pause) failed to freeze world time while keeping 1:1 WASD player locomotion active.");
+    }
+    if (!drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed redrawing HUD after paused walk check.");
+    }
+    const auto postPauseClockPillBounds = readElementBoundsLogical(desktop, "planetaryClockPill");
+    const auto timeScaleControlsBounds = readElementBoundsLogical(desktop, "surfaceTimeScaleControls");
+    if (postPauseClockPillBounds.left + postPauseClockPillBounds.width > timeScaleControlsBounds.left) {
+        return fail("Top-right #surfaceTimeScaleControls overlapped centered #planetaryClockPill.");
+    }
+    sendKeyDown(desktop, SDLK_2, SDL_KMOD_NONE, SDL_SCANCODE_2);
+    sendKeyUp(desktop, SDLK_2, SDL_SCANCODE_2);
     using render::world::SurfaceFlashlightMode;
     for (const auto expected : {SurfaceFlashlightMode::Pocket, SurfaceFlashlightMode::Searchlight,
                                 SurfaceFlashlightMode::Flood, SurfaceFlashlightMode::Off}) {

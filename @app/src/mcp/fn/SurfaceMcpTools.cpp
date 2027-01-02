@@ -1,6 +1,7 @@
 #include "mcp/fn/SurfaceMcpTools.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
 #include "surface-inspection/fn/FormatSurfacePointInspectionReport.hpp"
@@ -58,6 +59,19 @@ namespace {
     return planet.setSurfaceFlashlightMode(*parsed);
 }
 
+[[nodiscard]] PlanetControl::Result applyOptionalDayNightTimeScalePreset(PlanetControl& planet,
+                                                                         const nlohmann::json& arguments) {
+    if (!arguments.contains("dayNightTimeScalePreset")) {
+        return {};
+    }
+    const auto parsed = engine::liveSurfaceTime::parseDayNightTimeScalePreset(
+        arguments.at("dayNightTimeScalePreset").get<std::string>());
+    if (!parsed) {
+        return std::unexpected("Unknown dayNightTimeScalePreset; expected paused, 1x, 30x, 120x, or 600x.");
+    }
+    return planet.setSurfaceDayNightTimeScalePreset(*parsed);
+}
+
 } // namespace
 
 PlanetControl::Result handleEnterSurfaceMcp(PlanetControl& planet, const nlohmann::json& arguments) {
@@ -81,6 +95,9 @@ PlanetControl::Result handleEnterSurfaceMcp(PlanetControl& planet, const nlohman
     }
     if (auto flashlightResult = applyOptionalFlashlightMode(planet, arguments); !flashlightResult) {
         return flashlightResult;
+    }
+    if (auto timeScaleResult = applyOptionalDayNightTimeScalePreset(planet, arguments); !timeScaleResult) {
+        return timeScaleResult;
     }
     if (arguments.contains("temporalAntialiasingEnabled")) {
         return planet.setSurfaceTemporalAntialiasingEnabled(arguments.at("temporalAntialiasingEnabled").get<bool>());
@@ -153,6 +170,9 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
             return result;
         }
     }
+    if (auto result = applyOptionalDayNightTimeScalePreset(planet, arguments); !result) {
+        return result;
+    }
     if (arguments.contains("liveTimePlaying")) {
         if (auto result = planet.setSurfaceLiveTimePlaying(arguments.at("liveTimePlaying").get<bool>()); !result) {
             return result;
@@ -166,6 +186,12 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
     if (arguments.contains("liveTimeStepSeconds")) {
         const double stepSeconds = arguments.at("liveTimeStepSeconds").get<double>();
         if (auto result = planet.stepSurfaceLiveTime(stepSeconds); !result) {
+            return result;
+        }
+    }
+    if (arguments.contains("liveWallClockStepSeconds")) {
+        const double wallClockStepSeconds = arguments.at("liveWallClockStepSeconds").get<double>();
+        if (auto result = planet.stepSurfaceWallClockLiveTime(wallClockStepSeconds); !result) {
             return result;
         }
     }

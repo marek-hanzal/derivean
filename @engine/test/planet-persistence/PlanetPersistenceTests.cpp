@@ -1,4 +1,4 @@
-// Cohesive planet-persistence engine test suite (510 lines): verifies parallel CRC-32 parity, archive round-trip and
+// Cohesive planet-persistence engine test suite (512 lines): verifies parallel CRC-32 parity, archive round-trip and
 // corruption rejection, bitwise continuation parity, separate player-session immutability, and L6 load latency (<50
 // ms).
 #include "planet-persistence/PlanetPersistenceTests.hpp"
@@ -340,6 +340,7 @@ struct ScopedTemporaryDirectory final {
     session.surfaceCruiseMetersPerSecond = 64.0;
     session.surfaceLocalElapsedSeconds = 185.25;
     session.surfaceLiveTimePlaying = false;
+    session.surfaceDayNightTimeScalePreset = static_cast<std::uint32_t>(liveSurfaceTime::DayNightTimeScalePreset::Fast);
     session.surfaceFlashlightMode = 2U;
     session.liveSurfaceEditDeltas.push_back(SurfaceEditDeltaRecord{
         .editSequenceIdentifier = 1U,
@@ -374,6 +375,7 @@ struct ScopedTemporaryDirectory final {
         loadedSession->surfaceExplorer.yawRadians != session.surfaceExplorer.yawRadians ||
         loadedSession->surfaceExplorer.terrainChartYawOffsetRadians !=
             session.surfaceExplorer.terrainChartYawOffsetRadians ||
+        loadedSession->surfaceDayNightTimeScalePreset != session.surfaceDayNightTimeScalePreset ||
         loadedSession->liveSurfaceEditDeltas != session.liveSurfaceEditDeltas) {
         std::fprintf(stderr, "[planet-persistence-test] PlayerSessionState round-trip mismatch.\n");
         return false;

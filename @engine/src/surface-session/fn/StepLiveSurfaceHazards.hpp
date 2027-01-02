@@ -129,7 +129,7 @@ template <class Controller>
     Controller& runController, seismicMechanics::LiveSeismicSystem& liveSeismicSystem,
     const planetRun::Snapshot& snapshot, const liveSurfaceTime::ExactLiveSurfaceTimestamp& targetTimestamp,
     const SurfaceSessionCouplingTarget& target, double deltaSeconds, double localGravityMetersPerSecondSquared,
-    glm::dvec3& seismicCameraDisplacementChartMetersOut) {
+    glm::dvec3& seismicCameraDisplacementChartMetersOut, double playerImpulseDeltaSeconds = -1.0) {
     GuardedLiveHazardStepResult result{};
     if (target.relief == nullptr || !(*target.relief) || target.explorer == nullptr || !(deltaSeconds > 0.0)) {
         return result;
@@ -172,7 +172,10 @@ template <class Controller>
     seismicCameraDisplacementChartMetersOut = motion.displacementChartMeters * altitudeAttenuation;
     if (!target.explorer->flying && target.explorer->grounded &&
         motion.peakGroundAccelerationMetersPerSecondSquared > 0.15) {
-        const double impulseStepSeconds = std::min(deltaSeconds, 0.05);
+        const double rawImpulseDeltaSeconds =
+            (std::isfinite(playerImpulseDeltaSeconds) && playerImpulseDeltaSeconds >= 0.0) ? playerImpulseDeltaSeconds
+                                                                                           : deltaSeconds;
+        const double impulseStepSeconds = std::min(rawImpulseDeltaSeconds, 0.05);
         target.explorer->horizontalVelocityMetersPerSecond +=
             glm::dvec2{motion.accelerationChartMetersPerSecondSquared.x,
                        motion.accelerationChartMetersPerSecondSquared.z} *

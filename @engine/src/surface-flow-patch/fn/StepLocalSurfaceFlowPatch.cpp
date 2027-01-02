@@ -37,7 +37,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     LocalSurfaceFlowPatch& patch, const simulation::time::SimulationClock& liveClock, double deltaSeconds,
     simulation::surfaceFlow::SurfaceFlowWorkspace* externalWorkspace, core::WorkQueue* workQueue,
     simulation::surfaceFlow::SurfaceFlowState* rollbackStateBuffer, std::uint64_t explicitPatchRevision,
-    bool publishSnapshot, std::stop_token cancellation) {
+    bool publishSnapshot, std::stop_token cancellation, double astronomicalClockScale) {
     if (cancellation.stop_requested()) {
         return std::unexpected("Local surface-flow step cancelled");
     }
@@ -94,6 +94,8 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
         patch.lastSimulationClock = previousClock;
     };
 
+    const double safeAstronomicalClockScale =
+        (std::isfinite(astronomicalClockScale) && astronomicalClockScale > 0.0) ? astronomicalClockScale : 1.0;
     const bool isCanonicalSubstep = substepSeconds == defaultLocalFlowMaximumSubstepSeconds;
     for (int substep = 0; substep < substepCount; ++substep) {
         if (cancellation.stop_requested()) {
@@ -107,7 +109,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
         } else {
             patch.localElapsedSeconds += substepSeconds;
         }
-        stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds);
+        stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds * safeAstronomicalClockScale);
         const LocalAstronomicalTidalForcing forcing = evaluateLocalAstronomicalTidalForcing(patch, stepClock);
         advancePatchMomentumPreStep(patch, forcing, substepSeconds, scratchDischarges);
         applyPatchAstronomicalForcing(patch, stepClock, workQueue);

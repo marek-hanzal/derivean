@@ -1,5 +1,7 @@
 #pragma once
 
+#include "live-surface-time/constant/DayNightTimeScaleConstants.hpp"
+#include "live-surface-time/schema/DayNightTimeScalePreset.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "planet/fn/SurfaceDayTimeJumpPresets.hpp"
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
@@ -25,10 +27,15 @@ struct PlanetSurfaceFrame {
     bool mapOverlayOpen = false;
     bool flatMap = false;
     bool liveTimePlaying = true;
+    engine::liveSurfaceTime::DayNightTimeScalePreset dayNightTimeScalePreset =
+        engine::liveSurfaceTime::defaultDayNightTimeScalePreset;
+    engine::liveSurfaceTime::DayNightTimeScalePreset resumedDayNightTimeScalePreset =
+        engine::liveSurfaceTime::defaultDayNightTimeScalePreset;
     bool temporalAntialiasingEnabled = true;
     bool hasActiveSurfaceFlow = false;
     std::size_t dayTimeJumpPresetIndex = defaultSurfaceDayTimeJumpPresetIndex;
     double localElapsedSeconds = 0.0;
+    double localSurfacePhysicsElapsedSeconds = 0.0;
     render::world::SurfaceFlashlightMode flashlightMode = render::world::SurfaceFlashlightMode::Off;
     double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;
     double groundElevationMeters = 0.0;

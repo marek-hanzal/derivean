@@ -34,7 +34,7 @@ namespace derivean::application {
         activeMotion = true;
     }
     if (scene.planet.surfaceState().liveTimePlaying && !scene.planet.hasPendingSurfaceTimeTransition() &&
-        scene.planet.stepSurfaceLiveTime(elapsedSeconds)) {
+        scene.planet.stepSurfaceWallClockLiveTime(elapsedSeconds)) {
         activeMotion = true;
     }
     return activeMotion;

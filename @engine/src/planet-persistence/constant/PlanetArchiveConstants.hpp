@@ -12,7 +12,7 @@ inline constexpr std::array<char, 8> planetArchiveFooterMagic{'D', 'R', 'V', 'E'
 inline constexpr std::uint32_t planetArchiveFormatVersion = 1U;
 
 inline constexpr std::array<char, 8> playerSessionFormatMagic{'D', 'R', 'V', 'S', 'E', 'S', 'S', '\0'};
-inline constexpr std::uint32_t playerSessionFormatVersion = 1U;
+inline constexpr std::uint32_t playerSessionFormatVersion = 2U;
 
 inline constexpr std::uint64_t defaultCheckpointIntervalMegayears = 250U;
 inline constexpr std::uint64_t yearsPerMegayear = 1'000'000U;

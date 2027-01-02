@@ -28,7 +28,7 @@ namespace {
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepConnectedCoupledDomainTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue,
-    const std::stop_token& cancellation) {
+    const std::stop_token& cancellation, double astronomicalClockScale) {
     if (cancellation.stop_requested()) {
         return std::unexpected("Surface-flow domain catch-up cancelled");
     }
@@ -75,6 +75,8 @@ namespace {
     std::vector<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingDeferredOuterRecords;
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> currentTileLedgers;
 
+    const double safeAstronomicalClockScale =
+        (std::isfinite(astronomicalClockScale) && astronomicalClockScale > 0.0) ? astronomicalClockScale : 1.0;
     for (int substep = 0; substep < substepCount; ++substep) {
         if (cancellation.stop_requested()) {
             return std::unexpected("Surface-flow domain catch-up cancelled");
@@ -83,7 +85,7 @@ namespace {
         runningElapsedSeconds =
             isCanonicalSubstep ? (static_cast<double>(runningCanonicalSubstep) * defaultLocalFlowMaximumSubstepSeconds)
                                : (runningElapsedSeconds + substepSeconds);
-        stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds);
+        stepClock = simulation::time::advanceSimulationClock(stepClock, substepSeconds * safeAstronomicalClockScale);
         const LocalAstronomicalTidalForcing forcing =
             evaluateLocalAstronomicalTidalForcing(*coupledTiles.front(), stepClock);
         advanceCoupledDomainMomentumPreStep(coupledTiles, layout, graph, coupledState, forcing, substepSeconds,
@@ -189,7 +191,7 @@ namespace {
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupledSurfaceFlowTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const simulation::time::SimulationClock& startClock, double deltaSeconds, core::WorkQueue* workQueue,
-    bool externalInputsAlreadyChecked, std::stop_token cancellation) {
+    bool externalInputsAlreadyChecked, std::stop_token cancellation, double astronomicalClockScale) {
     if (cancellation.stop_requested()) {
         return std::unexpected("Surface-flow domain catch-up cancelled");
     }
@@ -206,12 +208,12 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupl
         store.coupledStateBufferResident = false;
         return stepLocalSurfaceFlowPatch(*coupledTiles.front(), canonicalStartClock, deltaSeconds,
                                          &store.sharedWorkspace, workQueue, &store.sharedRollbackState, 0U, false,
-                                         cancellation);
+                                         cancellation, astronomicalClockScale);
     }
     const auto components = partitionPermeableConnectedComponents(coupledTiles);
     if (components.size() == 1U) {
         return stepConnectedCoupledDomainTiles(store, components.front(), canonicalStartClock, deltaSeconds, workQueue,
-                                               cancellation);
+                                               cancellation, astronomicalClockScale);
     }
     store.coupledStateBufferResident = false;
     std::vector<simulation::surfaceFlow::SurfaceFlowLedger> componentLedgers;
@@ -224,9 +226,9 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupl
         auto stepped = component.size() == 1U
                            ? stepLocalSurfaceFlowPatch(*component.front(), canonicalStartClock, deltaSeconds,
                                                        &store.sharedWorkspace, workQueue, &store.sharedRollbackState,
-                                                       0U, false, cancellation)
+                                                       0U, false, cancellation, astronomicalClockScale)
                            : stepConnectedCoupledDomainTiles(store, component, canonicalStartClock, deltaSeconds,
-                                                             workQueue, cancellation);
+                                                             workQueue, cancellation, astronomicalClockScale);
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }

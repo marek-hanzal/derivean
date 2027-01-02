@@ -102,6 +102,9 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::savePlanetArchiv
         .surfaceCruiseMetersPerSecond = surfaceSession_.surface.cruiseMetersPerSecond,
         .surfaceLocalElapsedSeconds = surfaceSession_.surface.localElapsedSeconds,
         .surfaceLiveTimePlaying = surfaceSession_.surface.liveTimePlaying,
+        .surfaceDayNightTimeScalePreset = static_cast<std::uint32_t>(
+            surfaceSession_.surface.liveTimePlaying ? surfaceSession_.surface.dayNightTimeScalePreset
+                                                    : surfaceSession_.surface.resumedDayNightTimeScalePreset),
         .surfaceFlashlightMode = static_cast<std::uint32_t>(surfaceSession_.surface.flashlightMode),
         .liveSurfaceEditDeltas = storage_.liveSurfaceEditDeltas,
     };
@@ -199,6 +202,13 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::loadPlanetArchiv
                 invalidatePreparedFrame();
 
                 const auto cruiseStatus = setSurfaceCruiseSpeed(sessionState->surfaceCruiseMetersPerSecond);
+                if (sessionState->surfaceDayNightTimeScalePreset <=
+                    static_cast<std::uint32_t>(engine::liveSurfaceTime::DayNightTimeScalePreset::TimeLapse)) {
+                    const auto timeScaleStatus =
+                        setSurfaceDayNightTimeScalePreset(static_cast<engine::liveSurfaceTime::DayNightTimeScalePreset>(
+                            sessionState->surfaceDayNightTimeScalePreset));
+                    static_cast<void>(timeScaleStatus.has_value());
+                }
                 const auto liveTimeStatus = setSurfaceLiveTimePlaying(sessionState->surfaceLiveTimePlaying);
                 static_cast<void>(cruiseStatus.has_value() && liveTimeStatus.has_value());
                 if (sessionState->surfaceFlashlightMode <=

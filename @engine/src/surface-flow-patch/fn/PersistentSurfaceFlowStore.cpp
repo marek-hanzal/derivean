@@ -70,7 +70,8 @@ bool synchronizePersistentSurfaceFlowStoreSession(PersistentSurfaceFlowStore& st
 }
 
 PersistentSurfaceFlowSessionSynchronizationResult synchronizePersistentSurfaceFlowStoreForSnapshot(
-    PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot, double rebasedSessionElapsedSeconds) {
+    PersistentSurfaceFlowStore& store, const planetRun::Snapshot& planetSnapshot,
+    double rebasedAstronomicalClockOffsetSeconds) {
     const auto* columns = planetSnapshot.columns();
     if (columns == nullptr || !planetSnapshot.sample) {
         clearPersistentSurfaceFlowStore(store);
@@ -106,7 +107,7 @@ PersistentSurfaceFlowSessionSynchronizationResult synchronizePersistentSurfaceFl
     if (!geologicalJump && nextTimeMode == simulation::time::TimeMode::DayTime) {
         const auto nextBaseClock = planetSnapshot.sample->time.elapsedSeconds.toSimulationClock();
         rekeyPersistentSurfaceFlowStoreForDayTimeAdvance(store, nextMatterRevision, nextTimestamp, nextBaseClock,
-                                                         rebasedSessionElapsedSeconds);
+                                                         rebasedAstronomicalClockOffsetSeconds);
         return PersistentSurfaceFlowSessionSynchronizationResult::PreservedAcrossDayTime;
     }
 

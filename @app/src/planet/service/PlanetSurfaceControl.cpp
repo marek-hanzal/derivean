@@ -1,5 +1,6 @@
 #include "camera/fn/CameraOperations.hpp"
 #include "geography/fn/GeographicCoordinates.hpp"
+#include "live-surface-time/fn/GeologicalEpochTransition.hpp"
 #include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
@@ -104,10 +105,22 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     surface.active = true;
     surface.mapOverlayOpen = false;
     surface.flatMap = false;
+    surface.dayNightTimeScalePreset = engine::liveSurfaceTime::defaultDayNightTimeScalePreset;
+    surface.resumedDayNightTimeScalePreset = engine::liveSurfaceTime::defaultDayNightTimeScalePreset;
     surface.liveTimePlaying = true;
     surface.localElapsedSeconds = engine::surfaceSession::resolveSurfaceLocalElapsedSecondsForSnapshot(
         snapshot, surfaceFlow_.store.get(), liveHazards_.liveBolideSystem.get(), liveHazards_.liveSeismicSystem.get(),
         surface.localElapsedSeconds, requestedLocalElapsedSeconds);
+    const auto nextSnapshotTimestamp =
+        engine::liveSurfaceTime::makeLiveSurfaceTimestampFromExactSeconds(snapshot.sample->time.elapsedSeconds);
+    const bool preserveFlowPhysicsClock =
+        surfaceFlow_.store != nullptr && surfaceFlow_.store->sourceRunIdentity != 0U &&
+        surfaceFlow_.store->sourceRunIdentity == snapshot.runIdentity && surfaceFlow_.store->hasEpochClock &&
+        !engine::liveSurfaceTime::isGeologicalEpochJump(
+            true, true, surfaceFlow_.store->lastEpochTimestamp, nextSnapshotTimestamp, snapshot.sample->time.mode,
+            surfaceFlow_.store->sourceMatterRevision != snapshot.revision());
+    surface.localSurfacePhysicsElapsedSeconds =
+        preserveFlowPhysicsClock ? std::max(0.0, surfaceFlow_.store->sessionElapsedSeconds) : 0.0;
     surface.flashlightMode = render::world::SurfaceFlashlightMode::Off;
     surface.relief = std::move(relief);
     surface.explorer = placeSurfaceExplorer(landingDirection);

@@ -42,7 +42,7 @@ namespace derivean::application::ui {
             identifier == "storageNotice" || identifier == "feedback" || identifier == "legendPanel" ||
             identifier == "mapLayersPanel" || identifier == "archetypesPanel" || identifier == "poiPopover" ||
             identifier == "bolidePopover" || identifier == "archetypePopover" ||
-            identifier == "surfaceInspectorOverlay") {
+            identifier == "surfaceInspectorOverlay" || identifier == "surfaceTimeScaleControls") {
             return true;
         }
     }

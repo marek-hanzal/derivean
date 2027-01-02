@@ -63,6 +63,7 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const glm::dvec3 currentDirection = surfaceGroundDirection(surface.explorer, radiusMeters);
     const std::uint64_t matterRevision = snapshot.revision();
+    const bool hadInitializedStore = surfaceFlow_.store != nullptr && surfaceFlow_.store->sourceRunIdentity != 0U;
     if (!surfaceFlow_.store) {
         surfaceFlow_.store = std::make_unique<PersistentSurfaceFlowStore>();
     }
@@ -72,7 +73,10 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
         synchronizationResult == PersistentSurfaceFlowSessionSynchronizationResult::ResetForGeologicalEpoch;
     if (sessionReset) {
         cancelAsynchronousSurfaceFlowCatchUp();
-        surface.localElapsedSeconds = 0.0;
+        if (hadInitializedStore) {
+            surface.localElapsedSeconds = 0.0;
+            surface.localSurfacePhysicsElapsedSeconds = 0.0;
+        }
     } else if (synchronizationResult == PersistentSurfaceFlowSessionSynchronizationResult::PreservedAcrossDayTime) {
         cancelAsynchronousSurfaceFlowCatchUp();
     }

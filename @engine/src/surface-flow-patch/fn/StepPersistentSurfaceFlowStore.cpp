@@ -8,6 +8,7 @@
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <utility>
@@ -16,19 +17,29 @@ namespace derivean::engine::surfaceFlowPatch {
 
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActivePersistentSurfaceFlowTile(
     PersistentSurfaceFlowStore& store, const simulation::time::SimulationClock& startClock, double deltaSeconds,
-    core::WorkQueue* workQueue) {
+    core::WorkQueue* workQueue, double astronomicalClockScale, bool synchronizeAstronomicalClock) {
     if (!std::isfinite(deltaSeconds) || !(deltaSeconds > 0.0)) {
         return simulation::surfaceFlow::SurfaceFlowLedger{};
     }
+    const double safeAstronomicalClockScale =
+        (std::isfinite(astronomicalClockScale) && astronomicalClockScale > 0.0) ? astronomicalClockScale : 1.0;
+    const bool useSynchronizedAstronomicalClock = synchronizeAstronomicalClock || (safeAstronomicalClockScale != 1.0);
+    const simulation::time::SimulationClock endAstronomicalClock =
+        simulation::time::advanceSimulationClock(startClock, deltaSeconds * safeAstronomicalClockScale);
     store.sessionElapsedSeconds += deltaSeconds;
     const std::uint64_t targetSubsteps = computeCanonicalSurfaceFlowSubstepCount(store.sessionElapsedSeconds);
+    const double subSubstepRemainderSeconds = std::max(
+        0.0, store.sessionElapsedSeconds - static_cast<double>(targetSubsteps) * defaultLocalFlowMaximumSubstepSeconds);
+    const simulation::time::SimulationClock canonicalBoundaryAstronomicalClock =
+        simulation::time::advanceSimulationClock(endAstronomicalClock,
+                                                 -subSubstepRemainderSeconds * safeAstronomicalClockScale);
     LocalSurfaceFlowPatch* activePatch = activePersistentSurfaceFlowTile(store);
     if (activePatch == nullptr || (!activePatch->hasActiveMobileFlow && !activePatch->hasActiveNeighborhoodFlow)) {
         store.completedCanonicalSubsteps = targetSubsteps;
         if (activePatch != nullptr) {
             activePatch->completedCanonicalSubsteps = targetSubsteps;
             activePatch->localElapsedSeconds = store.sessionElapsedSeconds;
-            activePatch->lastSimulationClock = simulation::time::advanceSimulationClock(startClock, deltaSeconds);
+            activePatch->lastSimulationClock = endAstronomicalClock;
             return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
                                                                   activePatch->meanAvailableLiquidDepthMeters};
         }
@@ -55,13 +66,15 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
             store.completedCanonicalSubsteps = targetSubsteps;
             activePatch->completedCanonicalSubsteps = targetSubsteps;
             activePatch->localElapsedSeconds = store.sessionElapsedSeconds;
-            activePatch->lastSimulationClock = simulation::time::advanceSimulationClock(startClock, deltaSeconds);
+            activePatch->lastSimulationClock = endAstronomicalClock;
             return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
                                                                   activePatch->meanAvailableLiquidDepthMeters};
         }
         if (wetDomainGroups.size() > 1U || !activePatch->hasActiveMobileFlow) {
-            return stepLocalizedNeighborhoodWetSurfaceFlowDomains(store, *activePatch, wetDomainGroups, targetSubsteps,
-                                                                  workQueue);
+            return stepLocalizedNeighborhoodWetSurfaceFlowDomains(
+                store, *activePatch, wetDomainGroups, targetSubsteps, workQueue,
+                useSynchronizedAstronomicalClock ? &canonicalBoundaryAstronomicalClock : nullptr,
+                safeAstronomicalClockScale);
         }
     }
 
@@ -71,10 +84,16 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
     }
     const std::uint64_t ticksToRun = targetSubsteps - activePatch->completedCanonicalSubsteps;
     const double canonicalDeltaSeconds = static_cast<double>(ticksToRun) * defaultLocalFlowMaximumSubstepSeconds;
-    const simulation::time::SimulationClock canonicalStartClock = activePatch->lastSimulationClock;
+    double effectiveClockScale = safeAstronomicalClockScale;
+    const simulation::time::SimulationClock canonicalStartClock =
+        useSynchronizedAstronomicalClock
+            ? resolveSynchronizedSubstepAstronomicalClock(activePatch->lastSimulationClock,
+                                                          canonicalBoundaryAstronomicalClock, canonicalDeltaSeconds,
+                                                          safeAstronomicalClockScale, effectiveClockScale)
+            : activePatch->lastSimulationClock;
     auto coupledGroup = collectSynchronizedCoupledTileGroup(store, *activePatch, workQueue);
-    auto ledger =
-        stepCoupledSurfaceFlowTiles(store, coupledGroup, canonicalStartClock, canonicalDeltaSeconds, workQueue, true);
+    auto ledger = stepCoupledSurfaceFlowTiles(store, coupledGroup, canonicalStartClock, canonicalDeltaSeconds,
+                                              workQueue, true, {}, effectiveClockScale);
     if (!ledger) {
         return std::unexpected(std::move(ledger.error()));
     }

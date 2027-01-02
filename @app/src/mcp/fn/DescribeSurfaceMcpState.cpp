@@ -1,5 +1,6 @@
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "gpu-meshlets/constant/GpuTerrainMeshletConstants.hpp"
+#include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "lunar-observation/fn/ObserveMoon.hpp"
 #include "mcp/fn/SurfaceMcpTools.hpp"
 #include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
@@ -28,6 +29,11 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
          std::string{engine::planetRun::surfaceLandingLockReasonKey(landingAvailability.lockReason)}},
         {"flatMap", surface.flatMap},
         {"flying", surface.explorer.flying},
+        {"liveTimePlaying", surface.liveTimePlaying},
+        {"dayNightTimeScalePreset",
+         std::string{engine::liveSurfaceTime::dayNightTimeScaleIdentifier(surface.dayNightTimeScalePreset)}},
+        {"dayNightTimeScaleMultiplier",
+         engine::liveSurfaceTime::dayNightTimeScaleMultiplier(surface.dayNightTimeScalePreset)},
         {"flashlightMode", std::string{render::world::surfaceFlashlightModeIdentifier(surface.flashlightMode)}},
         {"temporalAntialiasingEnabled", surface.temporalAntialiasingEnabled},
         {"altitudeMeters", surface.explorer.altitudeMeters},
@@ -87,6 +93,7 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         data["moonDirectionUnit"] = {moon.directionUnit.coordinateX, moon.directionUnit.coordinateY,
                                      moon.directionUnit.coordinateZ};
         data["localElapsedSeconds"] = surface.localElapsedSeconds;
+        data["localSurfacePhysicsElapsedSeconds"] = surface.localSurfacePhysicsElapsedSeconds;
         data["surfaceSkinTemperatureKelvin"] = surface.surfaceSkinTemperatureKelvin;
         data["surfaceLiquidMassFraction"] = surface.surfaceLiquidMassFraction;
         data["surfaceWaterDepthMeters"] = surface.surfaceWaterDepthMeters;

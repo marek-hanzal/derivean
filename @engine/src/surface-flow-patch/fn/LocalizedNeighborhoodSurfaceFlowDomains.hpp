@@ -33,11 +33,21 @@ acquireAndCatchUpCanonicalSurfaceFlowDomain(
     std::uint64_t targetSubsteps, double effectiveSessionSeconds, std::uint64_t accessStamp, bool newlyInserted,
     core::WorkQueue* workQueue);
 
+// Resolves the canonical substep start clock and effective clock scale so variable frame rates (e.g. 60 Hz, 144 Hz)
+// and speed transitions (including 30x/600x -> 1x and tile catch-up) align tidal forcing exactly to the canonical
+// substep astronomical boundary clock without overshoot or phase lag.
+[[nodiscard]] simulation::time::SimulationClock resolveSynchronizedSubstepAstronomicalClock(
+    const simulation::time::SimulationClock& tileLastClock,
+    const simulation::time::SimulationClock& canonicalBoundaryAstronomicalClock, double canonicalDeltaSeconds,
+    double nominalAstronomicalClockScale, double& effectiveAstronomicalClockScaleOut) noexcept;
+
 // Advances all synchronized wet canonical domains overlapping a localized fluid patch's 3 x 3 Moore neighborhood.
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string>
-stepLocalizedNeighborhoodWetSurfaceFlowDomains(PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch,
-                                               std::span<std::vector<LocalSurfaceFlowPatch*>> wetDomainGroups,
-                                               std::uint64_t targetSubsteps, core::WorkQueue* workQueue);
+stepLocalizedNeighborhoodWetSurfaceFlowDomains(
+    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch,
+    std::span<std::vector<LocalSurfaceFlowPatch*>> wetDomainGroups, std::uint64_t targetSubsteps,
+    core::WorkQueue* workQueue, const simulation::time::SimulationClock* astronomicalBoundaryClockOverride = nullptr,
+    double astronomicalClockScale = 1.0);
 
 // Partitions active tiles by canonical domain identity and steps each domain group deterministically in sorted order.
 [[nodiscard]] std::expected<const LocalSurfaceFlowPatch*, std::string> advanceActiveTilesGroupedByCanonicalDomain(
