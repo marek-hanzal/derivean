@@ -1,10 +1,11 @@
 // Cohesive CPU verification and reference WAV export suite for #721 composite procedural physical audio: Radix-2 FFT
 // spectral gates, Minnaert bubble physics, modal impacts, footsteps, rolling shock waves, Auto-RT60 FDN, vacuum
-// silence, and bitwise replay determinism (697 lines).
+// silence, and bitwise replay determinism (792 lines).
 #include "surface-acoustics/SurfaceAcousticsAndAudioTests.hpp"
 
 #include "procedural-audio/constant/ProceduralAudioConstants.hpp"
 #include "procedural-audio/fn/AudioSignalPrimitives.hpp"
+#include "procedural-audio/fn/EvaluateBallisticSubDebrisImpacts.hpp"
 #include "procedural-audio/fn/RenderCompositeProceduralAudio.hpp"
 #include "procedural-audio/fn/SynthesizeTurbulentFluid.hpp"
 #include "procedural-audio/fn/WriteWaveformAudioFile.hpp"
@@ -381,8 +382,8 @@ bool checkProceduralPhysicalAudio() {
     maybeExportReferenceClip(referenceExportDirectory, "03_fluid_stream_bubbles.wav", streamBuffer, sampleRateHertz);
     maybeExportReferenceClip(referenceExportDirectory, "04_fluid_cascade_surf.wav", surfBuffer, sampleRateHertz);
 
-    // 3. Solid Impacts & Footsteps: broadband non-tonal weight + continuous stiffness/porosity + Doppler pitch.
-    const std::size_t impactFrames = (static_cast<std::size_t>(sampleRateHertz) * 3U) / 2U;
+    // 3. Pure Single-Event Solid Impacts, Voice-Burst Coalescing, Decoupled Ballistic Debris, and Footsteps.
+    const std::size_t impactFrames = sampleRateHertz;
     std::vector<float> stiffStoneImpact(impactFrames * audioStereoChannelCount, 0.0f);
     std::vector<float> porousRegolithImpact(impactFrames * audioStereoChannelCount, 0.0f);
     std::vector<float> dopplerApproachingImpact(impactFrames * audioStereoChannelCount, 0.0f);
@@ -476,6 +477,99 @@ bool checkProceduralPhysicalAudio() {
         return false;
     }
 
+    // Verify decoupled approximate ballistic sub-debris schedule scales inversely with planetary gravity (Moon vs
+    // Earth) and preserves a clean mid-air flight gap before fragments land, AND verify 50-impact burst voice
+    // coalescing.
+    {
+        const SolidImpactEvent primaryBoulder{
+            .impactImpulseNewtonSeconds = 45.0,
+            .objectMassKilograms = 30.0,
+            .objectRadiusMeters = 0.40,
+            .densityKilogramsPerCubicMeter = 2'900.0,
+            .yieldStrengthPascals = 1.6e8,
+            .porosityFraction = 0.03,
+            .distanceMeters = 2.5,
+            .eventSeed = 340U,
+        };
+        std::array<ScheduledSolidImpactEvent, 24U> earthSchedule{};
+        std::array<ScheduledSolidImpactEvent, 24U> moonSchedule{};
+        const std::size_t earthCount = generateBallisticSubDebrisImpactSchedule(primaryBoulder, 9.81, earthSchedule);
+        const std::size_t moonCount = generateBallisticSubDebrisImpactSchedule(primaryBoulder, 1.62, moonSchedule);
+        if (earthCount < 4U || moonCount != earthCount || earthSchedule[0U].arrivalTimeOffsetSeconds < 0.24 ||
+            std::abs((moonSchedule[0U].arrivalTimeOffsetSeconds / earthSchedule[0U].arrivalTimeOffsetSeconds) -
+                     (9.81 / 1.62)) > 1.0e-3) {
+            std::fprintf(
+                stderr,
+                "[FAIL] ProceduralAudio ballistic gravity schedule gate (count=%zu earthT0=%.3fs moonT0=%.3fs)\n",
+                earthCount, earthSchedule[0U].arrivalTimeOffsetSeconds, moonSchedule[0U].arrivalTimeOffsetSeconds);
+            return false;
+        }
+
+        // Render decoupled Earth boulder + ballistic fragment schedule as explicit separate SolidImpactEvents.
+        const std::size_t ballisticFrames = static_cast<std::size_t>(sampleRateHertz) * 2U;
+        std::vector<float> ballisticBuffer(ballisticFrames * audioStereoChannelCount, 0.0f);
+        CompositeProceduralAudioState ballisticState{};
+        initializeCompositeProceduralAudioState(ballisticState, sampleRateHertz, 340U);
+        ProceduralAudioSceneParameters quietScene{};
+        triggerCompositeSolidImpactEvent(ballisticState, primaryBoulder, 1.0);
+        std::size_t cursorFrame = 0U;
+        for (std::size_t eventIndex = 0U; eventIndex < earthCount; ++eventIndex) {
+            const auto targetFrame =
+                std::min<std::size_t>(static_cast<std::size_t>(earthSchedule[eventIndex].arrivalTimeOffsetSeconds *
+                                                               static_cast<double>(sampleRateHertz)),
+                                      ballisticFrames);
+            if (targetFrame > cursorFrame) {
+                renderCompositeProceduralAudioBlock(
+                    ballisticState, quietScene,
+                    std::span<float>{ballisticBuffer}.subspan(cursorFrame * 2U, (targetFrame - cursorFrame) * 2U),
+                    targetFrame - cursorFrame);
+                cursorFrame = targetFrame;
+            }
+            triggerCompositeSolidImpactEvent(ballisticState, earthSchedule[eventIndex].impactEvent, 1.0);
+        }
+        if (cursorFrame < ballisticFrames) {
+            renderCompositeProceduralAudioBlock(
+                ballisticState, quietScene,
+                std::span<float>{ballisticBuffer}.subspan(cursorFrame * 2U, (ballisticFrames - cursorFrame) * 2U),
+                ballisticFrames - cursorFrame);
+        }
+        const double slamRootMeanSquare = computeRootMeanSquareSlice(ballisticBuffer, 0U, sampleRateHertz / 12U);
+        const double gapRootMeanSquare =
+            computeRootMeanSquareSlice(ballisticBuffer, (sampleRateHertz * 14U) / 100U, (sampleRateHertz * 24U) / 100U);
+        const double landingsRootMeanSquare = computeRootMeanSquareSlice(
+            ballisticBuffer, (sampleRateHertz * 28U) / 100U, (sampleRateHertz * 120U) / 100U);
+        if (!(slamRootMeanSquare > gapRootMeanSquare * 4.0) || !(landingsRootMeanSquare > gapRootMeanSquare * 1.5)) {
+            std::fprintf(stderr, "[FAIL] ProceduralAudio ballistic flight gap gate (slam=%.5f gap=%.5f land=%.5f)\n",
+                         slamRootMeanSquare, gapRootMeanSquare, landingsRootMeanSquare);
+            return false;
+        }
+        maybeExportReferenceClip(referenceExportDirectory, "09_impact_ballistic_debris_earth.wav", ballisticBuffer,
+                                 sampleRateHertz);
+
+        // Burst voice-coalescing test: 50 simultaneous rockslide impacts coalesce within 12 voices without clipping.
+        CompositeProceduralAudioState burstState{};
+        initializeCompositeProceduralAudioState(burstState, sampleRateHertz, 341U);
+        for (std::uint64_t burstIndex = 0U; burstIndex < 50U; ++burstIndex) {
+            SolidImpactEvent clast = primaryBoulder;
+            clast.impactImpulseNewtonSeconds = 8.0;
+            clast.objectMassKilograms = 1.5;
+            clast.objectRadiusMeters = 0.08;
+            clast.stereoPan = -0.4 + 0.8 * (static_cast<double>(burstIndex % 5U) / 4.0);
+            clast.eventSeed = 1'000U + burstIndex;
+            triggerCompositeSolidImpactEvent(burstState, clast, 1.0);
+        }
+        std::vector<float> burstBuffer(4'096U * audioStereoChannelCount, 0.0f);
+        renderCompositeProceduralAudioBlock(burstState, quietScene, burstBuffer, 4'096U);
+        const SignalQualityMetrics burstMetrics = analyzeStereoSignalQuality(burstBuffer, sampleRateHertz, 0U, 4'096U);
+        if (burstState.modalImpactsAndSteps.coalescedImpactCount < 35U || !burstMetrics.allFinite ||
+            burstMetrics.peakAmplitude > 0.99) {
+            std::fprintf(stderr, "[FAIL] ProceduralAudio burst coalescing gate (coalesced=%llu peak=%.3f)\n",
+                         static_cast<unsigned long long>(burstState.modalImpactsAndSteps.coalescedImpactCount),
+                         burstMetrics.peakAmplitude);
+            return false;
+        }
+    }
+
     // Export combined footsteps showcase (6 s: 2 s hard bedrock -> 2 s loose porous regolith -> 2 s shallow wading).
     const std::size_t footstepsFrames = static_cast<std::size_t>(sampleRateHertz) * 6U;
     std::vector<float> footstepsBuffer(footstepsFrames * audioStereoChannelCount, 0.0f);
@@ -531,9 +625,10 @@ bool checkProceduralPhysicalAudio() {
     // 4. Atmospheric Shock Wave / Thunder (close 80 m crack vs distant 1400 m low-frequency rolling thunder)
     //    AND end-to-end #809 Auto-RT60 reverb comparison (open terrain vs realistic semi-enclosed rock cavern).
     const std::size_t thunderFrames = static_cast<std::size_t>(sampleRateHertz) * 3U;
+    const std::size_t cavernFrames = (static_cast<std::size_t>(sampleRateHertz) * 7U) / 2U;
     std::vector<float> closeThunderBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
     std::vector<float> distantThunderBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
-    std::vector<float> enclosedReverbBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
+    std::vector<float> enclosedReverbBuffer(cavernFrames * audioStereoChannelCount, 0.0f);
     {
         const AcousticRayTracingConfiguration acousticConfiguration{
             .rayCount = 24U,
@@ -578,8 +673,8 @@ bool checkProceduralPhysicalAudio() {
                                                                 });
         renderCompositeProceduralAudioBlock(distantState, openScene, distantThunderBuffer, thunderFrames);
 
-        // Compare identical crisp impact impulse in open plain vs enclosed cavity through Auto-RT60 Hadamard FDN.
-        std::vector<float> openImpulseBuffer(thunderFrames * audioStereoChannelCount, 0.0f);
+        // Compare identical boulder slam in open plain vs semi-enclosed rock cavern through Auto-RT60 Hadamard FDN.
+        std::vector<float> openImpulseBuffer(cavernFrames * audioStereoChannelCount, 0.0f);
         CompositeProceduralAudioState openImpulseState{};
         initializeCompositeProceduralAudioState(openImpulseState, sampleRateHertz, 403U);
         CompositeProceduralAudioState cavityImpulseState{};
@@ -596,8 +691,8 @@ bool checkProceduralPhysicalAudio() {
         };
         triggerCompositeSolidImpactEvent(openImpulseState, testBlastImpulse, 1.0);
         triggerCompositeSolidImpactEvent(cavityImpulseState, testBlastImpulse, 1.0);
-        renderCompositeProceduralAudioBlock(openImpulseState, openScene, openImpulseBuffer, thunderFrames);
-        renderCompositeProceduralAudioBlock(cavityImpulseState, cavityScene, enclosedReverbBuffer, thunderFrames);
+        renderCompositeProceduralAudioBlock(openImpulseState, openScene, openImpulseBuffer, cavernFrames);
+        renderCompositeProceduralAudioBlock(cavityImpulseState, cavityScene, enclosedReverbBuffer, cavernFrames);
 
         const double openTailRootMeanSquare =
             computeRootMeanSquareSlice(openImpulseBuffer, sampleRateHertz / 2U, sampleRateHertz);

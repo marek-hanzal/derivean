@@ -20,45 +20,47 @@ struct DampedModalResonator {
 
 struct ModalImpactVoice {
     bool active = false;
+    bool isFootstepContact = false;
     float remainingSeconds = 0.0f;
     float elapsedSeconds = 0.0f;
+    float stereoPan = 0.0f;
 
-    // Layer 1: Critically damped broadband ground-coupled weight / low thump (zero sine-wave drum oscillator).
-    float lowThumpAttackSeconds = 0.004f;
+    // Layer 1: Critically damped broadband ground weight swell (cushioned cosine rise for footsteps, crisp for
+    // impacts).
+    float lowThumpAttackSeconds = 0.024f;
     float lowThumpEnvelope = 0.0f;
     float lowThumpDecayPerSample = 0.0f;
-    float lowThumpStartCutoffHertz = 180.0f;
-    float lowThumpEndCutoffHertz = 68.0f;
-    float lowThumpSweepRatePerSecond = 24.0f;
+    float lowThumpStartCutoffHertz = 145.0f;
+    float lowThumpEndCutoffHertz = 62.0f;
+    float lowThumpSweepRatePerSecond = 18.0f;
 
-    // Layer 2: Broadband contact strike (mid solid body + crisp upper fracture/sole crack).
-    float strikeAttackSeconds = 0.0015f;
+    // Layer 2: Broadband contact body & surface strike (soft and restrained on footsteps, crisp on solid impacts).
+    float strikeAttackSeconds = 0.018f;
     float midStrikeEnvelope = 0.0f;
     float midStrikeDecayPerSample = 0.0f;
     float midStrikeCutoffHertz = 620.0f;
     float upperCrackEnvelope = 0.0f;
     float upperCrackDecayPerSample = 0.0f;
-    float upperCrackCutoffHertz = 2600.0f;
+    float upperCrackCutoffHertz = 2400.0f;
 
-    // Layer 4: Cook (1997) PhISM stochastic granular crunch, sole friction, and post-impact debris scatter.
+    // Layer 4: Cook (1997) PhISM stochastic substrate material friction / crunch / contact dust puff.
     float granularDurationSeconds = 0.0f;
     float granularRemainingSeconds = 0.0f;
     float granularBaseGain = 0.0f;
     float granularHighGain = 0.0f;
     float granularLowCutoffHertz = 720.0f;
-    float granularHighCutoffHertz = 2900.0f;
-    float voiceWarmthCutoffHertz = 4800.0f;
+    float granularHighCutoffHertz = 2600.0f;
+    float voiceWarmthCutoffHertz = 4200.0f;
     float grainImpulseRatePerSecond = 180.0f;
     float grainImpulseAccumulator = 0.0f;
-    float grainDecayBias = 0.0f;
-    float grainBurstEnvelope = 0.0f;
+    bool useSmoothCosineAttack = false;
 
-    // Layer 5: Sweeping shallow-fluid splash slosh & droplet spray when wading or striking wet substrates.
+    // Layer 5: Sweeping shallow-fluid splash slosh & water-parting sound when wading or striking wet substrates.
     float splashDurationSeconds = 0.0f;
     float splashRemainingSeconds = 0.0f;
     float splashGain = 0.0f;
-    float splashStartCutoffHertz = 380.0f;
-    float splashEndCutoffHertz = 1850.0f;
+    float splashStartCutoffHertz = 340.0f;
+    float splashEndCutoffHertz = 1750.0f;
 
     float leftGain = 0.0f;
     float rightGain = 0.0f;
@@ -74,7 +76,8 @@ struct ModalImpactVoice {
     std::uint32_t activeResonatorCount = 0U;
 };
 
-// Tracks grounded bipedal walking/sprinting cadence and natural heel-strike + toe-roll footsteps.
+// Purely event-driven bounded voice pool for solid contact impacts and grounded bipedal footsteps.
+// Near-simultaneous same-direction impacts coalesce via RMS energy summation to protect real-time voice budgets.
 struct ModalImpactAndFootstepState {
     std::array<ModalImpactVoice, maximumActiveModalImpactVoices> impactVoices{};
     double stridePhaseAccumulator = 0.0;
@@ -83,6 +86,7 @@ struct ModalImpactAndFootstepState {
     SolidImpactEvent pendingToePushOffEvent{};
     bool nextFootIsRight = false;
     std::uint64_t stepSequenceCounter = 1U;
+    std::uint64_t coalescedImpactCount = 0U;
 };
 
 } // namespace derivean::engine::proceduralAudio
