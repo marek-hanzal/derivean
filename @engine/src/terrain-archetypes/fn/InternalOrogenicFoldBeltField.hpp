@@ -170,15 +170,15 @@ struct OrogenicMacroEvaluationSample {
         (1.0 - 0.85 * valleyFloorOpening) * evaluateOrogenicHeroThrustSpireMeters(warpedSurfaceMeters, massifSkeleton,
                                                                                   vigor, horizontalFilterWidthMeters,
                                                                                   frames, seed);
-    // All macro peak prominence lives in resolved macro octaves (>= 420 m, invariant across Rings 0..5..6) while
-    // sub-200 m octaves stay strictly zero-mean fine rock ribs so mountain summits never grow across ring seams!
+    // All primary mountain peak prominence lives in macro octaves resolved through Ring 6 (920 m .. 3,600 m, up to
+    // 24.6 km) while sub-500 m octaves stay strictly zero-mean and restrained so peaks never explode upward at 6.1 km!
     const double rawBedrockReliefMeters =
         regionalEnvelopeMeters + mesoEnvelopeOffsetMeters +
-        vigor * (-600.0 + massifRidgeGain * (960.0 * resolvedFoldSpine + 840.0 * resolvedRidgeOne +
-                                             515.0 * hierarchyOne * (resolvedRidgeTwo - 0.22) +
-                                             255.0 * hierarchyTwo * (resolvedRidgeThree - 0.26) +
-                                             18.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.42) +
-                                             7.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.42) +
+        vigor * (-600.0 + massifRidgeGain * (1000.0 * resolvedFoldSpine + 880.0 * resolvedRidgeOne +
+                                             610.0 * hierarchyOne * (resolvedRidgeTwo - 0.22) +
+                                             75.0 * hierarchyTwo * (resolvedRidgeThree - 0.42) +
+                                             16.0 * nyquistRidgeFour * hierarchyThree * (ridgeFour - 0.42) +
+                                             6.0 * nyquistRidgeFive * hierarchyThree * (ridgeFive - 0.42) +
                                              2.5 * nyquistRidgeSix * hierarchyThree * (ridgeSix - 0.42))) +
         cirqueExcavationMeters * (1.0 - 0.65 * valleyFloorOpening) + heroSpireReliefMeters;
 
