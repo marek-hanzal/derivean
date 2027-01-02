@@ -1,4 +1,4 @@
-// Cohesive PlanetControl core command and presentation-setting facade (308 lines).
+// Cohesive PlanetControl core command and presentation-setting facade (307 lines).
 #include "planet/service/PlanetControl.hpp"
 
 #include "planet/fn/PlanetMapCacheOperations.hpp"

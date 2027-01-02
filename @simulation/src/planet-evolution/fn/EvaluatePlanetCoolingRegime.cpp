@@ -1,4 +1,4 @@
-// Cohesive planetary cooling-regime classifier (463 lines): fuses five full-planet magma-ocean, fluid-lid, thin-lid,
+// Cohesive planetary cooling-regime classifier (439 lines): fuses five full-planet magma-ocean, fluid-lid, thin-lid,
 // cooling-timescale, and atmosphere-activity scans into one parallel deterministic chunked reduction (1T == NT).
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 

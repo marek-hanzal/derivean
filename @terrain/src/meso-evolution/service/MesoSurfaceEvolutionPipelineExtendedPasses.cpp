@@ -1,4 +1,4 @@
-// Cohesive pass-recording implementation (327 lines) for Operators 8..11 of MesoSurfaceEvolutionPipeline; kept
+// Cohesive pass-recording implementation (352 lines) for Operators 8..11 of MesoSurfaceEvolutionPipeline; kept
 // together because all 4 extended operators share one coarse/fine ping-pong resource lifecycle and binding contract:
 // - Operator 8: EffusiveFlowAndTephraPass (cellular Bingham-plastic flow + downwind exponential tephra)
 // - Operator 9: KarstDissolutionPass (organic polygonal cockpit dissolution, residual towers, dolines, polje)
@@ -12,6 +12,20 @@
 #include <array>
 
 namespace derivean::terrain::meso_evolution {
+namespace {
+
+[[nodiscard]] std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> buildExtendedFineOutputs(
+    SDL_GPUTexture* elevationTexture, SDL_GPUTexture* materialTexture, SDL_GPUTexture* extendedStateTexture,
+    SDL_GPUTexture* dummyStorageTexture, bool cycleOutputs) noexcept {
+    return {{
+        {.texture = elevationTexture, .mip_level = 0U, .layer = 0U, .cycle = cycleOutputs},
+        {.texture = materialTexture, .mip_level = 0U, .layer = 0U, .cycle = cycleOutputs},
+        {.texture = extendedStateTexture, .mip_level = 0U, .layer = 0U, .cycle = cycleOutputs},
+        {.texture = dummyStorageTexture, .mip_level = 0U, .layer = 0U, .cycle = false},
+    }};
+}
+
+} // namespace
 
 bool MesoSurfaceEvolutionPipeline::recordExtendedDownsamplePass(SDL_GPUCommandBuffer* commandBuffer,
                                                                 const MesoEvolutionRecipe& recipe,
@@ -23,13 +37,13 @@ bool MesoSurfaceEvolutionPipeline::recordExtendedDownsamplePass(SDL_GPUCommandBu
     SDL_GPUTexture* baseFineMaterial = activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_;
     SDL_GPUTexture* baseFineExtended =
         hasExtendedState ? (activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_)
-                         : dummyStorageRgba16fTexture_;
+                         : dummySampledRgba16fTexture_;
 
     const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
         {.texture = baseFineElevation, .sampler = nearestClampSampler_},
         {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
         {.texture = baseFineExtended, .sampler = nearestClampSampler_},
-        {.texture = dummyStorageRgba16fTexture_, .sampler = nearestClampSampler_},
+        {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
         {.texture = baseFineElevation, .sampler = nearestClampSampler_},
         {.texture = baseFineElevation, .sampler = nearestClampSampler_},
         {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
@@ -60,7 +74,7 @@ bool MesoSurfaceEvolutionPipeline::recordExtendedCoarseLoop(SDL_GPUCommandBuffer
     SDL_GPUTexture* baseFineMaterial = activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_;
     SDL_GPUTexture* baseFineExtended =
         hasExtendedState ? (activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_)
-                         : dummyStorageRgba16fTexture_;
+                         : dummySampledRgba16fTexture_;
 
     for (std::uint32_t iterationIndex = 0U; iterationIndex < iterationCount; ++iterationIndex) {
         const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
@@ -117,7 +131,7 @@ bool MesoSurfaceEvolutionPipeline::recordExtendedFineUpsampleAndPolish(
     SDL_GPUTexture* baseFineMaterial = activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_;
     SDL_GPUTexture* baseFineExtended =
         hasExtendedState ? (activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_)
-                         : dummyStorageRgba16fTexture_;
+                         : dummySampledRgba16fTexture_;
     SDL_GPUTexture* coarseTransientTexture = coarseIsB ? transientFlowCoarseTextureB_ : transientFlowCoarseTextureA_;
 
     // 1. Coarse -> Fine 2048x2048 C2 bicubic delta upsample + operator-specific fine projection.
@@ -135,21 +149,11 @@ bool MesoSurfaceEvolutionPipeline::recordExtendedFineUpsampleAndPolish(
             {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
             {.texture = baseFineExtended, .sampler = nearestClampSampler_},
         }};
-        const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> outputs{{
-            {.texture = activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,
-             .mip_level = 0U,
-             .layer = 0U,
-             .cycle = true},
-            {.texture = activeMaterialIsB ? surfaceMaterialFineTextureA_ : surfaceMaterialFineTextureB_,
-             .mip_level = 0U,
-             .layer = 0U,
-             .cycle = true},
-            {.texture = activeExtendedStateIsB ? extendedStateFineTextureA_ : extendedStateFineTextureB_,
-             .mip_level = 0U,
-             .layer = 0U,
-             .cycle = true},
-            {.texture = dummyStorageRgba16fTexture_, .mip_level = 0U, .layer = 0U, .cycle = false},
-        }};
+        const auto outputs =
+            buildExtendedFineOutputs(activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,
+                                     activeMaterialIsB ? surfaceMaterialFineTextureA_ : surfaceMaterialFineTextureB_,
+                                     activeExtendedStateIsB ? extendedStateFineTextureA_ : extendedStateFineTextureB_,
+                                     dummyStorageRgba16fTexture_, true);
         const MesoExtendedOperatorUniforms uniforms = packExtendedOperatorUniforms(
             recipe, upsampleMode, mesoEvolutionFineDimension, 0U, 1U, activeOperatorWeight, hasExtendedState, false);
         if (!dispatchMesoEvolutionComputePass(commandBuffer, extendedOperatorsPipeline_, samplers, outputs, uniforms,
@@ -162,7 +166,8 @@ bool MesoSurfaceEvolutionPipeline::recordExtendedFineUpsampleAndPolish(
         hasExtendedState = true;
     }
 
-    // 2. Optional fine 2048x2048 sharpening iterations (karst fluting/doline rims, exfoliation arch lips/frost steps).
+    // 2. Optional fine 2048x2048 sharpening iterations (karst fluting/doline rims; unused reference slots bind sampled
+    // dummy so no ping-pong destination texture is ever aliased as a sampler).
     for (std::uint32_t iterationIndex = 0U; iterationIndex < fineIterationCount; ++iterationIndex) {
         const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = activeElevationIsB ? elevationFineTextureB_ : elevationFineTextureA_,
@@ -173,26 +178,15 @@ bool MesoSurfaceEvolutionPipeline::recordExtendedFineUpsampleAndPolish(
              .sampler = nearestClampSampler_},
             {.texture = coarseTransientTexture, .sampler = nearestClampSampler_},
             {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
-            {.texture = baseFineElevation, .sampler = nearestClampSampler_},
-            {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
-            {.texture = activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_,
-             .sampler = nearestClampSampler_},
+            {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
+            {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
+            {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
         }};
-        const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> outputs{{
-            {.texture = activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,
-             .mip_level = 0U,
-             .layer = 0U,
-             .cycle = false},
-            {.texture = activeMaterialIsB ? surfaceMaterialFineTextureA_ : surfaceMaterialFineTextureB_,
-             .mip_level = 0U,
-             .layer = 0U,
-             .cycle = false},
-            {.texture = activeExtendedStateIsB ? extendedStateFineTextureA_ : extendedStateFineTextureB_,
-             .mip_level = 0U,
-             .layer = 0U,
-             .cycle = false},
-            {.texture = dummyStorageRgba16fTexture_, .mip_level = 0U, .layer = 0U, .cycle = false},
-        }};
+        const auto outputs =
+            buildExtendedFineOutputs(activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,
+                                     activeMaterialIsB ? surfaceMaterialFineTextureA_ : surfaceMaterialFineTextureB_,
+                                     activeExtendedStateIsB ? extendedStateFineTextureA_ : extendedStateFineTextureB_,
+                                     dummyStorageRgba16fTexture_, false);
         const MesoExtendedOperatorUniforms uniforms =
             packExtendedOperatorUniforms(recipe, finePolishMode, mesoEvolutionFineDimension, iterationIndex,
                                          fineIterationCount, activeOperatorWeight, true, false);
@@ -263,12 +257,12 @@ bool MesoSurfaceEvolutionPipeline::recordMassWastingLandslidePass(SDL_GPUCommand
             activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_;
         SDL_GPUTexture* baseFineExtended =
             hasExtendedState ? (activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_)
-                             : dummyStorageRgba16fTexture_;
+                             : dummySampledRgba16fTexture_;
         const std::array<SDL_GPUTextureSamplerBinding, 8U> searchSamplers{{
             {.texture = elevationCoarseTextureA_, .sampler = nearestClampSampler_},
             {.texture = surfaceMaterialCoarseTextureA_, .sampler = nearestClampSampler_},
             {.texture = extendedStateCoarseTextureA_, .sampler = nearestClampSampler_},
-            {.texture = dummyStorageRgba16fTexture_, .sampler = nearestClampSampler_},
+            {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
             {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
             {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
             {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
@@ -318,10 +312,41 @@ bool MesoSurfaceEvolutionPipeline::recordFreezeThawAndExfoliationPass(SDL_GPUCom
                                   hasExtendedState, coarseIsB, activeMaterialIsB, activeExtendedStateIsB)) {
         return false;
     }
-    const std::uint32_t fineSteps = std::min(recipe.freezeThawAndExfoliation.iterationCount, 5U);
-    return recordExtendedFineUpsampleAndPolish(commandBuffer, recipe, 8U, 7U, fineSteps, weight, coarseIsB,
-                                               activeElevationIsB, activeMaterialIsB, activeExtendedStateIsB,
-                                               hasExtendedState);
+    // Single exact 2048x2048 exfoliation/cryoplanation projection pass from active fine baseline -> inactive outputs
+    // using the coarse smoothDomeField (zero SRV+UAV aliasing on baseline elevation).
+    constexpr std::uint32_t fineGroups = mesoEvolutionFineDimension / 16U;
+    SDL_GPUTexture* baseFineElevation = activeElevationIsB ? elevationFineTextureB_ : elevationFineTextureA_;
+    SDL_GPUTexture* baseFineMaterial = activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_;
+    SDL_GPUTexture* baseFineExtended =
+        hasExtendedState ? (activeExtendedStateIsB ? extendedStateFineTextureB_ : extendedStateFineTextureA_)
+                         : dummySampledRgba16fTexture_;
+    SDL_GPUTexture* coarseTransientTexture = coarseIsB ? transientFlowCoarseTextureB_ : transientFlowCoarseTextureA_;
+    const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
+        {.texture = baseFineElevation, .sampler = nearestClampSampler_},
+        {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
+        {.texture = baseFineExtended, .sampler = nearestClampSampler_},
+        {.texture = coarseTransientTexture, .sampler = nearestClampSampler_},
+        {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
+        {.texture = baseFineElevation, .sampler = nearestClampSampler_},
+        {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
+        {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
+    }};
+    const auto outputs =
+        buildExtendedFineOutputs(activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,
+                                 activeMaterialIsB ? surfaceMaterialFineTextureA_ : surfaceMaterialFineTextureB_,
+                                 activeExtendedStateIsB ? extendedStateFineTextureA_ : extendedStateFineTextureB_,
+                                 dummyStorageRgba16fTexture_, true);
+    const MesoExtendedOperatorUniforms uniforms =
+        packExtendedOperatorUniforms(recipe, 7U, mesoEvolutionFineDimension, 0U, 1U, weight, hasExtendedState, false);
+    if (!dispatchMesoEvolutionComputePass(commandBuffer, extendedOperatorsPipeline_, samplers, outputs, uniforms,
+                                          fineGroups)) {
+        return false;
+    }
+    activeElevationIsB = !activeElevationIsB;
+    activeMaterialIsB = !activeMaterialIsB;
+    activeExtendedStateIsB = !activeExtendedStateIsB;
+    hasExtendedState = true;
+    return true;
 }
 
 } // namespace derivean::terrain::meso_evolution

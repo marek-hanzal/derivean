@@ -1,4 +1,4 @@
-// Cohesive canonical C^1 Hermite cross-tile overlap sampler for the live 2x2 GPU MesoSurfaceTilePool (263 lines;
+// Cohesive canonical C^1 Hermite cross-tile overlap sampler for the live 2x2 GPU MesoSurfaceTilePool (262 lines;
 // 20 km x 20 km window): shared across ApplyMesoSurfaceToClipmap, BuildGpuTerrainMeshlets, and visibility resolve,
 // with 512 m cross-tile blending, 1,024 m outer perimeter fading, and sentinel-safe 4-tap water surface filtering.
 #pragma once

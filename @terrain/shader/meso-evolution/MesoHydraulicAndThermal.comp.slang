@@ -160,7 +160,8 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     const float centerHeight = tileElevationMeters[centerShared];
     const float centerResistance = tileRockResistance[centerShared];
     const int2 centerTexel = int2(dispatchThreadIdentifier.xy);
-    const bool hasPriorFlowState = (!thermalOnlyMode) || (hydraulicWeight > 0.0);
+    const bool hasPriorFlowState =
+        (!thermalOnlyMode) || (hydraulicUniforms.cellSpacingAndOperatorWeights.y > 0.0);
     const float4 previousFlowState =
         hasPriorFlowState ? sampleGridTexelNearest(sourceFlowTexture, centerTexel, gridDimension)
                           : float4(0.0, 0.0, 0.0, 0.0);

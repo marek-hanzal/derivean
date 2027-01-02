@@ -17,6 +17,7 @@
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
 #include "meso-evolution/fn/SamplePlanetaryMesoSeedGrid.hpp"
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
+#include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <glm/geometric.hpp>
 #include <numbers>
@@ -802,11 +804,16 @@ using namespace terrain::meso_evolution;
         adaptiveTriangleParity.observerLeafEdgeMeters <= 4.05 &&
         adaptiveTriangleParity.maximumElevationDeltaMeters <= 0.15 &&
         adaptiveTriangleParity.maximumSignedDistanceAtTriangleMeters <= 0.15;
+    const char* metalDebugLayerValue = std::getenv("MTL_DEBUG_LAYER");
+    const bool metalValidationActive =
+        graphicsDevice.gpuValidationEnabled() || (metalDebugLayerValue != nullptr && metalDebugLayerValue[0] == '1');
+    const double flyEncodeBudgetMilliseconds = metalValidationActive ? 30.0 : 12.0;
     const bool passed = normalFrame != nullptr && clayFrame != nullptr && mesoBindings.active &&
                         mesoBindings.cachedValidTileCount == 4U && meshletVramOk && physicalMasksPopulatedAndFinite &&
                         collisionField != nullptr && collisionField->isReady() && clipmapMesoDeltaMeters < 0.05 &&
                         adaptiveTriangleParityOk && collisionParityDeltaMeters < 1.25 &&
-                        clayVsNormal.meanAbsoluteChannelDifference > 1.0 && meanFlyEncodeMilliseconds < 12.0;
+                        clayVsNormal.meanAbsoluteChannelDifference > 1.0 &&
+                        meanFlyEncodeMilliseconds < flyEncodeBudgetMilliseconds;
     std::printf("  [live-meso] renderer+collision active=%d tiles=%u masksOk=%d meshletVram=%.1fMiB mesoVram=%.1fMiB "
                 "mesoY=%.2fm cpu64Y=%.2fm(ok=%d) clipmapDelta=%.4fm triCollMax=%.4fm(sdf=%.4fm,cov=%u/%u,edge=%.1fm) "
                 "bedCollDelta=%.3fm clayDiff=%.2f flyEncode=%.2fms\n",
@@ -821,6 +828,205 @@ using namespace terrain::meso_evolution;
     return passed;
 }
 
+[[nodiscard]] bool verifyHydraulicMasksPreservedThroughStandaloneThermalPass(
+    render::device::GraphicsDevice& graphicsDevice) {
+    MesoSurfaceEvolutionPipeline pipeline{};
+    std::string errorMessage;
+    if (!pipeline.initialize(graphicsDevice.deviceHandle(), errorMessage, true, true, true)) {
+        std::fprintf(stderr, "  [live-meso] hydraulic+thermal regression init failed: %s\n", errorMessage.c_str());
+        return false;
+    }
+
+    struct PhysicalMaskSummary {
+        bool allFinite = false;
+        double bedrockExposureMean = 0.0;
+        double talusDepositMean = 0.0;
+        double alluvialSedimentMean = 0.0;
+        double waterFlowAccumulationMean = 0.0;
+        double waterFlowAccumulationMaximum = 0.0;
+        double incisionMaskMean = 0.0;
+    };
+
+    auto bakeAndMeasureCenterMasks = [&](const MesoEvolutionRecipe& recipe, PhysicalMaskSummary& summaryOut) -> bool {
+        SDL_GPUCommandBuffer* bakeCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        if (bakeCommandBuffer == nullptr) {
+            return false;
+        }
+        const bool recorded = pipeline.recordEvolutionBake(bakeCommandBuffer, recipe, nullptr, nullptr);
+        if (!recorded) {
+            SDL_CancelGPUCommandBuffer(bakeCommandBuffer);
+            return false;
+        }
+        if (!SDL_SubmitGPUCommandBuffer(bakeCommandBuffer)) {
+            return false;
+        }
+
+        const MesoEvolutionOutputs evolutionOutputs = pipeline.outputs();
+        if (evolutionOutputs.primaryPhysicalMasksTexture == nullptr ||
+            evolutionOutputs.legacyMacroMasksTexture == nullptr) {
+            return false;
+        }
+
+        constexpr std::uint32_t patchSide = 512U;
+        if (evolutionOutputs.gridDimension < patchSide) {
+            return false;
+        }
+        const std::uint32_t patchOrigin = (evolutionOutputs.gridDimension - patchSide) / 2U;
+        constexpr std::uint32_t primaryPatchBytes = patchSide * patchSide * 8U;
+        constexpr std::uint32_t legacyPatchBytes = patchSide * patchSide * 4U;
+        const SDL_GPUTransferBufferCreateInfo transferInfo{
+            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+            .size = primaryPatchBytes + legacyPatchBytes,
+            .props = 0U,
+        };
+        SDL_GPUTransferBuffer* transferBuffer =
+            SDL_CreateGPUTransferBuffer(graphicsDevice.deviceHandle(), &transferInfo);
+        if (transferBuffer == nullptr) {
+            return false;
+        }
+        SDL_GPUCommandBuffer* downloadCommandBuffer = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
+        SDL_GPUCopyPass* copyPass =
+            downloadCommandBuffer != nullptr ? SDL_BeginGPUCopyPass(downloadCommandBuffer) : nullptr;
+        if (copyPass == nullptr) {
+            if (downloadCommandBuffer != nullptr) {
+                SDL_CancelGPUCommandBuffer(downloadCommandBuffer);
+            }
+            SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), transferBuffer);
+            return false;
+        }
+        const SDL_GPUTextureRegion primaryRegion{evolutionOutputs.primaryPhysicalMasksTexture,
+                                                 0U,
+                                                 0U,
+                                                 patchOrigin,
+                                                 patchOrigin,
+                                                 0U,
+                                                 patchSide,
+                                                 patchSide,
+                                                 1U};
+        const SDL_GPUTextureTransferInfo primaryDestination{transferBuffer, 0U, patchSide, patchSide};
+        const SDL_GPUTextureRegion legacyRegion{
+            evolutionOutputs.legacyMacroMasksTexture, 0U, 0U, patchOrigin, patchOrigin, 0U, patchSide, patchSide, 1U};
+        const SDL_GPUTextureTransferInfo legacyDestination{transferBuffer, primaryPatchBytes, patchSide, patchSide};
+        SDL_DownloadFromGPUTexture(copyPass, &primaryRegion, &primaryDestination);
+        SDL_DownloadFromGPUTexture(copyPass, &legacyRegion, &legacyDestination);
+        SDL_EndGPUCopyPass(copyPass);
+
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(downloadCommandBuffer);
+        if (fence == nullptr) {
+            SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), transferBuffer);
+            return false;
+        }
+        SDL_WaitForGPUFences(graphicsDevice.deviceHandle(), true, &fence, 1U);
+        SDL_ReleaseGPUFence(graphicsDevice.deviceHandle(), fence);
+
+        const auto* mappedBytes = static_cast<const std::byte*>(
+            SDL_MapGPUTransferBuffer(graphicsDevice.deviceHandle(), transferBuffer, false));
+        if (mappedBytes == nullptr) {
+            SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), transferBuffer);
+            return false;
+        }
+        const auto* primaryHalfWords = reinterpret_cast<const std::uint16_t*>(mappedBytes);
+        const auto* legacyRgbaBytes = reinterpret_cast<const std::uint8_t*>(mappedBytes + primaryPatchBytes);
+        constexpr std::size_t texelCount = static_cast<std::size_t>(patchSide) * patchSide;
+        bool allFinite = true;
+        double exposureSum = 0.0;
+        double talusSum = 0.0;
+        double alluvialSum = 0.0;
+        double waterFlowSum = 0.0;
+        double waterFlowMaximum = 0.0;
+        double incisionSum = 0.0;
+        for (std::size_t texelIndex = 0U; texelIndex < texelCount; ++texelIndex) {
+            const float exposure = engine::surfaceExplorer::decodeBinary16ToFloat(primaryHalfWords[texelIndex * 4U]);
+            const float talus = engine::surfaceExplorer::decodeBinary16ToFloat(primaryHalfWords[texelIndex * 4U + 1U]);
+            const float alluvial =
+                engine::surfaceExplorer::decodeBinary16ToFloat(primaryHalfWords[texelIndex * 4U + 2U]);
+            const float waterFlow =
+                engine::surfaceExplorer::decodeBinary16ToFloat(primaryHalfWords[texelIndex * 4U + 3U]);
+            if (!std::isfinite(exposure) || !std::isfinite(talus) || !std::isfinite(alluvial) ||
+                !std::isfinite(waterFlow)) {
+                allFinite = false;
+            }
+            exposureSum += static_cast<double>(exposure);
+            talusSum += static_cast<double>(talus);
+            alluvialSum += static_cast<double>(alluvial);
+            waterFlowSum += static_cast<double>(waterFlow);
+            waterFlowMaximum = std::max(waterFlowMaximum, static_cast<double>(waterFlow));
+            incisionSum += static_cast<double>(legacyRgbaBytes[texelIndex * 4U + 2U]) / 255.0;
+        }
+        SDL_UnmapGPUTransferBuffer(graphicsDevice.deviceHandle(), transferBuffer);
+        SDL_ReleaseGPUTransferBuffer(graphicsDevice.deviceHandle(), transferBuffer);
+
+        const auto sampleCountDouble = static_cast<double>(texelCount);
+        summaryOut = PhysicalMaskSummary{
+            .allFinite = allFinite,
+            .bedrockExposureMean = exposureSum / sampleCountDouble,
+            .talusDepositMean = talusSum / sampleCountDouble,
+            .alluvialSedimentMean = alluvialSum / sampleCountDouble,
+            .waterFlowAccumulationMean = waterFlowSum / sampleCountDouble,
+            .waterFlowAccumulationMaximum = waterFlowMaximum,
+            .incisionMaskMean = incisionSum / sampleCountDouble,
+        };
+        return true;
+    };
+
+    MesoEvolutionRecipe hydraulicOnlyRecipe{};
+    hydraulicOnlyRecipe.domainSpanMeters = 10000.0F;
+    hydraulicOnlyRecipe.seedSalt = 68301U;
+    hydraulicOnlyRecipe.standingWaterDatumMeters = 0.0F;
+    hydraulicOnlyRecipe.tectonicUpliftAndFault.weight = 1.0F;
+    hydraulicOnlyRecipe.tectonicUpliftAndFault.baseElevationMeters = 420.0F;
+    hydraulicOnlyRecipe.tectonicUpliftAndFault.upliftAmplitudeMeters = 1200.0F;
+    hydraulicOnlyRecipe.tectonicUpliftAndFault.faultThrowMeters = 450.0F;
+    hydraulicOnlyRecipe.tectonicUpliftAndFault.regionalSlopeSouth = -0.06F;
+    hydraulicOnlyRecipe.bedrockStratigraphyHardness.weight = 0.85F;
+    hydraulicOnlyRecipe.hydraulicErosionAndAlluvial.weight = 1.0F;
+    hydraulicOnlyRecipe.hydraulicErosionAndAlluvial.coarseIterationCount = 32U;
+    hydraulicOnlyRecipe.hydraulicErosionAndAlluvial.fineIterationCount = 8U;
+    hydraulicOnlyRecipe.hydraulicErosionAndAlluvial.rainfallRate = 0.18F;
+    hydraulicOnlyRecipe.hydraulicErosionAndAlluvial.incisionCoefficient = 1.90F;
+    hydraulicOnlyRecipe.hydraulicErosionAndAlluvial.transportCapacityCoefficient = 3.00F;
+    hydraulicOnlyRecipe.hydraulicErosionAndAlluvial.alluvialDepositionRate = 0.36F;
+    hydraulicOnlyRecipe.thermalTalus.weight = 0.0F;
+    hydraulicOnlyRecipe.thermalTalus.iterationCount = 0U;
+
+    MesoEvolutionRecipe hydraulicAndThermalRecipe = hydraulicOnlyRecipe;
+    hydraulicAndThermalRecipe.thermalTalus.weight = 0.85F;
+    hydraulicAndThermalRecipe.thermalTalus.iterationCount = 6U;
+    hydraulicAndThermalRecipe.thermalTalus.reposeSlopeTangent = 0.20F;
+    hydraulicAndThermalRecipe.thermalTalus.competentRockSlopeThreshold = 0.45F;
+    hydraulicAndThermalRecipe.thermalTalus.diffusionRate = 0.06F;
+    hydraulicAndThermalRecipe.thermalTalus.screeDepositionGain = 1.20F;
+
+    PhysicalMaskSummary hydraulicOnlySummary{};
+    PhysicalMaskSummary hydraulicAndThermalSummary{};
+    const bool bakedBoth = bakeAndMeasureCenterMasks(hydraulicOnlyRecipe, hydraulicOnlySummary) &&
+                           bakeAndMeasureCenterMasks(hydraulicAndThermalRecipe, hydraulicAndThermalSummary);
+    pipeline.shutdown();
+
+    const bool hydraulicBaselineValid =
+        hydraulicOnlySummary.allFinite && hydraulicOnlySummary.waterFlowAccumulationMean > 0.01 &&
+        hydraulicOnlySummary.waterFlowAccumulationMaximum > 0.10 && hydraulicOnlySummary.alluvialSedimentMean > 0.005 &&
+        hydraulicOnlySummary.incisionMaskMean > 0.01 && hydraulicOnlySummary.bedrockExposureMean > 0.01;
+    const bool hydraulicPreservedThroughThermal =
+        hydraulicAndThermalSummary.allFinite &&
+        hydraulicAndThermalSummary.waterFlowAccumulationMean >= hydraulicOnlySummary.waterFlowAccumulationMean * 0.40 &&
+        hydraulicAndThermalSummary.waterFlowAccumulationMaximum >= 0.10 &&
+        hydraulicAndThermalSummary.alluvialSedimentMean >= hydraulicOnlySummary.alluvialSedimentMean * 0.40 &&
+        hydraulicAndThermalSummary.incisionMaskMean >= hydraulicOnlySummary.incisionMaskMean * 0.40 &&
+        hydraulicAndThermalSummary.bedrockExposureMean > 0.01 &&
+        hydraulicAndThermalSummary.talusDepositMean > hydraulicOnlySummary.talusDepositMean;
+    const bool passed = bakedBoth && hydraulicBaselineValid && hydraulicPreservedThroughThermal;
+    std::printf("  [live-meso] hydraulic+thermal-preservation baked=%d waterMean=%.4f->%.4f waterMax=%.4f->%.4f "
+                "alluvial=%.4f->%.4f incision=%.4f->%.4f talus=%.4f->%.4f\n",
+                bakedBoth ? 1 : 0, hydraulicOnlySummary.waterFlowAccumulationMean,
+                hydraulicAndThermalSummary.waterFlowAccumulationMean, hydraulicOnlySummary.waterFlowAccumulationMaximum,
+                hydraulicAndThermalSummary.waterFlowAccumulationMaximum, hydraulicOnlySummary.alluvialSedimentMean,
+                hydraulicAndThermalSummary.alluvialSedimentMean, hydraulicOnlySummary.incisionMaskMean,
+                hydraulicAndThermalSummary.incisionMaskMean, hydraulicOnlySummary.talusDepositMean,
+                hydraulicAndThermalSummary.talusDepositMean);
+    return passed;
+}
+
 } // namespace
 
 bool verifyLiveMesoPlanetIntegrationGpu(render::device::GraphicsDevice& graphicsDevice) {
@@ -831,6 +1037,7 @@ bool verifyLiveMesoPlanetIntegrationGpu(render::device::GraphicsDevice& graphics
     passed &= verifyRecipeCompilerSensitivityAndDeterminism();
     passed &= verifySeedGridHaloEqualityAndWorkQueueDeterminism(planetaryRelief, centerExplorer);
     passed &= verifyCdlodMorphMonotonicityAndHorizonContinuity();
+    passed &= verifyHydraulicMasksPreservedThroughStandaloneThermalPass(graphicsDevice);
     passed &= verifyMultiTileSeamContinuityOnGpu(graphicsDevice, planetaryRelief, centerExplorer);
     passed &= verifyLivePlanetRendererCollisionAndFlyover(graphicsDevice, planetaryRelief);
     passed &= verifyAdaptiveQuadtreeSaturationDeterminismAndClipmapInvariance(graphicsDevice, planetaryRelief);

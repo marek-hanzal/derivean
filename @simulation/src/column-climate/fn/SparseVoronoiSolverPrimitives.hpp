@@ -1,4 +1,4 @@
-// Cohesive 64-byte-aligned SoA sparse Voronoi BiCGSTAB linear-algebra primitives (412 lines): branchless 6-slot
+// Cohesive 64-byte-aligned SoA sparse Voronoi BiCGSTAB linear-algebra primitives (363 lines): branchless 6-slot
 // Highway SIMD matrix-vector products, HighwayCompensatedAccumulator deterministic dots, damped Jacobi sweeps, and
 // Highway SIMD preconditioner verification (see docs/credits.md: Google Highway).
 #pragma once

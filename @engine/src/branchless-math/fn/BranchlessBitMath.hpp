@@ -128,30 +128,41 @@ namespace derivean::engine::branchlessMath {
     return std::bit_cast<float>(resolvedFloatBits);
 }
 
-// Branchless IEEE-754 binary32 -> binary16 encoder saturating overflow/non-finite inputs to +/-65504 (0x7BFF) and
-// preserving signed zero and rounded subnormals with zero undefined shifts.
+// Branchless IEEE-754 binary32 -> binary16 encoder using round-to-nearest-even across all finite normal and subnormal
+// values (100% bit-exact round-trip across all 63,488 finite binary16 bit patterns), saturating overflow
+// (|floatValue| >= 65520.0f) and non-finite inputs (+/-Inf, NaN) to +/-65504 (0x7BFF / 0xFBFF) with zero branches and
+// zero undefined shifts.
 [[nodiscard]] constexpr std::uint16_t encodeFloatToBinary16Branchless(float floatValue) noexcept {
     const std::uint32_t rawFloatBits = std::bit_cast<std::uint32_t>(floatValue);
     const std::uint32_t signBitMask = (rawFloatBits >> 16U) & 0x8000U;
     const std::int32_t shiftedExponent = static_cast<std::int32_t>((rawFloatBits >> 23U) & 0xFFU) - 112;
     const std::uint32_t mantissaField = rawFloatBits & 0x007FFFFFU;
 
+    // Subnormal magnitude in units of 2^-24 is (mantissaField | 0x00800000U) / 2^(14 - shiftedExponent).
+    // Clamping shiftedExponent into [-10, 0] keeps subnormalRightShift strictly in [14, 24] (zero undefined shifts).
     const std::int32_t clampedSubnormalExponent = selectBranchlessInt32(
         shiftedExponent < -10, -10, selectBranchlessInt32(shiftedExponent > 0, 0, shiftedExponent));
     const auto subnormalRightShift = static_cast<std::uint32_t>(14 - clampedSubnormalExponent);
-    const std::uint32_t shiftedSubnormalMantissa = (mantissaField | 0x00800000U) >> subnormalRightShift;
-    const std::uint32_t subnormalResult = signBitMask | ((shiftedSubnormalMantissa + 1U) >> 1U);
+    const std::uint32_t fullSubnormalMantissa = mantissaField | 0x00800000U;
+    const std::uint32_t subnormalLeastSignificantBit = (fullSubnormalMantissa >> subnormalRightShift) & 1U;
+    const std::uint32_t subnormalRoundingBias =
+        ((1U << (subnormalRightShift - 1U)) - 1U) + subnormalLeastSignificantBit;
+    const std::uint32_t roundedSubnormalBits = (fullSubnormalMantissa + subnormalRoundingBias) >> subnormalRightShift;
+    const std::uint32_t subnormalResult = signBitMask | roundedSubnormalBits;
 
-    const std::uint32_t roundedMantissa = (mantissaField + 0x00001000U) >> 13U;
-    const auto clampedNormalExponent =
-        static_cast<std::uint32_t>(selectBranchlessInt32(shiftedExponent < 1, 1, shiftedExponent));
-    const std::uint32_t normalResult = signBitMask | ((clampedNormalExponent << 10U) + roundedMantissa);
+    const std::uint32_t normalLeastSignificantBit = (mantissaField >> 13U) & 1U;
+    const std::uint32_t roundedMantissa = (mantissaField + 0x00000FFFU + normalLeastSignificantBit) >> 13U;
+    const auto clampedNormalExponent = static_cast<std::uint32_t>(selectBranchlessInt32(
+        shiftedExponent < 1, 1, selectBranchlessInt32(shiftedExponent > 31, 31, shiftedExponent)));
+    const std::uint32_t normalMagnitudeBits = (clampedNormalExponent << 10U) + roundedMantissa;
+    const std::uint32_t normalResult = signBitMask | normalMagnitudeBits;
     const std::uint32_t saturatedResult = signBitMask | 0x7BFFU;
 
+    const bool saturatesToMaximumFinite = (shiftedExponent >= 31) | (normalMagnitudeBits >= 0x7C00U);
     const std::uint32_t underflowOrSubnormalBits =
         selectBitsMaskedUint32(conditionMaskUint32(shiftedExponent < -10), signBitMask, subnormalResult);
     const std::uint32_t normalOrSaturatedBits =
-        selectBitsMaskedUint32(conditionMaskUint32(shiftedExponent >= 31), saturatedResult, normalResult);
+        selectBitsMaskedUint32(conditionMaskUint32(saturatesToMaximumFinite), saturatedResult, normalResult);
     const std::uint32_t resolvedHalfBits = selectBitsMaskedUint32(conditionMaskUint32(shiftedExponent <= 0),
                                                                   underflowOrSubnormalBits, normalOrSaturatedBits);
     return static_cast<std::uint16_t>(resolvedHalfBits);

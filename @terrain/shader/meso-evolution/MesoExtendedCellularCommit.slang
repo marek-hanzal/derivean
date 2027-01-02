@@ -1,5 +1,5 @@
 // Cohesive cellular flow/debris commit and world-locked planetary landslide nucleation owner for
-// MesoExtendedOperators.comp.slang (293 lines; strictly physical-geometric mechanisms, zero abbreviations).
+// MesoExtendedOperators.comp.slang (295 lines; strictly physical-geometric mechanisms, zero abbreviations).
 #pragma once
 
 #include "meso-evolution/MesoExtendedOperatorStages.slang"
@@ -47,7 +47,9 @@ void executeKarstModeAndCommit(uint2 pixelCoordinate, float2 domainHorizontalMet
     destinationElevationTexture.Store(pixelCoordinate, nextElevationMeters);
     destinationSurfaceMaterialTexture.Store(pixelCoordinate, nextMaterial);
     destinationExtendedStateTexture.Store(pixelCoordinate, nextExtended);
-    destinationTransientFlowTexture.Store(pixelCoordinate, centerTransient);
+    if (!isFineLevel) {
+        destinationTransientFlowTexture.Store(pixelCoordinate, centerTransient);
+    }
 }
 
 int2 resolveLandslideSectorCandidateTexel(uint linearLocalIndex) {

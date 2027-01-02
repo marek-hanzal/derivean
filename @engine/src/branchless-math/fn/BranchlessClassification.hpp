@@ -84,15 +84,18 @@ constexpr void updateTopTwoCandidatesBranchlessUint8Double(std::uint8_t candidat
                                                            std::uint8_t& runnerUpClassInOut,
                                                            double& runnerUpScoreInOut) noexcept {
     const bool beatsWinner = candidateScore > winningScoreInOut;
-    const bool beatsRunnerUp = (candidateScore > runnerUpScoreInOut) & (candidateClass != winningClassInOut);
+    const bool candidateDiffersFromWinner = candidateClass != winningClassInOut;
+    const bool demoteWinnerToRunnerUp = beatsWinner & candidateDiffersFromWinner;
+    const bool beatsRunnerUp = (candidateScore > runnerUpScoreInOut) & candidateDiffersFromWinner;
 
     const double candidateOrRunnerUpScore = selectBranchlessDouble(beatsRunnerUp, candidateScore, runnerUpScoreInOut);
     const std::uint8_t candidateOrRunnerUpClass =
         selectBranchlessUint8(beatsRunnerUp, candidateClass, runnerUpClassInOut);
 
-    const double nextRunnerUpScore = selectBranchlessDouble(beatsWinner, winningScoreInOut, candidateOrRunnerUpScore);
+    const double nextRunnerUpScore =
+        selectBranchlessDouble(demoteWinnerToRunnerUp, winningScoreInOut, candidateOrRunnerUpScore);
     const std::uint8_t nextRunnerUpClass =
-        selectBranchlessUint8(beatsWinner, winningClassInOut, candidateOrRunnerUpClass);
+        selectBranchlessUint8(demoteWinnerToRunnerUp, winningClassInOut, candidateOrRunnerUpClass);
 
     winningScoreInOut = selectBranchlessDouble(beatsWinner, candidateScore, winningScoreInOut);
     winningClassInOut = selectBranchlessUint8(beatsWinner, candidateClass, winningClassInOut);

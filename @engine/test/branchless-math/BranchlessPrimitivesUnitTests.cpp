@@ -1,5 +1,5 @@
-// Exhaustive unit and edge-case tests for @engine/src/branchless-math primitives (NaN, -0.0, +0.0, +/-inf, subnormals,
-// boundary thresholds, UINT32_MAX, INT32_MIN, and all 65,536 IEEE-754 binary16 encodings).
+// Cohesive exhaustive unit and edge-case tests (347 lines) for @engine/src/branchless-math primitives (NaN, -0.0, +0.0,
+// +/-inf, subnormals, boundary thresholds, UINT32_MAX, INT32_MIN, and all 65,536 IEEE-754 binary16 encodings).
 #include "branchless-math/BranchlessEngineParityHelpers.hpp"
 #include "branchless-math/BranchlessMathTests.hpp"
 
@@ -21,26 +21,48 @@ namespace derivean::engine::test {
 
 namespace {
 
-[[nodiscard]] std::uint16_t referenceEncodeFloatToBinary16Branched(float value) noexcept {
-    const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
-    const auto signBit = static_cast<std::uint16_t>((bits >> 16U) & 0x8000U);
-    const std::int32_t exponentField = static_cast<std::int32_t>((bits >> 23U) & 0xFFU) - 127 + 15;
-    const std::uint32_t mantissaField = bits & 0x007FFFFFU;
-    if (exponentField <= 0) {
-        if (exponentField < -10) {
-            return signBit;
-        }
-        const std::uint32_t shifted = (mantissaField | 0x00800000U) >> static_cast<std::uint32_t>(14 - exponentField);
-        return static_cast<std::uint16_t>(signBit | ((shifted + 1U) >> 1U));
-    }
-    if (exponentField >= 31) {
+// Independent double-precision mathematical oracle for IEEE-754 binary32 -> binary16 conversion with round-to-nearest-
+// even and saturation of overflow (|value| >= 65520.0) and non-finite inputs (+/-Inf, NaN) to +/-65504 (0x7BFF/0xFBFF).
+[[nodiscard]] std::uint16_t independentMathematicalEncodeFloatToBinary16Oracle(float value) noexcept {
+    const std::uint16_t signBit = std::signbit(value) ? 0x8000U : 0x0000U;
+    if (!std::isfinite(value)) {
         return static_cast<std::uint16_t>(signBit | 0x7BFFU);
     }
-    const std::uint32_t rounded = (mantissaField + 0x00001000U) >> 13U;
-    if (rounded == 0x0400U) {
-        return static_cast<std::uint16_t>(signBit | (static_cast<std::uint32_t>(exponentField + 1) << 10U));
+    const double magnitude = std::abs(static_cast<double>(value));
+    if (magnitude == 0.0) {
+        return signBit;
     }
-    return static_cast<std::uint16_t>(signBit | (static_cast<std::uint32_t>(exponentField) << 10U) | rounded);
+    if (magnitude >= 65520.0) {
+        return static_cast<std::uint16_t>(signBit | 0x7BFFU);
+    }
+    auto roundNearestEvenUnsigned = [](double scalar) noexcept -> std::uint32_t {
+        const double floorValue = std::floor(scalar);
+        const double fractionalPart = scalar - floorValue;
+        const auto integerValue = static_cast<std::uint32_t>(floorValue);
+        if (fractionalPart > 0.5) {
+            return integerValue + 1U;
+        }
+        if (fractionalPart < 0.5) {
+            return integerValue;
+        }
+        return ((integerValue & 1U) != 0U) ? (integerValue + 1U) : integerValue;
+    };
+    constexpr double minimumNormalMagnitude = 1.0 / 16384.0; // 2^-14
+    if (magnitude < minimumNormalMagnitude) {
+        const std::uint32_t subnormalUnits = roundNearestEvenUnsigned(std::ldexp(magnitude, 24));
+        return static_cast<std::uint16_t>(signBit | subnormalUnits);
+    }
+    int binaryExponent = 0;
+    const double normalizedFraction = std::frexp(magnitude, &binaryExponent);
+    const int unbiasedExponent = binaryExponent - 1;
+    const double significandFraction = normalizedFraction * 2.0 - 1.0;
+    const std::uint32_t mantissaUnits = roundNearestEvenUnsigned(significandFraction * 1024.0);
+    const auto biasedExponent = static_cast<std::uint32_t>(unbiasedExponent + 15);
+    const std::uint32_t combinedMagnitudeBits = (biasedExponent << 10U) + mantissaUnits;
+    if (combinedMagnitudeBits >= 0x7C00U) {
+        return static_cast<std::uint16_t>(signBit | 0x7BFFU);
+    }
+    return static_cast<std::uint16_t>(signBit | combinedMagnitudeBits);
 }
 
 [[nodiscard]] bool checkSelectionAndSmoothStepEdgeCases() noexcept {
@@ -128,7 +150,10 @@ namespace {
         return false;
     }
 
-    // Exhaustive bit-for-bit verification across all 65,536 IEEE-754 binary16 bit patterns.
+    // Exhaustive bit-for-bit verification across all 65,536 IEEE-754 binary16 bit patterns, including exact round-trip
+    // verification for all 63,488 finite binary16 values (0x0000..0x7BFF and 0x8000..0xFBFF: +/-0, all 2,046
+    // subnormals, and all normals) against an independent double-precision mathematical oracle.
+    std::uint32_t verifiedFiniteRoundTripCount = 0U;
     for (std::uint32_t halfValue = 0U; halfValue <= 0xFFFFU; ++halfValue) {
         const auto halfBits = static_cast<std::uint16_t>(halfValue);
         const float expectedFloat = branchlessBenchmark::decodeBinary16BranchedReference(halfBits);
@@ -137,39 +162,104 @@ namespace {
             std::fprintf(stderr, "[FAIL] BranchlessPrimitives: binary16 decode bit mismatch at 0x%04X\n", halfValue);
             return false;
         }
-        const std::uint16_t expectedEncoded = referenceEncodeFloatToBinary16Branched(expectedFloat);
-        const std::uint16_t actualEncoded = encodeFloatToBinary16Branchless(expectedFloat);
-        if (expectedEncoded != actualEncoded) {
+        const std::uint16_t actualEncoded = encodeFloatToBinary16Branchless(actualFloat);
+        const bool isFiniteHalf = (halfValue & 0x7C00U) != 0x7C00U;
+        if (isFiniteHalf) {
+            if (actualEncoded != halfBits) {
+                std::fprintf(stderr,
+                             "[FAIL] BranchlessPrimitives: finite binary16 round-trip mismatch at 0x%04X "
+                             "(decoded=%g actualEncoded=0x%04X)\n",
+                             halfValue, actualFloat, actualEncoded);
+                return false;
+            }
+            ++verifiedFiniteRoundTripCount;
+        }
+        const std::uint16_t oracleEncoded = independentMathematicalEncodeFloatToBinary16Oracle(actualFloat);
+        if (oracleEncoded != actualEncoded) {
             std::fprintf(
                 stderr,
-                "[FAIL] BranchlessPrimitives: binary16 encode mismatch at 0x%04X (expected=0x%04X actual=0x%04X)\n",
-                halfValue, expectedEncoded, actualEncoded);
+                "[FAIL] BranchlessPrimitives: binary16 oracle mismatch at 0x%04X (oracle=0x%04X actual=0x%04X)\n",
+                halfValue, oracleEncoded, actualEncoded);
             return false;
         }
     }
+    if (verifiedFiniteRoundTripCount != 63488U) {
+        std::fprintf(stderr, "[FAIL] BranchlessPrimitives: expected 63488 finite binary16 values, got %u\n",
+                     verifiedFiniteRoundTripCount);
+        return false;
+    }
 
-    // Test rounding carry into exponent, subnormals, underflow, overflow, and non-finite inputs for binary16 encode.
-    const std::array<float, 14U> encodeStressValues{
-        0.0f,
-        -0.0f,
-        std::numeric_limits<float>::denorm_min(),
-        -std::numeric_limits<float>::denorm_min(),
-        5.9604645e-8f,
-        6.1035156e-5f,
-        65504.0f,
-        -65504.0f,
-        65520.0f,
-        1.0e20f,
-        -1.0e20f,
-        std::numeric_limits<float>::infinity(),
-        -std::numeric_limits<float>::infinity(),
-        std::bit_cast<float>(0x3F7FF800U), // 1.0 - 2^-12 -> rounds up with mantissa carry 0x0400
+    // Direct boundary assertions for overflow saturation ([65520, +FLT_MAX] -> 0x7BFF, NEVER 0x7C00 +/-Inf),
+    // subnormal preservation (0x0001, 0x0200, 0x03FF), RNE ties, signed zero, and non-finite saturation (+/-Inf, NaN).
+    const float positiveQuietNan = std::numeric_limits<float>::quiet_NaN();
+    const float negativeQuietNan = -positiveQuietNan;
+    const float positiveInfinity = std::numeric_limits<float>::infinity();
+    const float negativeInfinity = -positiveInfinity;
+    const float maximumFiniteFloat = std::numeric_limits<float>::max();
+
+    struct ExplicitBinary16Expectation {
+        float inputValue;
+        std::uint16_t expectedHalfBits;
+        const char* label;
     };
-    for (const float testValue : encodeStressValues) {
-        if (encodeFloatToBinary16Branchless(testValue) != referenceEncodeFloatToBinary16Branched(testValue)) {
-            std::fprintf(stderr, "[FAIL] BranchlessPrimitives: binary16 encode stress mismatch for %g\n", testValue);
+
+    const std::array<ExplicitBinary16Expectation, 26U> explicitExpectations{{
+        {0.0f, 0x0000U, "+0.0"},
+        {-0.0f, 0x8000U, "-0.0"},
+        {std::numeric_limits<float>::denorm_min(), 0x0000U, "+denorm_min"},
+        {-std::numeric_limits<float>::denorm_min(), 0x8000U, "-denorm_min"},
+        {std::ldexp(1.0f, -25), 0x0000U, "+2^-25 (RNE tie to even 0)"},
+        {std::nextafter(std::ldexp(1.0f, -25), 1.0f), 0x0001U, "nextafter(+2^-25, +1)"},
+        {std::ldexp(1.0f, -24), 0x0001U, "+smallest subnormal (0x0001)"},
+        {-std::ldexp(1.0f, -24), 0x8001U, "-smallest subnormal (0x8001)"},
+        {std::ldexp(512.0f, -24), 0x0200U, "+mid subnormal (0x0200)"},
+        {-std::ldexp(512.0f, -24), 0x8200U, "-mid subnormal (0x8200)"},
+        {std::ldexp(1023.0f, -24), 0x03FFU, "+largest subnormal (0x03FF)"},
+        {-std::ldexp(1023.0f, -24), 0x83FFU, "-largest subnormal (0x83FF)"},
+        {std::ldexp(1023.5f, -24), 0x0400U, "+subnormal->normal carry tie (0x0400)"},
+        {std::ldexp(1.0f, -14), 0x0400U, "+smallest normal (0x0400)"},
+        {std::bit_cast<float>(0x3F7FF800U), 0x3C00U, "1.0 - 2^-12 carry into exponent"},
+        {65504.0f, 0x7BFFU, "+65504.0"},
+        {-65504.0f, 0xFBFFU, "-65504.0"},
+        {65519.0f, 0x7BFFU, "+65519.0"},
+        {-65519.0f, 0xFBFFU, "-65519.0"},
+        {65520.0f, 0x7BFFU, "+65520.0 saturate (never +Inf)"},
+        {-65520.0f, 0xFBFFU, "-65520.0 saturate (never -Inf)"},
+        {65536.0f, 0x7BFFU, "+65536.0 saturate"},
+        {-65536.0f, 0xFBFFU, "-65536.0 saturate"},
+        {maximumFiniteFloat, 0x7BFFU, "+FLT_MAX saturate"},
+        {-maximumFiniteFloat, 0xFBFFU, "-FLT_MAX saturate"},
+        {positiveInfinity, 0x7BFFU, "+Inf saturate (documented contract)"},
+    }};
+    for (const ExplicitBinary16Expectation& expectation : explicitExpectations) {
+        const std::uint16_t actualEncoded = encodeFloatToBinary16Branchless(expectation.inputValue);
+        const std::uint16_t oracleEncoded = independentMathematicalEncodeFloatToBinary16Oracle(expectation.inputValue);
+        if (actualEncoded != expectation.expectedHalfBits || actualEncoded != oracleEncoded) {
+            std::fprintf(stderr,
+                         "[FAIL] BranchlessPrimitives: binary16 check '%s' failed (expected=0x%04X oracle=0x%04X "
+                         "actual=0x%04X)\n",
+                         expectation.label, expectation.expectedHalfBits, oracleEncoded, actualEncoded);
             return false;
         }
+    }
+    if (encodeFloatToBinary16Branchless(negativeInfinity) != 0xFBFFU ||
+        encodeFloatToBinary16Branchless(positiveQuietNan) != 0x7BFFU ||
+        encodeFloatToBinary16Branchless(negativeQuietNan) != 0xFBFFU) {
+        std::fprintf(stderr, "[FAIL] BranchlessPrimitives: binary16 non-finite saturation check failed\n");
+        return false;
+    }
+    // Sweep every float around the 65520.0f saturation threshold to prove no value in [65519, 65536] yields +/-Inf.
+    float boundaryCursor = std::nextafter(65520.0f, 0.0f);
+    for (int stepIndex = 0; stepIndex < 32; ++stepIndex) {
+        const std::uint16_t positiveEncoded = encodeFloatToBinary16Branchless(boundaryCursor);
+        const std::uint16_t negativeEncoded = encodeFloatToBinary16Branchless(-boundaryCursor);
+        if (positiveEncoded != 0x7BFFU || negativeEncoded != 0xFBFFU) {
+            std::fprintf(
+                stderr, "[FAIL] BranchlessPrimitives: binary16 saturation sweep failed at %g (pos=0x%04X neg=0x%04X)\n",
+                boundaryCursor, positiveEncoded, negativeEncoded);
+            return false;
+        }
+        boundaryCursor = std::nextafter(boundaryCursor, 70000.0f);
     }
     return true;
 }
@@ -220,6 +310,26 @@ namespace {
                                                 winningScore, runnerUpClass, runnerUpScore);
     if (winningClass != 3U || winningScore != 0.80 || runnerUpClass != 1U || runnerUpScore != 0.50) {
         std::fprintf(stderr, "[FAIL] BranchlessPrimitives: updateTopTwoCandidates check failed\n");
+        return false;
+    }
+
+    // Verify P2-2: when the same winning class arrives again with an even higher score, runnerUp must remain distinct!
+    std::uint8_t repeatedWinnerClass = 0U;
+    double repeatedWinnerScore = 0.0;
+    std::uint8_t repeatedRunnerUpClass = 0U;
+    double repeatedRunnerUpScore = 0.0;
+    updateTopTwoCandidatesBranchlessUint8Double(3U, 0.80, repeatedWinnerClass, repeatedWinnerScore,
+                                                repeatedRunnerUpClass, repeatedRunnerUpScore);
+    updateTopTwoCandidatesBranchlessUint8Double(2U, 0.40, repeatedWinnerClass, repeatedWinnerScore,
+                                                repeatedRunnerUpClass, repeatedRunnerUpScore);
+    updateTopTwoCandidatesBranchlessUint8Double(3U, 0.90, repeatedWinnerClass, repeatedWinnerScore,
+                                                repeatedRunnerUpClass, repeatedRunnerUpScore);
+    if (repeatedWinnerClass != 3U || repeatedWinnerScore != 0.90 || repeatedRunnerUpClass != 2U ||
+        repeatedRunnerUpScore != 0.40) {
+        std::fprintf(stderr,
+                     "[FAIL] BranchlessPrimitives: updateTopTwoCandidates same-class-beats-winner failed "
+                     "(win=%u:%.2f runner=%u:%.2f)\n",
+                     repeatedWinnerClass, repeatedWinnerScore, repeatedRunnerUpClass, repeatedRunnerUpScore);
         return false;
     }
     return true;

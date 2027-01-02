@@ -1,4 +1,4 @@
-// Cohesive Operator 8 (EffusiveFlowAndTephraPass) physical-geometric owner (272 lines; single owner for world-locked
+// Cohesive Operator 8 (EffusiveFlowAndTephraPass) physical-geometric owner (270 lines; single owner for world-locked
 // planetary fissure lattice, Bingham-plastic cellular routing, ramparts, and exponential tephra drape; Hulme 1974;
 // Ishihara et al. 1990; Pyle 1989; Bonadonna & Houghton 2005; zero fingerprint aliasing, zero abbreviations).
 #pragma once

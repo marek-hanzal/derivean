@@ -1,4 +1,4 @@
-// Cohesive loop-fused Highway SIMD atmospheric moisture transport field preparer (341 lines; see docs/credits.md:
+// Cohesive loop-fused Highway SIMD atmospheric moisture transport field preparer (327 lines; see docs/credits.md:
 // Highway). Fuses sea-level datum calculation into Pass 1, uses precomputed static Hadley/Ferrel overturning weights,
 // and batches convergence/thermal/orographic tanh calls across 64-column aligned tiles via Highway SIMD.
 #pragma once

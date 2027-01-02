@@ -189,8 +189,9 @@ void executeFreezeThawAndExfoliationMode(Sampler2D referenceCoarseElevationTextu
     const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
     const float targetElevationMeters =
         baselineMeters + (exfoliationTargetMeters + cryogenicTargetMeters) * operatorWeight * edgeFade;
-    const float relaxationRate = isFineLevel ? 0.34 : 0.26;
-    const float appliedDeltaMeters = clamp((targetElevationMeters - centerElevationMeters) * relaxationRate, -18.0, 18.0);
+    const float appliedDeltaMeters =
+        isFineLevel ? (targetElevationMeters - centerElevationMeters)
+                    : clamp((targetElevationMeters - centerElevationMeters) * 0.26, -18.0, 18.0);
     destinationElevationTexture.Store(pixelCoordinate, max(centerElevationMeters + appliedDeltaMeters, 16.0));
     destinationSurfaceMaterialTexture.Store(
         pixelCoordinate, float4(centerMaterial.x, centerMaterial.y, centerMaterial.z,
@@ -199,5 +200,7 @@ void executeFreezeThawAndExfoliationMode(Sampler2D referenceCoarseElevationTextu
         pixelCoordinate,
         float4(centerExtended.x, centerExtended.y, centerExtended.z,
                max(centerExtended.w, (exfoliationSpallMeters + cryogenicMaskMeters) * operatorWeight * edgeFade)));
-    destinationTransientFlowTexture.Store(pixelCoordinate, smoothDomeField);
+    if (!isFineLevel) {
+        destinationTransientFlowTexture.Store(pixelCoordinate, smoothDomeField);
+    }
 }

@@ -1,4 +1,4 @@
-// Cohesive shared SVT GPU compute/copy pass helpers (366 lines): single canonical implementation of horizontally
+// Cohesive shared SVT GPU compute/copy pass helpers (367 lines): single canonical implementation of horizontally
 // coalesced BC7 compressed atlas uploads, Prepare/Allocate/Bake+Compress indirect dispatches, and batch DMA downloads
 // shared across normal frames and synchronous cold-start draining with zero code duplication.
 #pragma once

@@ -61,7 +61,7 @@ class MesoSurfaceEvolutionPipeline final {
                                                        const MesoEvolutionRecipe& recipe, std::uint32_t operatorMode,
                                                        std::uint32_t coarseIterations, std::uint32_t fineIterations,
                                                        float operatorWeight, bool& activeElevationIsB,
-                                                       bool& activeMaterialIsB, bool activeFlowIsB);
+                                                       bool& activeMaterialIsB);
     [[nodiscard]] bool recordFineHydraulicOrThermalLoop(
         SDL_GPUCommandBuffer* commandBuffer, const MesoEvolutionRecipe& recipe, std::uint32_t passMode,
         std::uint32_t iterationCount, SDL_GPUTexture* referenceElevationTexture, SDL_GPUTexture* activeSeedMasksTexture,
@@ -147,6 +147,8 @@ class MesoSurfaceEvolutionPipeline final {
     SDL_GPUTexture* seedMasksCoarseTexture_ = nullptr;
     SDL_GPUTexture* dummyStorageRgba8Texture_ = nullptr;
     SDL_GPUTexture* dummyStorageRgba16fTexture_ = nullptr;
+    SDL_GPUTexture* dummySampledRgba8Texture_ = nullptr;
+    SDL_GPUTexture* dummySampledRgba16fTexture_ = nullptr;
 
     std::size_t allocatedScratchGpuBytes_ = 0U;
     std::size_t allocatedPersistentGpuBytes_ = 0U;

@@ -83,7 +83,8 @@ struct OrogenicPlanetaryAxisFrame {
 }
 
 // Six antipodal icosahedral axes rotated globally by planetSeed: max angle to any tangent vector <= 37.38 deg.
-[[nodiscard]] inline const std::array<OrogenicPlanetaryAxisFrame, 6U>& buildGlobalIcosahedralAxisFrames(
+// Returned by value so callers holding frames cannot alias the direct-mapped thread_local cache slot on nested misses.
+[[nodiscard]] inline std::array<OrogenicPlanetaryAxisFrame, 6U> buildGlobalIcosahedralAxisFrames(
     std::uint64_t planetSeed) noexcept {
     struct CachedAxisFrameEntry {
         std::uint64_t seed = 0U;

@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (436 lines): owns fallback textures/buffers and
+// Cohesive Visibility Buffer GPU resource & fallback allocator (435 lines): owns fallback textures/buffers and
 // resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, surfel, and
 // 32x32 TBDR SIMD tile-classification indirect draw buffers.
 #pragma once

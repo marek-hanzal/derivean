@@ -1,4 +1,4 @@
-// Cohesive Google Highway SIMD lateral-climate surface state scanner (333 lines; see docs/credits.md: Google Highway):
+// Cohesive Google Highway SIMD lateral-climate surface state scanner (324 lines; see docs/credits.md: Google Highway):
 // computes water depth, boundary height, sub-boiling ocean means, and committed moisture in one parallel pass.
 #pragma once
 

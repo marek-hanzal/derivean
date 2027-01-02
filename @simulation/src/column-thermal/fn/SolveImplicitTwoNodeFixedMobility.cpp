@@ -1,4 +1,4 @@
-// Cohesive implicit two-node fixed-mobility Backward-Euler solver (288 lines): solves exact piecewise-linear crust
+// Cohesive implicit two-node fixed-mobility Backward-Euler solver (264 lines): solves exact piecewise-linear crust
 // and 3 GPa mantle enthalpy via direct depressed-quartic elimination with safeguarded Newton fallback and exact
 // closure.
 #include "column-thermal/fn/ColumnThermalSolverInternal.hpp"

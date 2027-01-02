@@ -1,4 +1,4 @@
-// Cohesive RAII lifecycle & top-level operator scheduling (446 lines) for MesoSurfaceEvolutionPipeline; owns all GPU
+// Cohesive RAII lifecycle & top-level operator scheduling (528 lines) for MesoSurfaceEvolutionPipeline; owns all GPU
 // compute pipelines, lazily allocated & idle-releasable ping-pong scratch textures, and conditional zero-work dispatch
 // ordering for Operators 1..11.
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
@@ -7,9 +7,79 @@
 #include "resource/fn/TerrainComputePipelineLoading.hpp"
 
 #include <array>
+#include <cstring>
 #include <format>
 
 namespace derivean::terrain::meso_evolution {
+namespace {
+
+constexpr std::uint32_t mesoDummyTextureDimension = 16U;
+
+[[nodiscard]] SDL_GPUTexture* createMesoEvolutionDummyTexture(SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat format,
+                                                              std::uint32_t dimension,
+                                                              SDL_GPUTextureUsageFlags usageFlags) noexcept {
+    SDL_GPUTextureCreateInfo description{};
+    description.type = SDL_GPU_TEXTURETYPE_2D;
+    description.format = format;
+    description.usage = usageFlags;
+    description.width = dimension;
+    description.height = dimension;
+    description.layer_count_or_depth = 1U;
+    description.num_levels = 1U;
+    description.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    return SDL_CreateGPUTexture(gpuDevice, &description);
+}
+
+[[nodiscard]] bool initializeZeroedSampledDummyTextures(SDL_GPUDevice* gpuDevice, SDL_GPUTexture* rgba8Texture,
+                                                        SDL_GPUTexture* rgba16fTexture,
+                                                        std::uint32_t dimension) noexcept {
+    const std::uint32_t rgba8ByteSize = dimension * dimension * 4U;
+    const std::uint32_t rgba16fByteSize = dimension * dimension * 8U;
+    const std::size_t totalStagingBytes =
+        static_cast<std::size_t>(rgba8ByteSize) + static_cast<std::size_t>(rgba16fByteSize);
+    const SDL_GPUTransferBufferCreateInfo transferDescription{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = static_cast<std::uint32_t>(totalStagingBytes),
+        .props = 0U,
+    };
+    SDL_GPUTransferBuffer* stagingBuffer = SDL_CreateGPUTransferBuffer(gpuDevice, &transferDescription);
+    if (stagingBuffer == nullptr) {
+        return false;
+    }
+    void* mappedMemory = SDL_MapGPUTransferBuffer(gpuDevice, stagingBuffer, false);
+    if (mappedMemory == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(gpuDevice, stagingBuffer);
+        return false;
+    }
+    std::memset(mappedMemory, 0, totalStagingBytes);
+    SDL_UnmapGPUTransferBuffer(gpuDevice, stagingBuffer);
+
+    SDL_GPUCommandBuffer* uploadCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    if (uploadCommandBuffer == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(gpuDevice, stagingBuffer);
+        return false;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(uploadCommandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(uploadCommandBuffer);
+        SDL_ReleaseGPUTransferBuffer(gpuDevice, stagingBuffer);
+        return false;
+    }
+    const SDL_GPUTextureTransferInfo rgba8Source{stagingBuffer, 0U, dimension, dimension};
+    const SDL_GPUTextureRegion rgba8Destination{rgba8Texture, 0U, 0U, 0U, 0U, 0U, dimension, dimension, 1U};
+    SDL_UploadToGPUTexture(copyPass, &rgba8Source, &rgba8Destination, false);
+
+    const SDL_GPUTextureTransferInfo rgba16fSource{stagingBuffer, rgba8ByteSize, dimension, dimension};
+    const SDL_GPUTextureRegion rgba16fDestination{rgba16fTexture, 0U, 0U, 0U, 0U, 0U, dimension, dimension, 1U};
+    SDL_UploadToGPUTexture(copyPass, &rgba16fSource, &rgba16fDestination, false);
+
+    SDL_EndGPUCopyPass(copyPass);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(uploadCommandBuffer);
+    SDL_ReleaseGPUTransferBuffer(gpuDevice, stagingBuffer);
+    return submitted;
+}
+
+} // namespace
 
 MesoSurfaceEvolutionPipeline::~MesoSurfaceEvolutionPipeline() {
     shutdown();
@@ -102,17 +172,29 @@ bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::str
         return false;
     }
 
+    // Separate read-only sampled dummy textures (SRV) from write-only storage dummy textures (UAV) so zero texture
+    // is ever bound simultaneously as both Sampler and RW Storage in any compute pass (Vulkan/D3D12 layout validity).
     dummyStorageRgba8Texture_ =
-        createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 16U);
+        createMesoEvolutionDummyTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, mesoDummyTextureDimension,
+                                        SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE);
     dummyStorageRgba16fTexture_ =
-        createMesoEvolutionStorageTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, 16U);
-    if (dummyStorageRgba8Texture_ == nullptr || dummyStorageRgba16fTexture_ == nullptr) {
+        createMesoEvolutionDummyTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoDummyTextureDimension,
+                                        SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE);
+    dummySampledRgba8Texture_ = createMesoEvolutionDummyTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, mesoDummyTextureDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    dummySampledRgba16fTexture_ = createMesoEvolutionDummyTexture(
+        gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoDummyTextureDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    if (dummyStorageRgba8Texture_ == nullptr || dummyStorageRgba16fTexture_ == nullptr ||
+        dummySampledRgba8Texture_ == nullptr || dummySampledRgba16fTexture_ == nullptr ||
+        !initializeZeroedSampledDummyTextures(gpuDevice_, dummySampledRgba8Texture_, dummySampledRgba16fTexture_,
+                                              mesoDummyTextureDimension)) {
         errorMessageOut =
             std::format("Failed to allocate MesoSurfaceEvolutionPipeline dummy textures: {}", SDL_GetError());
         shutdown();
         return false;
     }
-    allocatedPersistentGpuBytes_ = 16ULL * 16ULL * (4ULL + 8ULL);
+    allocatedPersistentGpuBytes_ =
+        2ULL * static_cast<std::size_t>(mesoDummyTextureDimension) * mesoDummyTextureDimension * (4ULL + 8ULL);
 
     if (allocateScratchImmediately && !ensureScratchTexturesAllocated(&errorMessageOut)) {
         shutdown();
@@ -293,7 +375,8 @@ void MesoSurfaceEvolutionPipeline::shutdown() noexcept {
             *slot = nullptr;
         }
     }
-    for (SDL_GPUTexture** slot : {&dummyStorageRgba8Texture_, &dummyStorageRgba16fTexture_}) {
+    for (SDL_GPUTexture** slot : {&dummyStorageRgba8Texture_, &dummyStorageRgba16fTexture_, &dummySampledRgba8Texture_,
+                                  &dummySampledRgba16fTexture_}) {
         if (*slot != nullptr) {
             SDL_ReleaseGPUTexture(gpuDevice_, *slot);
             *slot = nullptr;
@@ -339,7 +422,7 @@ bool MesoSurfaceEvolutionPipeline::recordEvolutionBake(SDL_GPUCommandBuffer* com
     SDL_GPUTexture* activeSeedMasksTexture =
         (externalSeedMasksTexture != nullptr)
             ? externalSeedMasksTexture
-            : (seedMasksFineTexture_ != nullptr ? seedMasksFineTexture_ : dummyStorageRgba8Texture_);
+            : (seedMasksFineTexture_ != nullptr ? seedMasksFineTexture_ : dummySampledRgba8Texture_);
     if (!hasExternalSeed && seedMasksFineTexture_ == nullptr) {
         return false;
     }
@@ -364,8 +447,7 @@ bool MesoSurfaceEvolutionPipeline::recordEvolutionBake(SDL_GPUCommandBuffer* com
     if (recipe.glacialTrough.weight > 0.0F && recipe.glacialTrough.iterationCount > 0U) {
         const std::uint32_t fineSteps = std::min(recipe.glacialTrough.iterationCount, 4U);
         if (!recordCoarseToFineTransportPass(commandBuffer, recipe, 0U, recipe.glacialTrough.iterationCount, fineSteps,
-                                             recipe.glacialTrough.weight, activeElevationIsB, activeMaterialIsB,
-                                             activeFlowIsB)) {
+                                             recipe.glacialTrough.weight, activeElevationIsB, activeMaterialIsB)) {
             return false;
         }
     }
@@ -373,7 +455,7 @@ bool MesoSurfaceEvolutionPipeline::recordEvolutionBake(SDL_GPUCommandBuffer* com
     if (recipe.coastalAbrasionAndDrift.weight > 0.0F && recipe.coastalAbrasionAndDrift.iterationCount > 0U) {
         if (!recordCoarseToFineTransportPass(commandBuffer, recipe, 2U, recipe.coastalAbrasionAndDrift.iterationCount,
                                              5U, recipe.coastalAbrasionAndDrift.weight, activeElevationIsB,
-                                             activeMaterialIsB, activeFlowIsB)) {
+                                             activeMaterialIsB)) {
             return false;
         }
     }
@@ -382,7 +464,7 @@ bool MesoSurfaceEvolutionPipeline::recordEvolutionBake(SDL_GPUCommandBuffer* com
         const std::uint32_t fineSteps = (recipe.aeolianTransport.weight >= 0.75F) ? 7U : 3U;
         if (!recordCoarseToFineTransportPass(commandBuffer, recipe, 1U, recipe.aeolianTransport.iterationCount,
                                              fineSteps, recipe.aeolianTransport.weight, activeElevationIsB,
-                                             activeMaterialIsB, activeFlowIsB)) {
+                                             activeMaterialIsB)) {
             return false;
         }
     }
