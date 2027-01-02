@@ -62,7 +62,7 @@ bool PlanetControl::pollAsynchronousSurfaceFlowCatchUp() {
     const double radiusMeters = status.snapshot ? status.snapshot->reference.meanSurfaceRadiusMeters : 0.0;
     attachActiveFlowState(surface, *surfaceFlow_.store, *committed, radiusMeters);
     if (status.snapshot) {
-        applySurfaceExplorerGroundReadings(surface, radiusMeters, status.snapshot.get());
+        applySurfaceExplorerGroundReadingsForSnapshot(surface, *status.snapshot, status.configuration.seed);
     }
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
     if (status.snapshot && surfaceSession_.hasSynchronizedSurfaceState &&
@@ -160,7 +160,7 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
         surface.playerMarker = buildSurfacePlayerMarker(surface.explorer, radiusMeters);
     }
-    applySurfaceExplorerGroundReadings(surface, radiusMeters, &snapshot);
+    applySurfaceExplorerGroundReadingsForSnapshot(surface, snapshot, status.configuration.seed);
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
     markSurfaceSynchronizedWithSnapshot(snapshot);
     invalidatePreparedFrame();

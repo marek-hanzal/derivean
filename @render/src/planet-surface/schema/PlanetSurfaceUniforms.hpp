@@ -50,8 +50,14 @@ struct alignas(16) PlanetSurfaceUniforms {
     // x: climaticMoisture [0..1], y: climaticAridity [0..1],
     // z: local valley/basin floor reference elevation [m], w: valley haze vertical scale height [m] (0 disables haze).
     glm::vec4 surfaceWeatheringAndValleyHazeParameters{0.0f, 0.0f, 0.0f, 0.0f};
+    // x: landSeasonalOffsetKelvin, y: landDiurnalAndEclipseOffsetKelvin,
+    // z: fluidSeasonalOffsetKelvin, w: fluidDiurnalOffsetKelvin.
+    glm::vec4 surfaceThermalCycleOffsetsKelvin{0.0f, 0.0f, 0.0f, 0.0f};
+    // x: seasonalCryosphereMoistureSupply [0..1], y: surfaceFrostPotential [0..1],
+    // z: precipitationSolidFraction [0..1], w: thermalCycleActiveFlag (> 0.5 when active).
+    glm::vec4 surfaceThermalCycleCryosphere{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
-static_assert(sizeof(PlanetSurfaceUniforms) == 816U);
+static_assert(sizeof(PlanetSurfaceUniforms) == 848U);
 
 } // namespace derivean::render::world

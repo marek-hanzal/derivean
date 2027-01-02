@@ -1,4 +1,4 @@
-// Lightweight Band A Fast-Resolve optical helpers: evaluates single-point Pass 4a/4b optical masks (columnar cell
+// Cohesive Band A Fast-Resolve optical helpers (251 lines): evaluates single-point Pass 4a/4b optical masks
 // (columnar cell albedo, distant megablock protrusion mask, faceted block tint) and packs ResolvedSurfaceSample without
 // linking Pass 4b Voronoi neighbor loops, 2x2x2 polyhedron loops, 18-cell megablock loops, or 4-tap VolumeStack SDFs.
 #pragma once
@@ -194,14 +194,16 @@ ResolvedSurfaceSample packResolvedVolumeStackSurfaceSample(
     float pixelConeRadiusMeters, float analyticalScaledCurvature, GpuColumnContextCell columnContext,
     StratigraphicWarpSample centerWarpSample, StratigraphicHorizonSample centerHorizonSample,
     DifferentialErosionResult erosionResult, FractureBreakupResult fractureResult, SurficialMantleResult mantleResult,
-    uint outputChannelIdentifier, float continuousWaterFlagWeight = -1.0) {
+    uint outputChannelIdentifier, float continuousWaterFlagWeight = -1.0, float overrideTemperatureKelvin = -1.0) {
     const uint columnFlags = (columnContext.packedMetadata >> 24u) & 0xFFu;
     const float moltenPlateFlag = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1.0 : 0.0;
     const float lapseRateKelvinPerMeter = max(grid.activeBrickVerticalBoundsAndLapseRate.w, 0.0);
-    const float temperatureKelvin = max(
-        columnContext.tectonicAndClimate.z -
-            lapseRateKelvinPerMeter * (hitChartPointMeters.y - columnContext.elevationAndWater.y),
-        50.0);
+    const float temperatureKelvin = overrideTemperatureKelvin > 0.0
+                                        ? overrideTemperatureKelvin
+                                        : max(columnContext.tectonicAndClimate.z -
+                                                  lapseRateKelvinPerMeter *
+                                                      (hitChartPointMeters.y - columnContext.elevationAndWater.y),
+                                              50.0);
 
     const float discreteWaterFlag = ((columnFlags & sparseSdfColumnFlagHasWater) != 0u) ? 1.0 : 0.0;
     const float waterCoverageWeight =

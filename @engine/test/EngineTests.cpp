@@ -24,6 +24,7 @@
 #include "surface-relief/UnifiedSurfaceReliefTests.hpp"
 #include "surface-relief/WaveFlowAndCollisionPerformanceContracts.hpp"
 #include "surface-session/SurfaceSessionLifecycleTests.hpp"
+#include "surface-thermal-cycle/SurfaceThermalCycleTests.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "work-queue/WorkQueueTests.hpp"
 
@@ -82,6 +83,9 @@ int main(int argumentCount, char** argumentValues) try {
         !shouldRunSuite("stratifiedDaytimeCoupling") || derivean::engine::test::checkStratifiedDaytimeCoupling();
     const bool surfaceSession =
         !shouldRunSuite("surfaceSession") || derivean::engine::test::checkSurfaceSessionLifecycleAndConcurrency();
+    const bool runSurfaceThermalCycle =
+        shouldRunSuite("surfaceThermalCycle") || selectedSuites.contains("surface-thermal-cycle");
+    const bool surfaceThermalCycle = !runSurfaceThermalCycle || derivean::engine::test::checkSurfaceThermalCycle();
     const bool brittleDiscontinuity =
         !shouldRunSuite("brittleDiscontinuity") || derivean::engine::test::checkBrittleDiscontinuity();
     const bool mesoscaleIncision =
@@ -108,6 +112,7 @@ int main(int argumentCount, char** argumentValues) try {
         "shorelineSwash=%s poi=%s "
         "movement=%s surfaceAimTeleport=%s surfaceInspection=%s causalAttribution=%s "
         "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
+        "surfaceThermalCycle=%s "
         "brittleDiscontinuity=%s mesoscaleIncision=%s multiscaleField=%s stratigraphicSubgrid=%s "
         "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s planetaryAutopsy=%s\n",
         camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
@@ -116,14 +121,16 @@ int main(int argumentCount, char** argumentValues) try {
         surfaceAimTeleport ? "PASS" : "FAIL", surfaceInspection ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
         regionalLandscape ? "PASS" : "FAIL", stratifiedContinuum ? "PASS" : "FAIL",
         stratifiedDaytimeCoupling ? "PASS" : "FAIL", surfaceSession ? "PASS" : "FAIL",
-        brittleDiscontinuity ? "PASS" : "FAIL", mesoscaleIncision ? "PASS" : "FAIL", multiscaleField ? "PASS" : "FAIL",
-        stratigraphicSubgrid ? "PASS" : "FAIL", terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL",
-        surfaceAnchorSlot ? "PASS" : "FAIL", materialInventory ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
+        surfaceThermalCycle ? "PASS" : "FAIL", brittleDiscontinuity ? "PASS" : "FAIL",
+        mesoscaleIncision ? "PASS" : "FAIL", multiscaleField ? "PASS" : "FAIL", stratigraphicSubgrid ? "PASS" : "FAIL",
+        terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL",
+        materialInventory ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
     return (camera && registration && queue && planetEngine && planetPersistence && unifiedRelief && shorelineSwash &&
             pointsOfInterest && movement && surfaceAimTeleport && surfaceInspection && causalAttribution &&
             regionalLandscape && stratifiedContinuum && stratifiedDaytimeCoupling && surfaceSession &&
-            brittleDiscontinuity && mesoscaleIncision && multiscaleField && stratigraphicSubgrid && terrainArchetypes &&
-            sandboxPlanet && surfaceAnchorSlot && materialInventory && planetaryAutopsy)
+            surfaceThermalCycle && brittleDiscontinuity && mesoscaleIncision && multiscaleField &&
+            stratigraphicSubgrid && terrainArchetypes && sandboxPlanet && surfaceAnchorSlot && materialInventory &&
+            planetaryAutopsy)
                ? 0
                : 1;
 } catch (...) {

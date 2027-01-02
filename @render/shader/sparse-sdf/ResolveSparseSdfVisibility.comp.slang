@@ -2,6 +2,7 @@
 // clears non-Channel-6 tags (for Channel 7 3D Surfels), consumes Pass 1c precomputed sharp chart normal + Pass 4b
 // optical scalars on close-range sharp features (or verified smooth close turf), and resolves all other Band A pixels
 // via fast 4-tap hardware trilinear brick-atlas normals + single-point optics.
+#include "planet-surface/SurfaceThermalCycleOptics.slang"
 #include "sparse-sdf/EvaluateSurfaceAnchorSlotSdf.slang"
 #include "sparse-sdf/EvaluateVolumetricGeochemicalVeins.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
@@ -213,10 +214,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float continuousWaterFlagWeight =
         evaluateBilinearColumnFlagWeight(metadataCorners, sparseSdfColumnFlagHasWater);
+    const GpuColumnContextCell seasonalColumnContext =
+        applyDayTimeSeasonalTemperatureToColumnContext(columnContext, surfaceUniforms);
     SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
-        gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters, columnContext,
-        recipe, centerHorizonSample, erosionResult, fractureResult, hitBandACarvingEnvelope, true,
+        gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, baseSignedDistanceMeters,
+        seasonalColumnContext, recipe, centerHorizonSample, erosionResult, fractureResult, hitBandACarvingEnvelope, true,
         float4(-1.0, 0.0, 0.0, 0.0), hitChartNormalUnit, continuousWaterFlagWeight);
+    const float liveSurfaceTemperatureKelvin = applyDayTimeThermalCycleToSurficialMantle(
+        gridUniforms, surfaceUniforms, hitChartPointMeters, hitChartNormalUnit, columnContext, mantleResult);
     applyVolumetricGeochemicalVeinsAndFissures3D(
         gridUniforms, hitChartPointMeters, centerWarpSample.stratigraphicDepthBelowReferenceMeters, columnContext,
         centerHorizonSample, hitChartNormalUnit, pixelConeRadiusMeters, anchorSlotResult.naturalRestWeight,
@@ -225,5 +230,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,
         analyticalScaledCurvature, columnContext, centerWarpSample, centerHorizonSample, erosionResult, fractureResult,
-        mantleResult, visibilityChannelSparseSignedDistanceField, continuousWaterFlagWeight);
+        mantleResult, visibilityChannelSparseSignedDistanceField, continuousWaterFlagWeight,
+        liveSurfaceTemperatureKelvin);
 }

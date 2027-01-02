@@ -128,7 +128,9 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
                                 &snapshot);
                             committed) {
                             attachActiveFlowState(surface, *surfaceFlow_.store, *committed, radiusMeters);
-                            applySurfaceExplorerGroundReadings(surface, radiusMeters, &snapshot);
+                            const std::uint64_t fallbackSeed =
+                                snapshot.planetSeed != 0U ? snapshot.planetSeed : read().configuration.seed;
+                            applySurfaceExplorerGroundReadingsForSnapshot(surface, snapshot, fallbackSeed);
                             surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
                             invalidatePreparedFrame();
                             promotedReadyPrefetch = true;

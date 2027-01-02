@@ -193,7 +193,9 @@ std::string formatSurfacePointInspectionJson(const SurfacePointInspectionReport&
         "\"materialAndState\":{{\"primaryMaterialRowIndex\":{},\"primaryMaterialKey\":{},\"primaryMaterialName\":{},"
         "\"primaryBlendWeight\":{},\"secondaryMaterialRowIndex\":{},\"secondaryMaterialKey\":{},"
         "\"secondaryMaterialName\":{},\"secondaryBlendWeight\":{},\"roughness\":{},\"metallic\":{},\"porosity\":{},"
-        "\"temperatureKelvin\":{},\"pressureBar\":{},\"wetness\":{},\"poreMoisture\":{},\"waterDepthMeters\":{},"
+        "\"temperatureKelvin\":{},\"annualMeanTemperatureKelvin\":{},\"seasonalTemperatureOffsetKelvin\":{},"
+        "\"diurnalTemperatureOffsetKelvin\":{},\"precipitationSolidFraction\":{},\"surfaceFrostPotential\":{},"
+        "\"thermalCycleActive\":{},\"pressureBar\":{},\"wetness\":{},\"poreMoisture\":{},\"waterDepthMeters\":{},"
         "\"snowIceDepthMeters\":{},\"sedimentThicknessMeters\":{},\"soilThicknessMeters\":{},\"bedrockHardness\":{},"
         "\"exposedStratigraphyAvailable\":{},\"constituentFractions\":{{\"maficSilicate\":{},\"felsicSilicate\":{},"
         "\"clastic\":{},\"carbonate\":{},\"evaporite\":{},\"surfaceIron\":{}}}}},",
@@ -202,7 +204,11 @@ std::string formatSurfacePointInspectionJson(const SurfacePointInspectionReport&
         static_cast<unsigned>(material.secondaryMaterialRowIndex), escapeJsonString(secondaryMaterial.stableKey),
         escapeJsonString(secondaryMaterial.displayName), formatJsonNumber(material.secondaryBlendWeight),
         formatJsonNumber(material.roughness), formatJsonNumber(material.metallic), formatJsonNumber(material.porosity),
-        formatJsonNumber(material.temperatureKelvin), formatJsonNumber(material.pressureBar),
+        formatJsonNumber(material.temperatureKelvin), formatJsonNumber(material.annualMeanTemperatureKelvin),
+        formatJsonNumber(material.seasonalTemperatureOffsetKelvin),
+        formatJsonNumber(material.diurnalTemperatureOffsetKelvin),
+        formatJsonNumber(material.precipitationSolidFraction), formatJsonNumber(material.surfaceFrostPotential),
+        formatJsonBoolean(material.thermalCycleActive), formatJsonNumber(material.pressureBar),
         formatJsonNumber(material.wetness), formatJsonNumber(material.poreMoisture),
         formatJsonNumber(material.waterDepthMeters), formatJsonNumber(material.snowIceDepthMeters),
         formatJsonNumber(material.sedimentThicknessMeters), formatJsonNumber(material.soilThicknessMeters),

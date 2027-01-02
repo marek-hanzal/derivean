@@ -2,6 +2,7 @@
 // reconstructs exact barycentric chart coordinates and planar geometric face normals (zero smoothing across sharp
 // prism edges or 1.5 cm bevels) and packs canonical 32-byte ResolvedSurfaceSample for the Unified Deferred Shading Pass.
 #include "planet-surface/PlanetChartProjectionCommon.slang"
+#include "planet-surface/SurfaceThermalCycleFluid.slang"
 #include "prismatic-meshlets/PrismaticColumnMeshletOptics.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "visibility-buffer/VisibilityBarycentricCommon.slang"
@@ -123,10 +124,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const GpuColumnContextCell columnContext =
         sampleColumnContextCell(gridUniforms, columnContextClipmap, triangleGeometry.hitChartPointMeters.xz);
     const float lapseRateKelvinPerMeter = max(gridUniforms.activeBrickVerticalBoundsAndLapseRate.w, 0.0);
-    const float temperatureKelvin = max(
+    const float baseLocalTemperatureKelvin = max(
         columnContext.tectonicAndClimate.z -
             lapseRateKelvinPerMeter * (triangleGeometry.hitChartPointMeters.y - columnContext.elevationAndWater.y),
         50.0);
+    const uint columnFlags = (columnContext.packedMetadata >> 24u) & sparseSdfColumnFlagsBitMask;
+    const float temperatureKelvin = resolveDayTimeColumnInstantaneousTemperatureKelvin(
+        baseLocalTemperatureKelvin, columnFlags, sparseSdfColumnFlagMoltenPlate, surfaceUniforms);
     const float wetness = max(saturate(columnContext.fluidWetness), saturate(columnContext.surficialThicknesses.w));
     const uint planetSeed =
         uint(gridUniforms.anchorWorldWholeMetersAndSeedLow.w) ^ asuint(gridUniforms.anchorWorldFractionAndSeedHigh.w);

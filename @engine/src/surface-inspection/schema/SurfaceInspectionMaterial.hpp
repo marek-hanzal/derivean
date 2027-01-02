@@ -14,6 +14,12 @@ struct SurfaceInspectionMaterial {
     double metallic = 0.0;
     double porosity = 0.0;
     double temperatureKelvin = 0.0;
+    double annualMeanTemperatureKelvin = 0.0;
+    double seasonalTemperatureOffsetKelvin = 0.0;
+    double diurnalTemperatureOffsetKelvin = 0.0;
+    double precipitationSolidFraction = 0.0;
+    double surfaceFrostPotential = 0.0;
+    bool thermalCycleActive = false;
     double pressureBar = 0.0;
     double wetness = 0.0;
     double poreMoisture = 0.0;

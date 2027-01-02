@@ -128,8 +128,7 @@ PlanetControl::Result PlanetControl::finalizePendingWatchBolide(const UpcomingBo
         }
         refreshUpcomingBolideForecast(*status.snapshot, status.configuration.seed);
         refreshSurfaceDynamicBolidePresentation(*status.snapshot);
-        applySurfaceExplorerGroundReadings(surface, status.snapshot->reference.meanSurfaceRadiusMeters,
-                                           status.snapshot.get());
+        applySurfaceExplorerGroundReadingsForSnapshot(surface, *status.snapshot, status.configuration.seed);
     }
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
     invalidatePreparedFrame();

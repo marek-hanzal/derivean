@@ -73,7 +73,8 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
     }
     synchronizeLiveBolideState(snapshot);
     synchronizeLiveSeismicState(snapshot);
-    applySurfaceExplorerGroundReadings(surface, radiusMeters, &snapshot);
+    const std::uint64_t fallbackSeed = snapshot.planetSeed != 0U ? snapshot.planetSeed : read().configuration.seed;
+    applySurfaceExplorerGroundReadingsForSnapshot(surface, snapshot, fallbackSeed);
     surface.playerMarker = buildSurfacePlayerMarker(surface.explorer, radiusMeters);
     const auto direction = surfaceExplorerDirection(surface.explorer, radiusMeters);
     const double playerRadius = radiusMeters + surface.groundElevationMeters + surface.explorer.altitudeMeters;

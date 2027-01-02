@@ -4,6 +4,7 @@
 // and couples all 12 physical masks into VolumeStack surficial mantle projection. Strictly <= 250 lines.
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
+#include "planet-surface/SurfaceThermalCycleOptics.slang"
 #include "sparse-sdf/SparseSdfClipmapSampling.slang"
 #include "sparse-sdf/VolumeStackCornerHorizonBlend.slang"
 #include "sparse-sdf/VolumeStackDistantBedrockRelief.slang"
@@ -194,10 +195,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float continuousWaterFlagWeight =
         evaluateBilinearColumnFlagWeight(metadataCorners, sparseSdfColumnFlagHasWater);
+    const GpuColumnContextCell seasonalColumnContext =
+        applyDayTimeSeasonalTemperatureToColumnContext(columnContext, surfaceUniforms);
     SurficialMantleResult mantleResult = evaluateSurficialMantle3D(
-        gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, 0.0, columnContext, recipe,
+        gridUniforms, hitChartPointMeters, fractureResult.signedDistanceMeters, 0.0, seasonalColumnContext, recipe,
         horizonSample, erosionResult, fractureResult, 0.0, true, float4(-1.0, 0.0, 0.0, 0.0),
         macroTopographicNormalUnit, continuousWaterFlagWeight);
+    const float liveSurfaceTemperatureKelvin = applyDayTimeThermalCycleToSurficialMantle(
+        gridUniforms, surfaceUniforms, hitChartPointMeters, macroTopographicNormalUnit, columnContext, mantleResult);
     applyLiveMesoPhysicalMasksToMantle(mesoPhysicalMasks, columnContext.surficialThicknesses.z, pixelConeRadiusMeters,
                                        mantleResult);
     applyBandBVolumetricGeochemicalVeinsOptics(
@@ -207,5 +212,5 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     resolvedSurfaceBuffer[pixelLinearIndex] = packResolvedVolumeStackSurfaceSample(
         gridUniforms, hitChartPointMeters, hitChartNormalUnit, hitOutwardUnit, pixelConeRadiusMeters,
         analyticalScaledCurvature, columnContext, centerWarpSample, horizonSample, erosionResult, fractureResult,
-        mantleResult, visibilityChannelGpuTerrainMeshlet, continuousWaterFlagWeight);
+        mantleResult, visibilityChannelGpuTerrainMeshlet, continuousWaterFlagWeight, liveSurfaceTemperatureKelvin);
 }

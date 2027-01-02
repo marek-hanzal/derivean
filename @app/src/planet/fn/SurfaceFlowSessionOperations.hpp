@@ -7,13 +7,17 @@
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-session/fn/BuildSurfaceThermalCycleContext.hpp"
 #include "surface-session/fn/SampleSurfaceExplorerGroundReadings.hpp"
 #include "surface-session/schema/SurfaceSessionCouplingTarget.hpp"
+#include "surface-thermal-cycle/schema/SurfaceThermalCycleContext.hpp"
 #include "threading/schema/ThreadQualityOfService.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 #include "worker-pool/fn/WorkerPoolBudget.hpp"
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 
 namespace derivean::application {
@@ -34,10 +38,23 @@ namespace derivean::application {
            snapshot->revision() == store.sourceMatterRevision;
 }
 
-inline void applySurfaceExplorerGroundReadings(PlanetSurfaceFrame& surface, double planetRadiusMeters,
-                                               const engine::planetRun::Snapshot* snapshot = nullptr) noexcept {
+[[nodiscard]] inline engine::surfaceThermalCycle::SurfaceThermalCycleContext buildSurfaceThermalCycleContextForSnapshot(
+    const engine::planetRun::Snapshot& snapshot, std::uint64_t configurationSeed, const PlanetSurfaceFrame& surface,
+    std::optional<double> cloudCoverFractionOverride = std::nullopt,
+    std::optional<double> surfaceSolarTransmittanceOverride = std::nullopt) noexcept {
+    const std::uint64_t astronomySeed = snapshot.planetSeed != 0U ? snapshot.planetSeed : configurationSeed;
+    const auto sampleTime = snapshot.sample ? snapshot.sample->time : simulation::time::SampleTime{};
+    return engine::surfaceSession::buildSurfaceThermalCycleContext(
+        sampleTime, surface.localElapsedSeconds, surface.explorer, surface.relief.get(),
+        snapshot.reference.meanSurfaceRadiusMeters, astronomySeed, cloudCoverFractionOverride,
+        surfaceSolarTransmittanceOverride);
+}
+
+inline void applySurfaceExplorerGroundReadings(
+    PlanetSurfaceFrame& surface, double planetRadiusMeters, const engine::planetRun::Snapshot* snapshot = nullptr,
+    const engine::surfaceThermalCycle::SurfaceThermalCycleContext* thermalCycleContext = nullptr) noexcept {
     const auto readings = engine::surfaceSession::sampleSurfaceExplorerGroundReadings(
-        surface.relief.get(), surface.explorer, planetRadiusMeters, snapshot);
+        surface.relief.get(), surface.explorer, planetRadiusMeters, snapshot, thermalCycleContext);
     surface.groundElevationMeters = readings.groundElevationMeters;
     surface.surfaceSkinTemperatureKelvin = readings.surfaceSkinTemperatureKelvin;
     surface.surfaceIronMassFraction = readings.surfaceIronMassFraction;
@@ -45,6 +62,18 @@ inline void applySurfaceExplorerGroundReadings(PlanetSurfaceFrame& surface, doub
     surface.surfaceLiquidMassFraction = readings.surfaceLiquidMassFraction;
     surface.surfaceWaterDepthMeters = readings.surfaceWaterDepthMeters;
     surface.surfaceSeaIceFraction = readings.surfaceSeaIceFraction;
+    surface.thermalCycleActive = readings.thermalCycleActive;
+    surface.thermalCycle = readings.thermalCycle;
+}
+
+inline void applySurfaceExplorerGroundReadingsForSnapshot(
+    PlanetSurfaceFrame& surface, const engine::planetRun::Snapshot& snapshot, std::uint64_t configurationSeed,
+    std::optional<double> cloudCoverFractionOverride = std::nullopt,
+    std::optional<double> surfaceSolarTransmittanceOverride = std::nullopt) noexcept {
+    const auto thermalCycleContext = buildSurfaceThermalCycleContextForSnapshot(
+        snapshot, configurationSeed, surface, cloudCoverFractionOverride, surfaceSolarTransmittanceOverride);
+    applySurfaceExplorerGroundReadings(surface, snapshot.reference.meanSurfaceRadiusMeters, &snapshot,
+                                       &thermalCycleContext);
 }
 
 [[nodiscard]] inline engine::surfaceSession::SurfaceSessionCouplingTarget makeSurfaceCouplingTarget(

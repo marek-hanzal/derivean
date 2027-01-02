@@ -49,6 +49,12 @@ struct PlanetSurfaceUniforms {
     // x: climaticMoisture [0..1], y: climaticAridity [0..1],
     // z: local valley/basin floor reference elevation (m), w: valley haze vertical scale height (m; 0 disables haze).
     float4 surfaceWeatheringAndValleyHazeParameters;
+    // x: landSeasonalOffsetKelvin, y: landDiurnalAndEclipseOffsetKelvin,
+    // z: fluidSeasonalOffsetKelvin, w: fluidDiurnalOffsetKelvin.
+    float4 surfaceThermalCycleOffsetsKelvin;
+    // x: seasonalCryosphereMoistureSupply [0..1], y: surfaceFrostPotential [0..1],
+    // z: precipitationSolidFraction [0..1], w: thermalCycleActiveFlag (> 0.5 when active).
+    float4 surfaceThermalCycleCryosphere;
 };
 
 struct PlanetSurfaceSkyUniforms {

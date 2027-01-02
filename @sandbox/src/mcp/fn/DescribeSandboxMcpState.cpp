@@ -7,6 +7,7 @@
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 
+#include <numbers>
 #include <string>
 
 namespace derivean::sandbox {
@@ -107,6 +108,18 @@ nlohmann::json describeSandboxState(const SandboxMcpTools& tools) {
         {"activeTerrainTriangleCount", statistics.activeTerrainTriangleCount},
         {"activeTerrainDrawCallCount", statistics.activeTerrainDrawCallCount},
     };
+    if (world.thermalCycleActive()) {
+        const auto& thermalCycle = world.thermalCycle();
+        payload["surface"]["surfaceThermalCycle"] = {
+            {"annualMeanSurfaceTemperatureKelvin", thermalCycle.annualMeanSurfaceTemperatureKelvin},
+            {"seasonalTemperatureOffsetKelvin", thermalCycle.seasonalTemperatureOffsetKelvin},
+            {"diurnalTemperatureOffsetKelvin", thermalCycle.diurnalTemperatureOffsetKelvin},
+            {"diurnalTemperatureRangeKelvin", thermalCycle.diurnalTemperatureRangeKelvin},
+            {"solarDeclinationDegrees", thermalCycle.solarDeclinationRadians * (180.0 / std::numbers::pi)},
+            {"precipitationSolidFraction", thermalCycle.precipitationSolidFraction},
+            {"surfaceFrostPotential", thermalCycle.surfaceFrostPotential},
+        };
+    }
     return payload;
 }
 

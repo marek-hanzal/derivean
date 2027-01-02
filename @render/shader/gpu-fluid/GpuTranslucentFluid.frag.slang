@@ -13,6 +13,7 @@
 #include "planet-surface/SurfaceDielectricShading.slang"
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
+#include "planet-surface/SurfaceThermalCycleFluid.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/SurfaceWaterRefraction.slang"
 #include "world/SurfaceWaterWaveDetail.slang"
@@ -45,7 +46,10 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     }
 
     const float fluidDepthHintMeters = max(input.fluidStateChannels.x, 0.0);
-    const float iceCoverFraction = saturate(input.fluidStateChannels.w);
+    const float baseFluidTemperatureKelvin = input.fluidStateChannels.y;
+    const float iceCoverFraction = resolveDayTimeSeasonalFluidIceCoverFraction(
+        saturate(input.fluidStateChannels.w), baseFluidTemperatureKelvin, fluidDepthHintMeters,
+        saturate(input.dominantWaveDirectionAndEstuary.w), max(input.crustVelocityAndBedElevation.y, 0.0), uniforms);
     const float3 vertexAbsorptionRgb = input.opticalAbsorptionAndPresence.xyz;
     const float hasVertexAbsorption =
         (vertexAbsorptionRgb.x + vertexAbsorptionRgb.y + vertexAbsorptionRgb.z) > 1.0e-5 ? 1.0 : 0.0;

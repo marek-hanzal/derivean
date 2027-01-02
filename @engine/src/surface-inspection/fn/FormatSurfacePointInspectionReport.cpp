@@ -164,13 +164,20 @@ SurfaceInspectionOverlayContent formatSurfacePointInspectionOverlayContent(const
             : std::format("#{} {}", static_cast<unsigned>(material.primaryMaterialRowIndex),
                           primaryMaterial.displayName);
     const double temperatureCelsius = material.temperatureKelvin - 273.15;
+    const std::string temperatureRowValue =
+        material.thermalCycleActive
+            ? std::format("{:.1f} K ({:+.1f}°C · S{:+.1f} D{:+.1f}) · {:.3f} bar", material.temperatureKelvin,
+                          detail::cleanInspectionDisplayZero(temperatureCelsius, 0.05),
+                          detail::cleanInspectionDisplayZero(material.seasonalTemperatureOffsetKelvin, 0.05),
+                          detail::cleanInspectionDisplayZero(material.diurnalTemperatureOffsetKelvin, 0.05),
+                          material.pressureBar)
+            : std::format("{:.1f} K ({:+.1f}°C) · {:.3f} bar", material.temperatureKelvin,
+                          detail::cleanInspectionDisplayZero(temperatureCelsius, 0.05), material.pressureBar);
     content.materialAndStateMarkup =
         buildRowMarkup("Material", materialHeadline, true) +
         buildRowMarkup("Optics", std::format("R{:.2f} M{:.2f} P{:.2f} H{:.2f}", material.roughness, material.metallic,
                                              material.porosity, material.bedrockHardness)) +
-        buildRowMarkup("T / P", std::format("{:.1f} K ({:+.1f}°C) · {:.3f} bar", material.temperatureKelvin,
-                                            detail::cleanInspectionDisplayZero(temperatureCelsius, 0.05),
-                                            material.pressureBar)) +
+        buildRowMarkup("T / P", temperatureRowValue) +
         buildRowMarkup("Hydro", std::format("Wet{:.2f} Pore{:.2f} H2O {:.1f}m", material.wetness, material.poreMoisture,
                                             material.waterDepthMeters)) +
         buildRowMarkup("Cover", std::format("Snw{:.1f}m Sed{:.1f}m Sol{:.1f}m", material.snowIceDepthMeters,

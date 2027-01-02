@@ -9,6 +9,8 @@
 #include "surface-relief/fn/SmoothSurfaceRamp.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
 #include "surface-session/schema/SurfaceExplorerGroundReadings.hpp"
+#include "surface-thermal-cycle/fn/EvaluateSurfaceThermalCycleFromRelief.hpp"
+#include "surface-thermal-cycle/schema/SurfaceThermalCycleContext.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,27 +18,30 @@
 
 namespace derivean::engine::surfaceSession {
 
-// Samples the authoritative ground elevation, outer radiating skin temperature, local interpolated water depth, and
-// sea-ice cover directly beneath the 3D surface explorer.
+// Samples the authoritative ground elevation, outer radiating skin temperature (including Day-Time seasonal and
+// diurnal temperature cycle when thermalCycleContext is supplied), local interpolated water depth, and sea-ice cover
+// directly beneath the 3D surface explorer.
 [[nodiscard]] inline SurfaceExplorerGroundReadings sampleSurfaceExplorerGroundReadings(
     const surfaceExplorer::SurfaceRelief* relief, const surfaceExplorer::SurfaceExplorer& explorer,
-    double planetRadiusMeters, const planetRun::Snapshot* snapshot = nullptr) noexcept {
+    double planetRadiusMeters, const planetRun::Snapshot* snapshot = nullptr,
+    const surfaceThermalCycle::SurfaceThermalCycleContext* thermalCycleContext = nullptr) noexcept {
     SurfaceExplorerGroundReadings readings{};
     if (relief == nullptr) {
         return readings;
     }
     std::uint32_t triangleHint = surfaceExplorer::invalidDelaunayTriangleHint;
     double continuousElevationMeters = 0.0;
-    const auto surfaceSample = surfaceExplorer::sampleSurfaceReliefWithHint(
-        *relief, surfaceExplorer::surfaceGroundDirection(explorer, planetRadiusMeters), triangleHint,
-        &continuousElevationMeters);
+    const glm::dvec3 groundDirection = surfaceExplorer::surfaceGroundDirection(explorer, planetRadiusMeters);
+    const auto surfaceSample = surfaceExplorer::sampleSurfaceReliefWithHint(*relief, groundDirection, triangleHint,
+                                                                            &continuousElevationMeters);
     readings.groundElevationMeters = (explorer.insideSurfaceGap && surfaceExplorer::hasSurfaceGap(surfaceSample.column))
                                          ? (surfaceSample.column.floorLayer * surfaceExplorer::surfaceVoxelHeightMeters)
                                          : continuousElevationMeters;
-    readings.surfaceSkinTemperatureKelvin =
+    const double annualMeanSkinTemperatureKelvin =
         (std::isfinite(surfaceSample.surfaceTemperatureKelvin) && surfaceSample.surfaceTemperatureKelvin > 0.0f)
             ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)
             : 0.0;
+    readings.surfaceSkinTemperatureKelvin = annualMeanSkinTemperatureKelvin;
     if (snapshot != nullptr) {
         if (const auto* columns = snapshot->columns();
             columns != nullptr && surfaceSample.nearestColumnIndex < columns->columnCount()) {
@@ -74,6 +79,25 @@ namespace derivean::engine::surfaceSession {
                                  : 0.0;
         const double shorelineIceTaper = surfaceExplorer::smoothSurfaceRamp(reportedWaterDepthMeters, 0.05, 0.60);
         readings.surfaceSeaIceFraction = concentration > 0.0 ? (concentration * shorelineIceTaper) : blend;
+    }
+    if (thermalCycleContext != nullptr && annualMeanSkinTemperatureKelvin > 0.0) {
+        const core::Vector3Double groundDirectionCore{groundDirection.x, groundDirection.y, groundDirection.z};
+        readings.thermalCycle = surfaceThermalCycle::evaluateSurfaceThermalCycleFromRelief(
+            *relief, groundDirectionCore, *thermalCycleContext, annualMeanSkinTemperatureKelvin,
+            reportedWaterDepthMeters, readings.surfaceSeaIceFraction, readings.surfaceLiquidMassFraction);
+        readings.thermalCycleActive = true;
+        readings.surfaceSkinTemperatureKelvin = readings.thermalCycle.instantaneousSurfaceTemperatureKelvin;
+        if (hasLocalWater && readings.surfaceLiquidMassFraction < 0.05) {
+            const double shorelineIceTaper = surfaceExplorer::smoothSurfaceRamp(reportedWaterDepthMeters, 0.05, 0.60);
+            const double seasonalFreezeFraction =
+                readings.thermalCycle.seasonalSurfaceFluidFreezeFraction * shorelineIceTaper;
+            if (readings.thermalCycle.seasonalTemperatureOffsetKelvin < -0.5) {
+                readings.surfaceSeaIceFraction = std::max(readings.surfaceSeaIceFraction, seasonalFreezeFraction);
+            } else if (readings.thermalCycle.seasonalTemperatureOffsetKelvin > 0.5 &&
+                       readings.surfaceSeaIceFraction < 0.99) {
+                readings.surfaceSeaIceFraction = std::min(readings.surfaceSeaIceFraction, seasonalFreezeFraction);
+            }
+        }
     }
     return readings;
 }

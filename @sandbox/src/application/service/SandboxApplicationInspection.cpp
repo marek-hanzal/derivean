@@ -67,6 +67,7 @@ std::expected<engine::surfaceInspection::SurfacePointInspectionReport, std::stri
     query.liveMesoSampler = surfaceRenderer_.liveMesoInspectionSampler();
     query.bandASignedDistanceField = collisionField.get();
     query.activeSandboxSceneIdentifier = world_.activeSceneDescriptor().identifier;
+    query.thermalCycleContext = world_.buildThermalCycleContext();
 
     auto report = engine::surfaceInspection::buildSurfacePointInspectionReport(query, world_.relief().get());
     if (showOverlay.has_value()) {

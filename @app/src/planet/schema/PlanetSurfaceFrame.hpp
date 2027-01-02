@@ -11,6 +11,7 @@
 #include "surface-inspection/schema/SurfacePointInspectionReport.hpp"
 #include "surface-location-marker/schema/SurfaceLocationMarker.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-thermal-cycle/schema/SurfaceThermalCycleState.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -37,6 +38,8 @@ struct PlanetSurfaceFrame {
     double surfaceLiquidMassFraction = 0.0;
     double surfaceWaterDepthMeters = 0.0;
     double surfaceSeaIceFraction = 0.0;
+    bool thermalCycleActive = false;
+    engine::surfaceThermalCycle::SurfaceThermalCycleState thermalCycle{};
     double localGravityMetersPerSecondSquared = 9.81;
     std::uint64_t surfaceRevision = 0U;
     std::uint64_t surfaceLandingGeneration = 0U;

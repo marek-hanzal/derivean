@@ -2,6 +2,7 @@
 
 #include "device/fn/WriteSurfacePngFile.hpp"
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
+#include "planet-surface/fn/PackSurfaceThermalCycleUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -51,7 +52,7 @@ bool SandboxApplication::recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* c
 
     surfaceRenderer_.setSurfaceLandingGeneration(world_.surfaceLandingGeneration());
     const auto& atmosphere = world_.atmosphericRendering();
-    const render::world::PlanetSurfaceDrawOptions drawOptions{
+    render::world::PlanetSurfaceDrawOptions drawOptions{
         .allowProgressiveChunkStreaming = allowProgressiveStreaming,
         .allowStaggeredClipmapReset = allowProgressiveStreaming,
         .temporalAntialiasingEnabled = world_.temporalAntialiasingEnabled(),
@@ -63,6 +64,8 @@ bool SandboxApplication::recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* c
         .viewport = stageViewport,
         .liveSurfaceElapsedSeconds = world_.localElapsedSeconds(),
     };
+    render::world::applySurfaceThermalCycleToDrawOptions(drawOptions, world_.thermalCycle(),
+                                                         world_.thermalCycleActive());
     const render::world::SpaceSkyLayout skyLayout = world_.buildSpaceSkyLayout();
     if (!surfaceRenderer_.draw(commandBuffer, colorTarget, depthTarget, skyTextures_, world_.explorer(),
                                world_.planetRadiusMeters(), aspectRatio, skyLayout, world_.relief().get(),

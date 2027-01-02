@@ -6,8 +6,10 @@
 #include "surface-inspection/schema/LiveMesoInspectionSampler.hpp"
 #include "surface-inspection/schema/SurfaceInspectionTargetKind.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
+#include "surface-thermal-cycle/schema/SurfaceThermalCycleContext.hpp"
 
 #include <glm/vec3.hpp>
+#include <optional>
 #include <string_view>
 
 namespace derivean::engine::surfaceInspection {
@@ -33,6 +35,8 @@ struct SurfacePointInspectionQuery {
     const surfaceExplorer::LocalSignedDistanceCollisionField* bandASignedDistanceField = nullptr;
     // Optional host override (the @sandbox active island); empty derives the scene from the dominant archetype.
     std::string_view activeSandboxSceneIdentifier{};
+    // Optional astronomical and cloud context for live Day-Time seasonal and diurnal surface temperature evaluation.
+    std::optional<surfaceThermalCycle::SurfaceThermalCycleContext> thermalCycleContext{};
 };
 
 } // namespace derivean::engine::surfaceInspection

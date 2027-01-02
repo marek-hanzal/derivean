@@ -8,6 +8,7 @@
 #include <SDL3/SDL_rect.h>
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <glm/vec4.hpp>
 #include <optional>
 #include <span>
 
@@ -50,6 +51,14 @@ struct PlanetSurfaceDrawOptions {
     // Authoritative live surface playback clock [seconds] forwarded to deterministic GPU surface fluid & wave
     // animation.
     double liveSurfaceElapsedSeconds = 0.0;
+    // CPU-authoritative Day-Time seasonal & diurnal temperature offsets [K]:
+    // x: landSeasonalOffsetKelvin, y: landDiurnalAndEclipseOffsetKelvin,
+    // z: fluidSeasonalOffsetKelvin, w: fluidDiurnalOffsetKelvin.
+    glm::vec4 surfaceThermalCycleOffsetsKelvin{0.0f, 0.0f, 0.0f, 0.0f};
+    // CPU-authoritative Day-Time cryosphere coupling parameters:
+    // x: seasonalCryosphereMoistureSupply [0..1], y: surfaceFrostPotential [0..1],
+    // z: precipitationSolidFraction [0..1], w: thermalCycleActiveFlag (> 0.5 when active).
+    glm::vec4 surfaceThermalCycleCryosphere{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 } // namespace derivean::render::world

@@ -10,6 +10,7 @@
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 
 #include <cstdint>
+#include <numbers>
 #include <string>
 #include <utility>
 
@@ -90,6 +91,29 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         data["surfaceLiquidMassFraction"] = surface.surfaceLiquidMassFraction;
         data["surfaceWaterDepthMeters"] = surface.surfaceWaterDepthMeters;
         data["surfaceSeaIceFraction"] = surface.surfaceSeaIceFraction;
+        if (surface.thermalCycleActive) {
+            constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
+            const auto& cycle = surface.thermalCycle;
+            data["surfaceThermalCycle"] = {
+                {"annualMeanSurfaceTemperatureKelvin", cycle.annualMeanSurfaceTemperatureKelvin},
+                {"seasonalTemperatureOffsetKelvin", cycle.seasonalTemperatureOffsetKelvin},
+                {"diurnalTemperatureOffsetKelvin", cycle.diurnalTemperatureOffsetKelvin},
+                {"eclipseTemperatureOffsetKelvin", cycle.eclipseTemperatureOffsetKelvin},
+                {"dailyMeanSurfaceTemperatureKelvin", cycle.dailyMeanSurfaceTemperatureKelvin},
+                {"diurnalTemperatureRangeKelvin", cycle.diurnalTemperatureRangeKelvin},
+                {"seasonalPhaseLagDays", cycle.seasonalPhaseLagDays},
+                {"diurnalPhaseLagHours", cycle.diurnalPhaseLagHours},
+                {"solarDeclinationDegrees", cycle.solarDeclinationRadians * degreesPerRadian},
+                {"localSolarElevationDegrees", cycle.localSolarElevationRadians * degreesPerRadian},
+                {"cloudCoverFraction", cycle.cloudCoverFraction},
+                {"terrestrialThermalExposureFraction", cycle.terrestrialThermalExposureFraction},
+                {"precipitationSolidFraction", cycle.precipitationSolidFraction},
+                {"surfaceFrostPotential", cycle.surfaceFrostPotential},
+                {"seasonalFreezingElevationShiftMeters", cycle.seasonalFreezingElevationShiftMeters},
+                {"seasonalSurfaceFluidFreezeFraction", cycle.seasonalSurfaceFluidFreezeFraction},
+                {"surfaceCryosphereMeltPotential", cycle.surfaceCryosphereMeltPotential},
+            };
+        }
         data["hasActiveSurfaceFlow"] = surface.hasActiveSurfaceFlow;
         data["dynamicVoxelCount"] = surface.dynamicVoxels ? surface.dynamicVoxels->size() : 0U;
         data["volumetricPlumeCount"] = surface.activeVolumetricPlumeCount;

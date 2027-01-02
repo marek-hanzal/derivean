@@ -33,7 +33,7 @@ inline void applyRestoredSurfaceExplorerState(PlanetSurfaceSessionState& surface
         surface.explorer.hasAbsoluteFlightElevation ? savedExplorer.synchronizedFlightAltitudeMeters : 0.0;
     surface.explorer.terrainChartYawOffsetRadians = savedExplorer.terrainChartYawOffsetRadians;
     surfaceSession.pendingInitialVolumetricSettle = !surface.explorer.flying;
-    applySurfaceExplorerGroundReadings(surface, radiusMeters, &snapshot);
+    applySurfaceExplorerGroundReadingsForSnapshot(surface, snapshot, snapshot.planetSeed);
     surface.playerMarker = buildSurfacePlayerMarker(surface.explorer, radiusMeters);
     surface.surfaceRevision = ++surfaceSession.surfaceRevision;
 }

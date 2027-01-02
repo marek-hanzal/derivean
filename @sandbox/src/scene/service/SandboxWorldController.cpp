@@ -1,3 +1,4 @@
+// Cohesive Sandbox world lifecycle, scene placement, solar clock, and thermal-cycle sampler (263 lines).
 #include "scene/service/SandboxWorldController.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
@@ -10,6 +11,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/PrepareSurfaceRelief.hpp"
+#include "surface-session/fn/BuildSurfaceThermalCycleContext.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 #include "surface-session/fn/SampleSurfaceExplorerGroundReadings.hpp"
 #include "threading/schema/ThreadQualityOfService.hpp"
@@ -189,6 +191,7 @@ SandboxWorldController::Result SandboxWorldController::setLightingPreset(Sandbox
     const std::uint64_t astronomySeed = snapshot_->planetSeed != 0U ? snapshot_->planetSeed : configuration_.seed;
     localElapsedSeconds_ =
         resolveSandboxSolarElapsedSeconds(snapshot_->sample->time, astronomySeed, unitDirection, preset);
+    refreshGroundReadings();
     return {};
 }
 
@@ -198,12 +201,14 @@ SandboxWorldController::Result SandboxWorldController::advanceSolarTimeSeconds(d
     }
     localElapsedSeconds_ += deltaSeconds;
     activeLightingPreset_ = SandboxLightingPreset::Custom;
+    refreshGroundReadings();
     return {};
 }
 
 void SandboxWorldController::stepLiveTime(double deltaSeconds) noexcept {
     if (liveTimePlaying_ && std::isfinite(deltaSeconds) && deltaSeconds > 0.0) {
         localElapsedSeconds_ += deltaSeconds;
+        refreshGroundReadings();
     }
 }
 
@@ -232,13 +237,27 @@ render::world::SpaceSkyLayout SandboxWorldController::buildSpaceSkyLayout() cons
                                                     radiusMeters, earthshineState);
 }
 
+std::optional<engine::surfaceThermalCycle::SurfaceThermalCycleContext> SandboxWorldController::
+    buildThermalCycleContext() const noexcept {
+    if (!isInitialized()) {
+        return std::nullopt;
+    }
+    const std::uint64_t astronomySeed = snapshot_->planetSeed != 0U ? snapshot_->planetSeed : configuration_.seed;
+    return engine::surfaceSession::buildSurfaceThermalCycleContext(
+        snapshot_->sample->time, localElapsedSeconds_, explorer_, relief_.get(), planetRadiusMeters(), astronomySeed);
+}
+
 void SandboxWorldController::refreshGroundReadings() noexcept {
-    const auto readings =
-        engine::surfaceSession::sampleSurfaceExplorerGroundReadings(relief_.get(), explorer_, planetRadiusMeters());
+    const auto thermalCycleContext = buildThermalCycleContext();
+    const auto readings = engine::surfaceSession::sampleSurfaceExplorerGroundReadings(
+        relief_.get(), explorer_, planetRadiusMeters(), snapshot_.get(),
+        thermalCycleContext ? &*thermalCycleContext : nullptr);
     groundElevationMeters_ = readings.groundElevationMeters;
     surfaceSkinTemperatureKelvin_ = readings.surfaceSkinTemperatureKelvin;
     surfaceWaterDepthMeters_ = readings.surfaceWaterDepthMeters;
     surfaceSeaIceFraction_ = readings.surfaceSeaIceFraction;
+    thermalCycleActive_ = readings.thermalCycleActive;
+    thermalCycle_ = readings.thermalCycle;
 }
 
 } // namespace derivean::sandbox

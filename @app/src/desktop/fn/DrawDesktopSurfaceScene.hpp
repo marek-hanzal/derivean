@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop/schema/DesktopScene.hpp"
+#include "planet-surface/fn/PackSurfaceThermalCycleUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <span>
@@ -22,7 +23,7 @@ namespace derivean::application {
     const auto& atmosphere = frame.surfaceAtmosphericRendering;
     // 3D surface rendering always uses physical solar, lunar, and atmospheric optics; frame.view.daylight
     // controls only orbital/flat-map solar vs. flat inspection lighting.
-    const render::world::PlanetSurfaceDrawOptions options{
+    render::world::PlanetSurfaceDrawOptions options{
         .allowProgressiveChunkStreaming = true,
         .allowStaggeredClipmapReset = true,
         .temporalAntialiasingEnabled = frame.surface.temporalAntialiasingEnabled,
@@ -43,6 +44,8 @@ namespace derivean::application {
         .seismicCameraDisplacementChartMeters = frame.surface.seismicCameraDisplacementChartMeters,
         .liveSurfaceElapsedSeconds = frame.surface.localElapsedSeconds,
     };
+    render::world::applySurfaceThermalCycleToDrawOptions(options, frame.surface.thermalCycle,
+                                                         frame.surface.thermalCycleActive);
     const double surfaceRadiusMeters = frame.status.snapshot ? frame.status.snapshot->reference.meanSurfaceRadiusMeters
                                                              : frame.surfaceMap->meanSurfaceRadiusMeters;
     const bool drawn = scene.surfaceRenderer.draw(

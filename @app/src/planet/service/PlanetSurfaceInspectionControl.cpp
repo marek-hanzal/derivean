@@ -1,3 +1,4 @@
+#include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -40,6 +41,8 @@ buildBaseSurfaceInspectionQuery(const PlanetControl& planet, const PlanetSurface
         query.liveMesoSampler = surfaceSession.liveMesoSamplerProvider();
     }
     query.bandASignedDistanceField = surfaceSession.latestBandASignedDistanceField.get();
+    query.thermalCycleContext =
+        buildSurfaceThermalCycleContextForSnapshot(*status.snapshot, status.configuration.seed, surfaceSession.surface);
     return query;
 }
 

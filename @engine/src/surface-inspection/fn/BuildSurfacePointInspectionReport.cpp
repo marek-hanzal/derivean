@@ -1,4 +1,4 @@
-// Cohesive read-only provenance report builder (520 lines): combines ray hit, camera pose, multiscale fields,
+// Cohesive read-only provenance report builder (561 lines): combines ray hit, camera pose, multiscale fields,
 // regional archetypes, SurfaceAnchorSlot (#666), live Meso tile provenance, 28-row material classification, and
 // @catalog/@sandbox isolation keys into one deterministic SurfacePointInspectionReport.
 #include "surface-inspection/fn/BuildSurfacePointInspectionReport.hpp"
@@ -15,10 +15,12 @@
 #include "surface-inspection/constant/SurfaceMatterClassLabels.hpp"
 #include "surface-inspection/fn/InspectSurfaceRay.hpp"
 #include "surface-inspection/fn/SurfaceInspectionCamera.hpp"
+#include "surface-relief/constant/GeologicalMaterialOpticsConstants.hpp"
 #include "surface-relief/constant/SurfaceMatterClassConstants.hpp"
 #include "surface-relief/constant/SurfaceMatterOpticalTable.hpp"
 #include "surface-relief/fn/EvaluateSurfaceRelief.hpp"
 #include "surface-relief/fn/SphericalTangentFrame.hpp"
+#include "surface-thermal-cycle/fn/EvaluateSurfaceThermalCycleFromRelief.hpp"
 #include "terrain-archetypes/fn/ClassifyGeochemicalSurfaceMaterial.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalDetail.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
@@ -450,6 +452,44 @@ SurfacePointInspectionReport buildSurfacePointInspectionReport(const SurfacePoin
                                                         std::max(sedimentThicknessMeters, 1.0))
                                          : 0.0;
 
+    const double baselineTemperatureKelvin =
+        sanitizeFinite(planetaryEligible ? worldContext.surfaceTemperatureKelvin
+                                         : static_cast<double>(materialSample.surfaceTemperatureKelvin),
+                       288.15);
+    const double waterDepthMeters =
+        std::max(0.0, planetaryEligible ? worldContext.waterDepthMeters
+                                        : static_cast<double>(materialSample.mobileFluidDepthMeters));
+    double resolvedTemperatureKelvin = baselineTemperatureKelvin;
+    double annualMeanTemperatureKelvin = baselineTemperatureKelvin;
+    double seasonalTemperatureOffsetKelvin = 0.0;
+    double diurnalTemperatureOffsetKelvin = 0.0;
+    double precipitationSolidFraction = 0.0;
+    double surfaceFrostPotential = 0.0;
+    bool thermalCycleActive = false;
+    if (query.thermalCycleContext.has_value() && relief != nullptr) {
+        const double lapseRateKelvinPerMeter =
+            (planetaryEligible && relief->planetaryCells->processFields.valid)
+                ? surfaceExplorer::resolveSurfaceEnvironmentalLapseRateKelvinPerMeter(
+                      relief->planetaryCells->processFields.hasAtmosphere,
+                      relief->planetaryCells->processFields.environmentalLapseRateKelvinPerMeter)
+                : 0.0;
+        const double elevationDeltaMeters =
+            planetaryEligible ? (rayHit.hitElevationMeters - worldContext.elevationMeters) : 0.0;
+        annualMeanTemperatureKelvin =
+            std::max(baselineTemperatureKelvin - lapseRateKelvinPerMeter * elevationDeltaMeters, 50.0);
+        const auto thermalCycle = surfaceThermalCycle::evaluateSurfaceThermalCycleFromRelief(
+            *relief, hitUnitCore, *query.thermalCycleContext, annualMeanTemperatureKelvin, waterDepthMeters,
+            planetaryEligible ? worldContext.surfaceIceFraction : 0.0,
+            planetaryEligible ? worldContext.surfaceLiquidFraction : 0.0);
+        resolvedTemperatureKelvin = thermalCycle.instantaneousSurfaceTemperatureKelvin;
+        seasonalTemperatureOffsetKelvin = thermalCycle.seasonalTemperatureOffsetKelvin;
+        diurnalTemperatureOffsetKelvin =
+            thermalCycle.diurnalTemperatureOffsetKelvin + thermalCycle.eclipseTemperatureOffsetKelvin;
+        precipitationSolidFraction = thermalCycle.precipitationSolidFraction;
+        surfaceFrostPotential = thermalCycle.surfaceFrostPotential;
+        thermalCycleActive = true;
+    }
+
     report.material = SurfaceInspectionMaterial{
         .primaryMaterialRowIndex = primaryMaterialRow,
         .secondaryMaterialRowIndex = secondaryMaterialRow,
@@ -458,16 +498,17 @@ SurfacePointInspectionReport buildSurfacePointInspectionReport(const SurfacePoin
         .roughness = roughness,
         .metallic = sanitizeUnit(metallic),
         .porosity = sanitizeUnit(porosity),
-        .temperatureKelvin =
-            sanitizeFinite(planetaryEligible ? worldContext.surfaceTemperatureKelvin
-                                             : static_cast<double>(materialSample.surfaceTemperatureKelvin),
-                           288.15),
+        .temperatureKelvin = resolvedTemperatureKelvin,
+        .annualMeanTemperatureKelvin = annualMeanTemperatureKelvin,
+        .seasonalTemperatureOffsetKelvin = seasonalTemperatureOffsetKelvin,
+        .diurnalTemperatureOffsetKelvin = diurnalTemperatureOffsetKelvin,
+        .precipitationSolidFraction = precipitationSolidFraction,
+        .surfaceFrostPotential = surfaceFrostPotential,
+        .thermalCycleActive = thermalCycleActive,
         .pressureBar = computeAtmosphericPressureBar(relief, rayHit.hitElevationMeters),
         .wetness = sanitizeUnit(std::max(wetness, worldContext.poreMoistureFraction)),
         .poreMoisture = sanitizeUnit(worldContext.poreMoistureFraction),
-        .waterDepthMeters =
-            std::max(0.0, planetaryEligible ? worldContext.waterDepthMeters
-                                            : static_cast<double>(materialSample.mobileFluidDepthMeters)),
+        .waterDepthMeters = waterDepthMeters,
         .snowIceDepthMeters = std::max(0.0, worldContext.snowMassKilogramsPerSquareMeter /
                                                 snowpackReferenceDensityKilogramsPerCubicMeter),
         .sedimentThicknessMeters = sedimentThicknessMeters,

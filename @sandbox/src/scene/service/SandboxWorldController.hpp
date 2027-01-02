@@ -14,6 +14,8 @@
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "surface-thermal-cycle/schema/SurfaceThermalCycleContext.hpp"
+#include "surface-thermal-cycle/schema/SurfaceThermalCycleState.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 #include "world/schema/PlanetAtmosphericRenderingState.hpp"
 
@@ -158,6 +160,17 @@ class SandboxWorldController final {
         return surfaceSeaIceFraction_;
     }
 
+    [[nodiscard]] bool thermalCycleActive() const noexcept {
+        return thermalCycleActive_;
+    }
+
+    [[nodiscard]] const engine::surfaceThermalCycle::SurfaceThermalCycleState& thermalCycle() const noexcept {
+        return thermalCycle_;
+    }
+
+    [[nodiscard]] std::optional<engine::surfaceThermalCycle::SurfaceThermalCycleContext> buildThermalCycleContext()
+        const noexcept;
+
     [[nodiscard]] const render::world::PlanetAtmosphericRenderingState& atmosphericRendering() const noexcept {
         return atmosphericRendering_;
     }
@@ -194,6 +207,8 @@ class SandboxWorldController final {
     double surfaceSkinTemperatureKelvin_ = 288.0;
     double surfaceWaterDepthMeters_ = 0.0;
     double surfaceSeaIceFraction_ = 0.0;
+    bool thermalCycleActive_ = false;
+    engine::surfaceThermalCycle::SurfaceThermalCycleState thermalCycle_{};
     render::world::PlanetAtmosphericRenderingState atmosphericRendering_{};
     SandboxRenderStatistics renderStatistics_{};
 };
