@@ -28,6 +28,7 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
                                std::uint32_t viewportHeightPixels, float displayDensityScale, bool inspectorVisible,
                                bool /*localControl*/) {
     constexpr auto documentPath = "ui/desktop.rml";
+    surfaceStatusCache_ = {};
     surfaceInspectorOverlayCache_ = {};
     viewportWidthPixels_ = viewportWidthPixels;
     viewportHeightPixels_ = viewportHeightPixels;
@@ -120,6 +121,7 @@ void DiagnosticHud::bindPlanet(PlanetControl& planet) {
 
 void DiagnosticHud::shutdown() noexcept {
     releaseSurfacePointerLock();
+    surfaceStatusCache_ = {};
     surfaceInspectorOverlayCache_ = {};
     window_ = nullptr;
     if (document_ != nullptr) {

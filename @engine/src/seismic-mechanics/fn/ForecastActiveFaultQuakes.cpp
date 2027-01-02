@@ -79,10 +79,10 @@ ActiveFaultForecast findNearestActiveFaultAndNaturalQuakeForecast(
     const double clampedLookahead = std::clamp(maximumLookaheadSeconds, 60.0, 86'400.0);
     const liveSurfaceTime::ExactLiveSurfaceTimestamp searchEnd =
         liveSurfaceTime::advanceLiveSurfaceTimestamp(currentTimestamp, clampedLookahead);
-    const auto upcomingEvents = generateTectonicSeismicEventsInInterval(planetSeed, currentTimestamp, searchEnd,
-                                                                        snapshot, relief, faultUnit, safeRadius);
-    if (!upcomingEvents.empty()) {
-        const auto& nextEvent = upcomingEvents.front();
+    const auto earliestEvent = findEarliestTectonicSeismicEventInInterval(planetSeed, currentTimestamp, searchEnd,
+                                                                          snapshot, relief, faultUnit, safeRadius);
+    if (earliestEvent.has_value()) {
+        const auto& nextEvent = *earliestEvent;
         forecast.hasUpcomingNaturalQuake = true;
         forecast.nextNaturalQuakeTimestamp = nextEvent.originTimestamp;
         forecast.nextNaturalQuakeEtaSeconds = std::max(

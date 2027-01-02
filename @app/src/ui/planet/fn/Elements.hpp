@@ -6,6 +6,7 @@
 #include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/StyleTypes.h>
 #include <stdexcept>
+#include <string_view>
 
 namespace derivean::application::ui {
 inline Rml::Element& element(Rml::ElementDocument& document, const std::string& identifier) {
@@ -24,8 +25,7 @@ inline Rml::ElementFormControlInput& field(Rml::ElementDocument& document, const
     return static_cast<Rml::ElementFormControlInput&>(found);
 }
 
-inline void show(Rml::ElementDocument& document, const std::string& identifier, bool visible) {
-    auto& target = element(document, identifier);
+inline void showElement(Rml::Element& target, bool visible) {
     const Rml::Property* displayProperty = target.GetLocalProperty(Rml::PropertyId::Display);
     const bool hasInlineNone = displayProperty != nullptr && displayProperty->unit == Rml::Unit::KEYWORD &&
                                displayProperty->Get<int>() == static_cast<int>(Rml::Style::Display::None);
@@ -36,6 +36,44 @@ inline void show(Rml::ElementDocument& document, const std::string& identifier, 
     } else if (!hasInlineNone) {
         target.SetProperty(Rml::PropertyId::Display, Rml::Property(Rml::Style::Display::None));
     }
+}
+
+inline void show(Rml::ElementDocument& document, const std::string& identifier, bool visible) {
+    showElement(element(document, identifier), visible);
+}
+
+inline void encodeRmlTextIntoBuffer(std::string_view text, std::string& encodedOut) {
+    encodedOut.clear();
+    encodedOut.reserve(text.size());
+    for (const char character : text) {
+        switch (character) {
+        case '&':
+            encodedOut.append("&amp;");
+            break;
+        case '<':
+            encodedOut.append("&lt;");
+            break;
+        case '>':
+            encodedOut.append("&gt;");
+            break;
+        default:
+            encodedOut.push_back(character);
+            break;
+        }
+    }
+}
+
+inline void labelCachedElement(Rml::Element& target, std::string_view text, std::string& lastRawTextCache,
+                               bool& hasCachedRawText, std::string& encodedBuffer) {
+    if (hasCachedRawText && lastRawTextCache == text) {
+        return;
+    }
+    encodeRmlTextIntoBuffer(text, encodedBuffer);
+    lastRawTextCache.assign(text);
+    hasCachedRawText = true;
+    target.SetAttribute("last-raw-text", lastRawTextCache);
+    target.SetAttribute("last-content", encodedBuffer);
+    target.SetInnerRML(encodedBuffer);
 }
 
 // RmlUi reparses and recreates the subtree on every SetInnerRML, including unchanged text.

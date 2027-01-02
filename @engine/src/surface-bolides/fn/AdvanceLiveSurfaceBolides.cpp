@@ -42,6 +42,11 @@ LiveSurfaceBolideStepOutcome advanceLiveSurfaceBolideSystem(
                                                speciesCatalog, normalizedObserver, atmosphericPressureScale,
                                                effectiveWatchIdentifier, sampleTargetAtDirection);
 
+    if (system.incomingBolides.empty() && system.ejectaVoxels.empty() && !system.craterLedger) {
+        system.currentTimestamp = targetTimestamp;
+        return outcome;
+    }
+
     const ExactBolideTimestamp previousTimestamp = system.currentTimestamp;
     const std::int64_t previousThermalBucket = liveSurfaceTime::computeLiveSurfaceThermalBucketIndex(
         previousTimestamp, craterFloorThermalCoolingBucketSeconds);

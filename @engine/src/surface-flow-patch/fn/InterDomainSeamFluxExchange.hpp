@@ -1,6 +1,7 @@
 #pragma once
 
 #include "history/schema/HistoryConsumerCursor.hpp"
+#include "surface-flow-patch/schema/ArenaStagedSeamFluxBatch.hpp"
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
@@ -41,6 +42,10 @@ void detectExternalPhysicalInputsInStore(PersistentSurfaceFlowStore& store, core
 void expandCoupledWavefrontGroup(PersistentSurfaceFlowStore& store, std::vector<LocalSurfaceFlowPatch*>& groupInOut,
                                  core::WorkQueue* workQueue = nullptr);
 
+void expandCoupledWavefrontGroupInArena(PersistentSurfaceFlowStore& store,
+                                        frameArena::ArenaVector<LocalSurfaceFlowPatch*>& groupInOut,
+                                        core::WorkQueue* workQueue = nullptr);
+
 // Appends a canonical substep seam flux record into a PagedHistoryChannel in O(1) on contiguous tail or O(log pages)
 // on duplicate verification: accepts identical duplicates idempotently and rejects conflicting amounts or
 // non-monotonic out-of-order substeps.
@@ -75,20 +80,19 @@ void applyConservativeSeamFluxDeltaToCell(simulation::surfaceFlow::SurfaceFlowCe
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const CoupledSurfaceFlowDomainLayout& layout, const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
     simulation::surfaceFlow::SurfaceFlowState& coupledState, std::span<double> coupledSkinTemperaturesKelvin,
-    std::uint64_t runningCanonicalSubstep, std::vector<std::uint8_t>& tileConsumedBorderMasksOut,
-    std::vector<double>& tileDeferredBoundaryVolumesOut,
+    std::uint64_t runningCanonicalSubstep, std::span<std::uint8_t> tileConsumedBorderMasksOut,
+    std::span<double> tileDeferredBoundaryVolumesOut,
     std::map<SurfaceFlowSeamApplicationKey, std::uint64_t>* stagedPhysicalApplySubsteps = nullptr,
-    std::vector<std::uint8_t>* tileReceivedExternalInputOut = nullptr);
+    std::span<std::uint8_t> tileReceivedExternalInputOut = {});
 
-// Extracts exact outgoing outer-seam flux records on uncoupled permeable borders of tiles with active physical
-// inputs so deferred neighbors later catch up with exact +-Q volume, mass, bulk enthalpy, and skin enthalpy.
+// Extracts exact outgoing outer-seam flux entries on uncoupled permeable borders of tiles with active physical
+// inputs directly into an arena-staged batch with zero heap allocations.
 void collectOutgoingDeferredOuterSeamFluxesForSubstep(
     const PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const CoupledSurfaceFlowDomainLayout& layout, const PreStepThermalSkinSnapshot& preStepSnapshot,
     const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace,
     std::span<const std::uint8_t> tileConsumedBorderMasks, std::uint64_t runningCanonicalSubstep,
-    bool useCoupledRadiativeSkin,
-    std::vector<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>>& pendingRecordsOut);
+    bool useCoupledRadiativeSkin, ArenaStagedSeamFluxBatch& pendingBatchOut);
 
 // Atomically validates and stages seam-history merges for a map of incoming seam histories against store without
 // mutating store on error.

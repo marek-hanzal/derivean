@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/PersistentSurfaceFlowStore.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/LocalizedNeighborhoodSurfaceFlowDomains.hpp"
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
@@ -48,20 +51,22 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
 
     bool useLocalizedNeighborhoodMultiDomainStep = !activePatch->hasActiveMobileFlow;
     if (activePatch->hasActiveMobileFlow && activePatch->usesCubeFaceLattice) {
-        const auto domainKeys = resolveCanonicalDomainTileKeys(activePatch->tileKey, activePatch->planetRadiusMeters);
+        const FixedSurfaceFlowTileKeyBuffer domainKeys =
+            resolveCanonicalDomainTileKeysFixed(activePatch->tileKey, activePatch->planetRadiusMeters);
         std::size_t activeInDomainCount = 0U;
-        for (const auto& memberKey : domainKeys) {
+        for (const auto& memberKey : domainKeys.span()) {
             if (const auto iterator = store.tiles.find(memberKey);
                 iterator != store.tiles.end() && iterator->second.patch.hasActiveMobileFlow) {
                 ++activeInDomainCount;
             }
         }
         useLocalizedNeighborhoodMultiDomainStep =
-            isLocalizedFluidPatchRegion(*activePatch, domainKeys, activeInDomainCount);
+            isLocalizedFluidPatchRegion(*activePatch, domainKeys.span(), activeInDomainCount);
     }
 
     if (useLocalizedNeighborhoodMultiDomainStep) {
-        auto wetDomainGroups = collectSynchronizedNeighborhoodWetDomainGroups(store, *activePatch);
+        const FixedSynchronizedWetDomainGroupList wetDomainGroups =
+            collectSynchronizedNeighborhoodWetDomainGroups(store, *activePatch);
         if (wetDomainGroups.empty()) {
             store.completedCanonicalSubsteps = targetSubsteps;
             activePatch->completedCanonicalSubsteps = targetSubsteps;
@@ -70,7 +75,7 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
             return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
                                                                   activePatch->meanAvailableLiquidDepthMeters};
         }
-        if (wetDomainGroups.size() > 1U || !activePatch->hasActiveMobileFlow) {
+        if (wetDomainGroups.groupCount > 1U || !activePatch->hasActiveMobileFlow) {
             return stepLocalizedNeighborhoodWetSurfaceFlowDomains(
                 store, *activePatch, wetDomainGroups, targetSubsteps, workQueue,
                 useSynchronizedAstronomicalClock ? &canonicalBoundaryAstronomicalClock : nullptr,
@@ -91,7 +96,10 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepActiv
                                                           canonicalBoundaryAstronomicalClock, canonicalDeltaSeconds,
                                                           safeAstronomicalClockScale, effectiveClockScale)
             : activePatch->lastSimulationClock;
-    auto coupledGroup = collectSynchronizedCoupledTileGroup(store, *activePatch, workQueue);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto coupledGroup = frameArena::makeArenaVector<LocalSurfaceFlowPatch*>(scratchArena, 18U);
+    collectSynchronizedCoupledTileGroupInArena(store, *activePatch, coupledGroup, workQueue);
     auto ledger = stepCoupledSurfaceFlowTiles(store, coupledGroup, canonicalStartClock, canonicalDeltaSeconds,
                                               workQueue, true, {}, effectiveClockScale);
     if (!ledger) {

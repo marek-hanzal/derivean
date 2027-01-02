@@ -13,6 +13,7 @@
 #include <expected>
 #include <iterator>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -181,6 +182,9 @@ class SurfaceFlowSeamFluxHistory final {
     [[nodiscard]] std::expected<void, std::string> appendZeroIntervalChecked(std::uint64_t firstCanonicalSubstepIndex,
                                                                              std::uint64_t lastCanonicalSubstepIndex,
                                                                              std::uint32_t edgeSlotCount);
+    // Zero-allocation, non-mutating pre-validation of an ordered sequence of seam flux views before atomic commit.
+    [[nodiscard]] std::expected<void, std::string> validateAppendViewBatch(
+        std::span<const SurfaceFlowSeamFluxView> fluxViews) const;
 
     // Validates session identity, skips identical shared sealed prefix pages in O(1) per page, and validates all delta
     // entries without mutating this channel.

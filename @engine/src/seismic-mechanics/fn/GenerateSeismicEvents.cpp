@@ -1,6 +1,9 @@
 #include "seismic-mechanics/fn/GenerateSeismicEvents.hpp"
 
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "seismic-mechanics/constant/SeismicMechanicsConstants.hpp"
 #include "seismic-mechanics/fn/InternalLiveSeismicHelpers.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -9,7 +12,6 @@
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <numbers>
-#include <unordered_set>
 
 namespace derivean::engine::seismicMechanics {
 namespace {
@@ -17,12 +19,21 @@ namespace {
 constexpr std::uint64_t tectonicBucketWidthWholeSeconds = 60ULL;
 constexpr std::uint64_t tectonicSeismicDomainSalt = 0x5E15A1C47B29F311ULL;
 
-[[nodiscard]] std::vector<std::uint32_t> collectHorizonVoronoiCellIndices(
-    const world::voronoiSphere::VoronoiSphereGrid& grid, const glm::dvec3& normalizedObserver,
-    double safePlanetRadiusMeters, double characteristicCellSpacingMeters) {
-    std::vector<std::uint32_t> result;
+[[nodiscard]] bool isEarlierSeismicWaveEvent(const SeismicWaveEvent& left, const SeismicWaveEvent& right) noexcept {
+    if (left.originTimestamp != right.originTimestamp) {
+        return left.originTimestamp < right.originTimestamp;
+    }
+    return left.eventIdentifier < right.eventIdentifier;
+}
+
+void collectHorizonVoronoiCellIndicesIntoArena(const world::voronoiSphere::VoronoiSphereGrid& grid,
+                                               const glm::dvec3& normalizedObserver, double safePlanetRadiusMeters,
+                                               double characteristicCellSpacingMeters,
+                                               frameArena::LinearBumpArena& scratchArena,
+                                               frameArena::ArenaVector<std::uint32_t>& resultOut) {
+    resultOut.clear();
     if (grid.totalCellCount == 0U || grid.cellDirections.size() < grid.totalCellCount) {
-        return result;
+        return;
     }
     const double searchRadiusMeters = tectonicSeismicObserverRangeMeters + 1.5 * characteristicCellSpacingMeters;
     const double searchAngleRadians = std::min(searchRadiusMeters / safePlanetRadiusMeters, std::numbers::pi);
@@ -30,18 +41,19 @@ constexpr std::uint64_t tectonicSeismicDomainSalt = 0x5E15A1C47B29F311ULL;
     const std::uint32_t seedCellIndex = world::voronoiSphere::locateVoronoiCell(
         grid, {normalizedObserver.x, normalizedObserver.y, normalizedObserver.z});
 
-    std::unordered_set<std::uint32_t> visited;
-    visited.reserve(128U);
-    result.reserve(128U);
-    visited.insert(seedCellIndex);
-    result.push_back(seedCellIndex);
+    frameArena::ArenaFlatIdentifierSet visited{scratchArena};
+    frameArena::initializeArenaFlatIdentifierSet(visited, 128U);
+    resultOut.reserve(128U);
+    frameArena::insertArenaFlatIdentifier(visited, seedCellIndex);
+    resultOut.push_back(seedCellIndex);
 
-    for (std::size_t queueIndex = 0U; queueIndex < result.size(); ++queueIndex) {
-        const std::uint32_t currentCell = result[queueIndex];
+    for (std::size_t queueIndex = 0U; queueIndex < resultOut.size(); ++queueIndex) {
+        const std::uint32_t currentCell = resultOut[queueIndex];
         const std::uint8_t neighborCount = std::min<std::uint8_t>(grid.cellPolygonVertexCounts[currentCell], 6U);
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             const std::uint32_t neighborIndex = grid.cellNeighborIndices[currentCell][slot];
-            if (neighborIndex >= grid.totalCellCount || visited.contains(neighborIndex)) {
+            if (neighborIndex >= grid.totalCellCount ||
+                frameArena::containsArenaFlatIdentifier(visited, neighborIndex)) {
                 continue;
             }
             const auto& direction = grid.cellDirections[neighborIndex];
@@ -49,32 +61,32 @@ constexpr std::uint64_t tectonicSeismicDomainSalt = 0x5E15A1C47B29F311ULL;
                                       direction.coordinateY * normalizedObserver.y +
                                       direction.coordinateZ * normalizedObserver.z;
             if (dotProduct >= minimumDotProduct) {
-                visited.insert(neighborIndex);
-                result.push_back(neighborIndex);
+                frameArena::insertArenaFlatIdentifier(visited, neighborIndex);
+                resultOut.push_back(neighborIndex);
             }
         }
     }
-    std::sort(result.begin(), result.end());
-    return result;
+    std::sort(resultOut.begin(), resultOut.end());
 }
 
-} // namespace
-
-std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
-    std::uint64_t planetSeed, const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowStart,
-    const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowEnd, const planetRun::Snapshot* snapshot,
-    const surfaceExplorer::SurfaceRelief* relief, const glm::dvec3& observerDirectionUnit, double planetRadiusMeters) {
+template <typename EventVisitor>
+void visitTectonicSeismicEventsInInterval(std::uint64_t planetSeed,
+                                          const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowStart,
+                                          const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowEnd,
+                                          const planetRun::Snapshot* snapshot,
+                                          const surfaceExplorer::SurfaceRelief* relief,
+                                          const glm::dvec3& observerDirectionUnit, double planetRadiusMeters,
+                                          EventVisitor&& visitor) {
     using namespace simulation::crustalImpacts;
-    std::vector<SeismicWaveEvent> events;
     if (!(windowStart < windowEnd) || relief == nullptr || relief->planetaryCells == nullptr ||
         relief->planetaryCells->grid == nullptr || snapshot == nullptr || snapshot->columns() == nullptr) {
-        return events;
+        return;
     }
 
     const auto& planetary = *relief->planetaryCells;
     const auto& surfaceGrid = *planetary.grid;
     if (surfaceGrid.totalCellCount == 0U) {
-        return events;
+        return;
     }
     const double safePlanetRadiusMeters = std::max(planetRadiusMeters, 10'000.0);
     const double observerLength = glm::length(observerDirectionUnit);
@@ -85,10 +97,13 @@ std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
         safePlanetRadiusMeters *
         std::sqrt((4.0 * std::numbers::pi) / static_cast<double>(std::max(surfaceGrid.totalCellCount, 1U)));
 
-    const std::vector<std::uint32_t> horizonCells = collectHorizonVoronoiCellIndices(
-        surfaceGrid, normalizedObserver, safePlanetRadiusMeters, characteristicCellSpacingMeters);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto horizonCells = frameArena::makeArenaVector<std::uint32_t>(scratchArena);
+    collectHorizonVoronoiCellIndicesIntoArena(surfaceGrid, normalizedObserver, safePlanetRadiusMeters,
+                                              characteristicCellSpacingMeters, scratchArena, horizonCells);
     if (horizonCells.empty()) {
-        return events;
+        return;
     }
 
     const double meanEventMomentNewtonMeters = computeTruncatedGutenbergRichterMeanMomentNewtonMeters(
@@ -196,18 +211,40 @@ std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
                     magnitude, hypocenterDepthMeters, cellElastic, safePlanetRadiusMeters);
                 wave.sourceSurfaceCellIndex = cellIndex;
                 wave.hasSourceSurfaceCellIndex = true;
-                events.push_back(wave);
+                visitor(wave);
             }
         }
     }
+}
 
-    std::sort(events.begin(), events.end(), [](const SeismicWaveEvent& left, const SeismicWaveEvent& right) noexcept {
-        if (left.originTimestamp != right.originTimestamp) {
-            return left.originTimestamp < right.originTimestamp;
-        }
-        return left.eventIdentifier < right.eventIdentifier;
-    });
+} // namespace
+
+std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
+    std::uint64_t planetSeed, const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowStart,
+    const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowEnd, const planetRun::Snapshot* snapshot,
+    const surfaceExplorer::SurfaceRelief* relief, const glm::dvec3& observerDirectionUnit, double planetRadiusMeters) {
+    std::vector<SeismicWaveEvent> events;
+    visitTectonicSeismicEventsInInterval(planetSeed, windowStart, windowEnd, snapshot, relief, observerDirectionUnit,
+                                         planetRadiusMeters, [&](const SeismicWaveEvent& wave) {
+                                             events.push_back(wave);
+                                         });
+    std::sort(events.begin(), events.end(), isEarlierSeismicWaveEvent);
     return events;
+}
+
+std::optional<SeismicWaveEvent> findEarliestTectonicSeismicEventInInterval(
+    std::uint64_t planetSeed, const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowStart,
+    const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowEnd, const planetRun::Snapshot* snapshot,
+    const surfaceExplorer::SurfaceRelief* relief, const glm::dvec3& observerDirectionUnit, double planetRadiusMeters) {
+    std::optional<SeismicWaveEvent> earliestEvent;
+    visitTectonicSeismicEventsInInterval(planetSeed, windowStart, windowEnd, snapshot, relief, observerDirectionUnit,
+                                         planetRadiusMeters, [&](const SeismicWaveEvent& wave) noexcept {
+                                             if (!earliestEvent.has_value() ||
+                                                 isEarlierSeismicWaveEvent(wave, *earliestEvent)) {
+                                                 earliestEvent = wave;
+                                             }
+                                         });
+    return earliestEvent;
 }
 
 } // namespace derivean::engine::seismicMechanics

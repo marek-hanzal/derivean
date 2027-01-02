@@ -1,6 +1,9 @@
 #include "surface-session/fn/CoupleSurfaceHazards.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-flow-patch/fn/AbsorbLandedBolideEjecta.hpp"
 #include "surface-flow-patch/fn/InjectSeismicFlowCoupling.hpp"
@@ -70,9 +73,21 @@ void applySeismicOutcomeToSurfaceAndFlow(const SurfaceSessionCouplingTarget& tar
     bool flowMutated = false;
     bool ledgerMeltTransferredToFlow = false;
     bool fallbackTalusLedgerChanged = false;
-    std::vector<surfaceFlowPatch::LocalSurfaceFlowPatch*> residentPatches;
-    if (target.surfaceFlowStore != nullptr) {
-        residentPatches = collectResidentSurfaceFlowPatches(*target.surfaceFlowStore);
+    const bool hasSeismicFlowWork = !outcome.newlyActivatedWaves.empty() || !outcome.newlyOpenedFissures.empty() ||
+                                    !outcome.landedIntoLiquidRockfallBoulders.empty();
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto residentPatches = frameArena::makeArenaVector<surfaceFlowPatch::LocalSurfaceFlowPatch*>(scratchArena);
+    const auto refreshResidentPatches = [&]() {
+        residentPatches.clear();
+        residentPatches.reserve(target.surfaceFlowStore->tiles.size());
+        for (auto& [tileKey, entry] : target.surfaceFlowStore->tiles) {
+            static_cast<void>(tileKey);
+            residentPatches.push_back(&entry.patch);
+        }
+    };
+    if (target.surfaceFlowStore != nullptr && hasSeismicFlowWork) {
+        refreshResidentPatches();
         for (const auto& wave : outcome.newlyActivatedWaves) {
             if (wave.coseismicVerticalOffsetMeters > 0.01) {
                 flowMutated |= surfaceFlowPatch::injectCoseismicTsunamiAcrossSurfaceFlowPatches(residentPatches, wave);
@@ -90,7 +105,7 @@ void applySeismicOutcomeToSurfaceAndFlow(const SurfaceSessionCouplingTarget& tar
                     *target.surfaceFlowStore, planetSnapshot, openedFissure.fissure, openedFissure.meltTransaction,
                     target.workQueue)) {
                 flowMutated = true;
-                residentPatches = collectResidentSurfaceFlowPatches(*target.surfaceFlowStore);
+                refreshResidentPatches();
                 if (liveSeismicSystem != nullptr && liveSeismicSystem->seismicLedger) {
                     if (!mutableLedger) {
                         mutableLedger =
@@ -115,7 +130,8 @@ void applySeismicOutcomeToSurfaceAndFlow(const SurfaceSessionCouplingTarget& tar
     }
 
     if (!outcome.landedIntoLiquidRockfallBoulders.empty()) {
-        std::vector<std::uint8_t> absorbedFlags(outcome.landedIntoLiquidRockfallBoulders.size(), 0U);
+        auto absorbedFlags = frameArena::makeFilledArenaVector<std::uint8_t>(
+            scratchArena, outcome.landedIntoLiquidRockfallBoulders.size(), 0U);
         if (!residentPatches.empty()) {
             for (std::size_t packetIndex = 0U; packetIndex < outcome.landedIntoLiquidRockfallBoulders.size();
                  ++packetIndex) {

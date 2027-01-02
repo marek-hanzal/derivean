@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowBreakingFoam.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledSeamMomentum.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -10,11 +13,12 @@
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-[[nodiscard]] std::vector<TileFourBorderBreakingFoam> buildTileBorderBreakingFoamViews(
-    const CoupledSurfaceFlowDomainLayout& layout, std::size_t tileCount,
-    std::span<const simulation::surfaceFlow::SurfaceFlowCellState> coupledCells,
-    std::span<const float> coupledBreakingFoam) {
-    std::vector<TileFourBorderBreakingFoam> views(tileCount);
+void fillTileBorderBreakingFoamViews(const CoupledSurfaceFlowDomainLayout& layout, std::size_t tileCount,
+                                     std::span<const simulation::surfaceFlow::SurfaceFlowCellState> coupledCells,
+                                     std::span<const float> coupledBreakingFoam,
+                                     std::span<TileFourBorderBreakingFoam> viewsOut) noexcept {
+    const std::size_t count = std::min(tileCount, viewsOut.size());
+    std::fill_n(viewsOut.begin(), count, TileFourBorderBreakingFoam{});
     const auto assignSide = [](TileFourBorderBreakingFoam& border, TileBorderSide side,
                                const TileBorderBreakingFoamView& view) noexcept {
         (side == TileBorderSide::West    ? border.west
@@ -23,18 +27,20 @@ namespace {
                                          : border.south) = view;
     };
     for (const auto& binding : layout.seamBindings) {
+        if (binding.firstTileIndex >= count || binding.secondTileIndex >= count) {
+            continue;
+        }
         const std::size_t firstOffset = binding.firstTileIndex * layout.cellsPerTile;
         const std::size_t secondOffset = binding.secondTileIndex * layout.cellsPerTile;
-        assignSide(views[binding.firstTileIndex], binding.descriptor.firstTileBorderSide,
+        assignSide(viewsOut[binding.firstTileIndex], binding.descriptor.firstTileBorderSide,
                    {coupledCells.data() + secondOffset, coupledBreakingFoam.data() + secondOffset,
                     binding.descriptor.secondTileBorderSide, layout.gridSideCells,
                     binding.descriptor.reverseSecondTileSlotOrder});
-        assignSide(views[binding.secondTileIndex], binding.descriptor.secondTileBorderSide,
+        assignSide(viewsOut[binding.secondTileIndex], binding.descriptor.secondTileBorderSide,
                    {coupledCells.data() + firstOffset, coupledBreakingFoam.data() + firstOffset,
                     binding.descriptor.firstTileBorderSide, layout.gridSideCells,
                     binding.descriptor.reverseSecondTileSlotOrder});
     }
-    return views;
 }
 
 } // namespace
@@ -54,10 +60,13 @@ void advanceCoupledDomainBreakingFoam(std::span<LocalSurfaceFlowPatch* const> co
         coupledBreakingFoamInOut.assign(totalCells, 0.0f);
     }
     coupledBreakingFoamScratch.assign(coupledBreakingFoamInOut.begin(), coupledBreakingFoamInOut.end());
-    const auto borderDischarges =
-        buildTileBorderDischargeViews(layout, tileCount, coupledState.edgeUnitDischargesSquareMetersPerSecond);
-    const auto borderFoam =
-        buildTileBorderBreakingFoamViews(layout, tileCount, coupledState.cells, coupledBreakingFoamScratch);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto borderDischarges = frameArena::makeFilledArenaVector<TileFourBorderDischarges>(scratchArena, tileCount);
+    auto borderFoam = frameArena::makeFilledArenaVector<TileFourBorderBreakingFoam>(scratchArena, tileCount);
+    fillTileBorderDischargeViews(layout, tileCount, coupledState.edgeUnitDischargesSquareMetersPerSecond,
+                                 borderDischarges);
+    fillTileBorderBreakingFoamViews(layout, tileCount, coupledState.cells, coupledBreakingFoamScratch, borderFoam);
 
     const std::uint32_t side = layout.gridSideCells;
     constexpr std::size_t foamStripsPerTile = 4U;

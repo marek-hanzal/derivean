@@ -6,6 +6,9 @@
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
 #include "crustal-impacts/fn/SampleBolideImpactStream.hpp"
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-bolides/fn/InternalBolideForecastHelpers.hpp"
 #include "vector/fn/GeographicTangents.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -41,7 +44,7 @@ void generateLocalBolideBucket(std::uint64_t effectiveSeed, std::uint64_t bucket
                                const ExactBolideTimestamp& clampedBegin, const ExactBolideTimestamp& clampedEnd,
                                double planetRadiusMeters, double escapeSpeedSquared,
                                const BolideSpeciesCatalog& speciesCatalog,
-                               std::vector<LocalBolideArrivalEvent>& eventsOut) {
+                               frameArena::ArenaVector<LocalBolideArrivalEvent>& eventsOut) {
     const std::int64_t bucketStartWholeSeconds = static_cast<std::int64_t>(bucketIndex * localBucketWidthWholeSeconds);
     const double bucketStartApproximate = static_cast<double>(bucketStartWholeSeconds);
     const double escapeVelocityMetersPerSecond = std::sqrt(std::max(escapeSpeedSquared, 0.0));
@@ -102,6 +105,10 @@ std::vector<LocalBolideArrivalEvent> generateLocalBolideImpactsInInterval(
     const std::uint64_t firstBucketIndex =
         static_cast<std::uint64_t>(clampedBegin.wholeSeconds) / detail::localBucketWidthWholeSeconds;
 
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto scratchEvents = frameArena::makeArenaVector<LocalBolideArrivalEvent>(scratchArena);
+
     for (std::uint64_t bucketIndex = firstBucketIndex;; ++bucketIndex) {
         const ExactBolideTimestamp bucketStartTimestamp{
             static_cast<std::int64_t>(bucketIndex * detail::localBucketWidthWholeSeconds), 0.0};
@@ -109,8 +116,12 @@ std::vector<LocalBolideArrivalEvent> generateLocalBolideImpactsInInterval(
             break;
         }
         detail::generateLocalBolideBucket(effectiveSeed, bucketIndex, clampedBegin, clampedEnd, planetRadiusMeters,
-                                          escapeSpeedSquared, speciesCatalog, events);
+                                          escapeSpeedSquared, speciesCatalog, scratchEvents);
     }
+    if (scratchEvents.empty()) {
+        return events;
+    }
+    events.assign(scratchEvents.begin(), scratchEvents.end());
 
     std::ranges::sort(events, [](const LocalBolideArrivalEvent& left, const LocalBolideArrivalEvent& right) noexcept {
         return std::tie(left.impactTimestamp, left.impactEvent.impactDirectionUnit.coordinateX,

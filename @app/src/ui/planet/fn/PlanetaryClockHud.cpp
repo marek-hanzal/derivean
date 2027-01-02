@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <numbers>
 
@@ -30,19 +31,44 @@ constexpr std::array<const char*, 12> gregorianMonthNames{
 
 constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
 
-[[nodiscard]] std::string formatClockHoursMinutes(int secondOfDay) {
+void appendUtcOffsetLabel(std::string& destination, int utcOffsetHours) {
+    if (utcOffsetHours == 0) {
+        destination.append("UTC");
+        return;
+    }
+    if (utcOffsetHours > 0) {
+        std::format_to(std::back_inserter(destination), "UTC+{}", utcOffsetHours);
+        return;
+    }
+    std::format_to(std::back_inserter(destination), "UTC{}", utcOffsetHours);
+}
+
+void appendClockHoursMinutes(std::string& destination, int secondOfDay) {
     const int clampedSeconds = std::clamp(secondOfDay, 0, 86399);
-    const int hour = clampedSeconds / 3600;
-    const int minute = (clampedSeconds % 3600) / 60;
-    return std::format("{:02}:{:02}", hour, minute);
+    std::format_to(std::back_inserter(destination), "{:02}:{:02}", clampedSeconds / 3600, (clampedSeconds % 3600) / 60);
+}
+
+void appendPlanetaryCalendarDate(std::string& destination, const simulation::chronology::PlanetCalendarDate& date) {
+    const std::size_t monthIndex =
+        (date.month >= 1U && date.month <= 12U) ? static_cast<std::size_t>(date.month - 1U) : 0U;
+    const char* monthName = gregorianMonthNames[monthIndex];
+    if (date.year >= 0 && date.year < 10000) {
+        std::format_to(std::back_inserter(destination), "{:02} {} {:04}", date.dayOfMonth, monthName, date.year);
+        return;
+    }
+    std::format_to(std::back_inserter(destination), "{:02} {} {}", date.dayOfMonth, monthName, date.year);
+}
+
+[[nodiscard]] std::string formatClockHoursMinutes(int secondOfDay) {
+    std::string formatted;
+    formatted.reserve(8U);
+    appendClockHoursMinutes(formatted, secondOfDay);
+    return formatted;
 }
 
 [[nodiscard]] std::string formatClockHoursMinutesSeconds(int secondOfDay) {
     const int clampedSeconds = std::clamp(secondOfDay, 0, 86399);
-    const int hour = clampedSeconds / 3600;
-    const int minute = (clampedSeconds % 3600) / 60;
-    const int second = clampedSeconds % 60;
-    return std::format("{:02}:{:02}:{:02}", hour, minute, second);
+    return std::format("{:02}:{:02}:{:02}", clampedSeconds / 3600, (clampedSeconds % 3600) / 60, clampedSeconds % 60);
 }
 
 [[nodiscard]] std::string formatPlanetaryAgeYearsFromClock(const simulation::time::SimulationClock& confirmedClock) {
@@ -60,23 +86,17 @@ constexpr double degreesPerRadian = 180.0 / std::numbers::pi;
 } // namespace
 
 std::string formatUtcOffsetLabel(int utcOffsetHours) {
-    if (utcOffsetHours == 0) {
-        return "UTC";
-    }
-    if (utcOffsetHours > 0) {
-        return std::format("UTC+{}", utcOffsetHours);
-    }
-    return std::format("UTC{}", utcOffsetHours);
+    std::string formatted;
+    formatted.reserve(8U);
+    appendUtcOffsetLabel(formatted, utcOffsetHours);
+    return formatted;
 }
 
 std::string formatPlanetaryCalendarDate(const simulation::chronology::PlanetCalendarDate& date) {
-    const std::size_t monthIndex =
-        (date.month >= 1U && date.month <= 12U) ? static_cast<std::size_t>(date.month - 1U) : 0U;
-    const char* monthName = gregorianMonthNames[monthIndex];
-    if (date.year >= 0 && date.year < 10000) {
-        return std::format("{:02} {} {:04}", date.dayOfMonth, monthName, date.year);
-    }
-    return std::format("{:02} {} {}", date.dayOfMonth, monthName, date.year);
+    std::string formatted;
+    formatted.reserve(16U);
+    appendPlanetaryCalendarDate(formatted, date);
+    return formatted;
 }
 
 simulation::time::SimulationClock resolveEffectiveSimulationClock(const PlanetFrame& frame) noexcept {
@@ -154,6 +174,33 @@ PlanetaryClockHudReading buildPlanetaryClockReading(const simulation::time::Simu
 PlanetaryClockHudReading evaluatePlanetaryClockHud(const PlanetFrame& frame) {
     return buildPlanetaryClockReading(resolveEffectiveSimulationClock(frame),
                                       resolveClockObserverLongitudeDegrees(frame));
+}
+
+void formatPlanetaryClockPillLabelIntoBuffer(const PlanetFrame& frame, std::string& bufferOut) {
+    bufferOut.clear();
+    const simulation::time::SimulationClock confirmedClock = resolveEffectiveSimulationClock(frame);
+    const double observerLongitudeDegrees = resolveClockObserverLongitudeDegrees(frame);
+    if (const auto localCalendar =
+            simulation::chronology::readLocalPlanetCalendarDate(confirmedClock, observerLongitudeDegrees);
+        localCalendar.has_value()) {
+        appendPlanetaryCalendarDate(bufferOut, localCalendar->localDate);
+        bufferOut.append(" · ");
+        appendClockHoursMinutes(bufferOut, localCalendar->localDate.secondOfDay);
+        bufferOut.push_back(' ');
+        appendUtcOffsetLabel(bufferOut, localCalendar->utcOffsetHours);
+        return;
+    }
+    const auto astronomyState = simulation::astronomy::evaluatePlanetaryAstronomy(
+        simulation::astronomy::makeInitialOrbitConfiguration(), confirmedClock);
+    const int utcOffsetHours = simulation::chronology::computeUtcOffsetHoursFromLongitude(observerLongitudeDegrees);
+    const double zoneMeridianLongitudeDegrees = static_cast<double>(utcOffsetHours) * 15.0;
+    const auto solarReading = simulation::astronomy::computeMeanSolarCalendar(astronomyState.elapsedMeanSolarDays,
+                                                                              zoneMeridianLongitudeDegrees);
+    bufferOut.append(formatPlanetaryAgeYearsFromClock(confirmedClock));
+    bufferOut.append(" · ");
+    appendClockHoursMinutes(bufferOut, solarReading.secondOfDay);
+    bufferOut.push_back(' ');
+    appendUtcOffsetLabel(bufferOut, utcOffsetHours);
 }
 
 void updatePlanetaryClockPill(Rml::ElementDocument& document, const PlanetFrame& frame, bool visible) {

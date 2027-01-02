@@ -45,10 +45,11 @@ namespace {
 
 } // namespace
 
-std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(const CoupledSurfaceFlowDomainLayout& layout,
-                                                                    std::size_t tileCount,
-                                                                    std::span<const double> readDischarges) {
-    std::vector<TileFourBorderDischarges> tileBorders(tileCount);
+void fillTileBorderDischargeViews(const CoupledSurfaceFlowDomainLayout& layout, std::size_t tileCount,
+                                  std::span<const double> readDischarges,
+                                  std::span<TileFourBorderDischarges> tileBordersOut) noexcept {
+    const std::size_t count = std::min(tileCount, tileBordersOut.size());
+    std::fill_n(tileBordersOut.begin(), count, TileFourBorderDischarges{});
     const auto assignSide = [](TileFourBorderDischarges& target, TileBorderSide side,
                                TileBorderDischargeView view) noexcept {
         (side == TileBorderSide::West    ? target.west
@@ -57,13 +58,16 @@ std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(const Couple
                                          : target.south) = view;
     };
     for (const auto& binding : layout.seamBindings) {
+        if (binding.firstTileIndex >= count || binding.secondTileIndex >= count) {
+            continue;
+        }
         const double* seamPointer = readDischarges.data() + binding.edgeOffset;
         const auto edgeCount = static_cast<std::uint32_t>(binding.edgeCount);
         const double* firstInternalPointer =
             readDischarges.data() + binding.firstTileIndex * layout.internalEdgesPerTile;
         const double* secondInternalPointer =
             readDischarges.data() + binding.secondTileIndex * layout.internalEdgesPerTile;
-        assignSide(tileBorders[binding.firstTileIndex], binding.descriptor.firstTileBorderSide,
+        assignSide(tileBordersOut[binding.firstTileIndex], binding.descriptor.firstTileBorderSide,
                    TileBorderDischargeView{
                        .discharges = seamPointer,
                        .edgeCount = edgeCount,
@@ -74,7 +78,7 @@ std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(const Couple
                        .neighborGridSideCells = layout.gridSideCells,
                        .reverseTangentialSlotOrder = binding.descriptor.reverseSecondTileSlotOrder,
                    });
-        assignSide(tileBorders[binding.secondTileIndex], binding.descriptor.secondTileBorderSide,
+        assignSide(tileBordersOut[binding.secondTileIndex], binding.descriptor.secondTileBorderSide,
                    TileBorderDischargeView{
                        .discharges = seamPointer,
                        .edgeCount = edgeCount,
@@ -86,6 +90,13 @@ std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(const Couple
                        .reverseTangentialSlotOrder = binding.descriptor.reverseSecondTileSlotOrder,
                    });
     }
+}
+
+std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(const CoupledSurfaceFlowDomainLayout& layout,
+                                                                    std::size_t tileCount,
+                                                                    std::span<const double> readDischarges) {
+    std::vector<TileFourBorderDischarges> tileBorders(tileCount);
+    fillTileBorderDischargeViews(layout, tileCount, readDischarges, tileBorders);
     return tileBorders;
 }
 

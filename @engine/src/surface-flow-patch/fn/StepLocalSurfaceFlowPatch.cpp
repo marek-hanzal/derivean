@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowBreakingFoam.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
@@ -61,8 +64,14 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     simulation::surfaceFlow::SurfaceFlowState& previousState =
         rollbackStateBuffer != nullptr ? *rollbackStateBuffer : localRollbackState;
     previousState = patch.state;
-    std::vector<double> previousSkinTemperatures = patch.cellSkinTemperaturesKelvin;
-    std::vector<float> previousBreakingFoamFraction = patch.cellBreakingFoamFraction;
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto previousSkinTemperatures =
+        frameArena::makeArenaVector<double>(scratchArena, patch.cellSkinTemperaturesKelvin.size());
+    previousSkinTemperatures.assign(patch.cellSkinTemperaturesKelvin.begin(), patch.cellSkinTemperaturesKelvin.end());
+    auto previousBreakingFoamFraction =
+        frameArena::makeArenaVector<float>(scratchArena, patch.cellBreakingFoamFraction.size());
+    previousBreakingFoamFraction.assign(patch.cellBreakingFoamFraction.begin(), patch.cellBreakingFoamFraction.end());
     const double previousElapsedSeconds = patch.localElapsedSeconds;
     const std::uint64_t previousCompletedCanonicalSubsteps = patch.completedCanonicalSubsteps;
     const simulation::time::SimulationClock previousClock = patch.lastSimulationClock;
@@ -71,8 +80,8 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
     simulation::surfaceFlow::SurfaceFlowWorkspace& workspace =
         externalWorkspace != nullptr ? *externalWorkspace : localWorkspace;
 
-    std::vector<simulation::surfaceFlow::SurfaceFlowLedger> substepLedgers;
-    substepLedgers.reserve(static_cast<std::size_t>(substepCount));
+    auto substepLedgers = frameArena::makeArenaVector<simulation::surfaceFlow::SurfaceFlowLedger>(
+        scratchArena, static_cast<std::size_t>(substepCount));
     std::vector<double> scratchDischarges;
     std::vector<float> scratchBreakingFoam;
     PreStepThermalSkinSnapshot preStepSkinSnapshot{};
@@ -87,8 +96,8 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocal
 
     const auto restoreRollbackState = [&]() {
         patch.state = std::move(previousState);
-        patch.cellSkinTemperaturesKelvin = std::move(previousSkinTemperatures);
-        patch.cellBreakingFoamFraction = std::move(previousBreakingFoamFraction);
+        patch.cellSkinTemperaturesKelvin.assign(previousSkinTemperatures.begin(), previousSkinTemperatures.end());
+        patch.cellBreakingFoamFraction.assign(previousBreakingFoamFraction.begin(), previousBreakingFoamFraction.end());
         patch.localElapsedSeconds = previousElapsedSeconds;
         patch.completedCanonicalSubsteps = previousCompletedCanonicalSubsteps;
         patch.lastSimulationClock = previousClock;

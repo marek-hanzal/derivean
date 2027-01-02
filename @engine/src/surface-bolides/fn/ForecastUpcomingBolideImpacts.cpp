@@ -2,6 +2,9 @@
 
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "crustal-impacts/fn/ImpactCraterScaling.hpp"
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-bolides/fn/InternalBolideForecastHelpers.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
@@ -56,8 +59,10 @@ std::vector<UpcomingBolideForecast> forecastUpcomingBolideImpacts(const BolideFo
                    query.forcedWatchEventIdentifier;
     };
 
-    std::vector<LocalBolideArrivalEvent> localEvents;
-    localEvents.reserve(query.maximumForecastCount * 2U);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto localEvents =
+        frameArena::makeArenaVector<LocalBolideArrivalEvent>(scratchArena, query.maximumForecastCount * 2U);
     ExactBolideTimestamp effectiveMacroSearchEnd = clampedEnd;
 
     for (std::uint64_t bucketIndex = firstBucketIndex;; ++bucketIndex) {

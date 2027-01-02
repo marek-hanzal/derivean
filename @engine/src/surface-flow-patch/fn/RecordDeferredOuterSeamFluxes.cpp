@@ -73,8 +73,7 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
     const CoupledSurfaceFlowDomainLayout& layout, const PreStepThermalSkinSnapshot& preStepSnapshot,
     const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace,
     std::span<const std::uint8_t> tileConsumedBorderMasks, std::uint64_t runningCanonicalSubstep,
-    bool useCoupledRadiativeSkin,
-    std::vector<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>>& pendingRecordsOut) {
+    bool useCoupledRadiativeSkin, ArenaStagedSeamFluxBatch& pendingBatchOut) {
     if (coupledTiles.empty() || runningCanonicalSubstep == 0U) {
         return;
     }
@@ -113,10 +112,13 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
                 continue;
             }
 
-            SurfaceFlowSeamFluxRecord record{};
-            record.canonicalSubstepIndex = runningCanonicalSubstep;
-            record.edgeSlotCount = side;
-            record.isExplicitZero = true;
+            ArenaStagedSeamFluxEntry entry{
+                .seamKey = descriptor->seamKey,
+                .canonicalSubstepIndex = runningCanonicalSubstep,
+                .edgeSlotCount = side,
+                .isExplicitZero = true,
+                .payloadDoubleOffset = 0U,
+            };
 
             const bool isFirstSide = (tile.tileKey == firstKey);
             const double outwardToSeamSign = isFirstSide ? 1.0 : -1.0;
@@ -151,21 +153,20 @@ void collectOutgoingDeferredOuterSeamFluxesForSubstep(
                            (-sideFraction * preStepSnapshot.cellBoundarySkinEnergyDeltasJoules[globalIndex]))
                         : 0.0;
                 if (seamVolume != 0.0 || seamMass != 0.0 || seamBulkEnthalpy != 0.0 || seamSkinEnthalpy != 0.0) {
-                    if (record.isExplicitZero) {
-                        record.isExplicitZero = false;
-                        record.edgeVolumeFluxesCubicMeters.assign(side, 0.0);
-                        record.edgeMassFluxesKilograms.assign(side, 0.0);
-                        record.edgeBulkEnthalpyFluxesJoules.assign(side, 0.0);
-                        record.edgeSkinEnthalpyFluxesJoules.assign(side, 0.0);
+                    if (entry.isExplicitZero) {
+                        entry.isExplicitZero = false;
+                        entry.payloadDoubleOffset = pendingBatchOut.payloadDoubles.size();
+                        pendingBatchOut.payloadDoubles.resize(entry.payloadDoubleOffset + 4U * side, 0.0);
                     }
-                    record.edgeVolumeFluxesCubicMeters[slot] = seamVolume;
-                    record.edgeMassFluxesKilograms[slot] = seamMass;
-                    record.edgeBulkEnthalpyFluxesJoules[slot] = seamBulkEnthalpy;
-                    record.edgeSkinEnthalpyFluxesJoules[slot] = seamSkinEnthalpy;
+                    double* payloadBase = pendingBatchOut.payloadDoubles.data() + entry.payloadDoubleOffset;
+                    payloadBase[slot] = seamVolume;
+                    payloadBase[side + slot] = seamMass;
+                    payloadBase[2U * side + slot] = seamBulkEnthalpy;
+                    payloadBase[3U * side + slot] = seamSkinEnthalpy;
                 }
             }
             if (anyOpenBorderFace) {
-                pendingRecordsOut.emplace_back(descriptor->seamKey, std::move(record));
+                pendingBatchOut.entries.push_back(entry);
             }
         }
     }

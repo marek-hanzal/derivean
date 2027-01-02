@@ -21,6 +21,11 @@ namespace derivean::engine::surfaceFlowPatch {
     return alignsPositive ? 1.0 : -1.0;
 }
 
+// Fills pre-allocated per-tile four-border coupled seam and tangential halo discharge views from readDischarges.
+void fillTileBorderDischargeViews(const CoupledSurfaceFlowDomainLayout& layout, std::size_t tileCount,
+                                  std::span<const double> readDischarges,
+                                  std::span<TileFourBorderDischarges> tileBordersOut) noexcept;
+
 // Builds per-tile four-border coupled seam and tangential halo discharge views from readDischarges.
 [[nodiscard]] std::vector<TileFourBorderDischarges> buildTileBorderDischargeViews(
     const CoupledSurfaceFlowDomainLayout& layout, std::size_t tileCount, std::span<const double> readDischarges);

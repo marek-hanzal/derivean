@@ -54,10 +54,24 @@ template <class Controller, class EnsureSeismicSystem>
     const double gravityMetersPerSecondSquared = resolvePlanetSurfaceGravityMetersPerSecondSquared(snapshot);
     const double escapeVelocityMetersPerSecond =
         computePlanetEscapeVelocityMetersPerSecond(gravityMetersPerSecondSquared, radiusMeters);
-    const auto sampleTargetAtDirection = [&](const core::Vector3Double& directionUnit) {
-        return sampleSnapshotImpactTargetProperties(snapshot, gravityMetersPerSecondSquared,
-                                                    escapeVelocityMetersPerSecond, directionUnit);
+
+    struct SnapshotBolideTargetSamplerContext {
+        const planetRun::Snapshot* snapshot = nullptr;
+        double gravityMetersPerSecondSquared = 0.0;
+        double escapeVelocityMetersPerSecond = 0.0;
     };
+
+    const SnapshotBolideTargetSamplerContext targetSamplerContext{
+        .snapshot = &snapshot,
+        .gravityMetersPerSecondSquared = gravityMetersPerSecondSquared,
+        .escapeVelocityMetersPerSecond = escapeVelocityMetersPerSecond,
+    };
+    const auto sampleTargetAtDirection = [&targetSamplerContext](const core::Vector3Double& directionUnit) {
+        return sampleSnapshotImpactTargetProperties(*targetSamplerContext.snapshot,
+                                                    targetSamplerContext.gravityMetersPerSecondSquared,
+                                                    targetSamplerContext.escapeVelocityMetersPerSecond, directionUnit);
+    };
+    static_assert(sizeof(sampleTargetAtDirection) <= sizeof(void*));
     const core::Vector3Double observerUnit{observerDirectionUnit.x, observerDirectionUnit.y, observerDirectionUnit.z};
     auto outcome = surfaceBolides::advanceLiveSurfaceBolideSystem(
         liveBolideSystem, targetTimestamp, **target.relief, sampleTargetAtDirection(observerUnit),

@@ -4,6 +4,7 @@
 #include "desktop/schema/DesktopScene.hpp"
 #include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "frame-capture/service/PresentedFrame.hpp"
 #include "performance-benchmark/constant/BenchmarkRouteConstants.hpp"
 #include "performance-benchmark/fn/PrepareSeed42BenchmarkScene.hpp"
@@ -107,6 +108,7 @@ std::expected<BenchmarkReport, std::string> runSeed42FixedRouteBenchmark(const B
             const RouteSegmentStep routeStep =
                 evaluateFixedRouteStep(frameIndex, configuration.measuredFrameCount, preparedScene->initialYawRadians);
 
+            engine::frameArena::resetCurrentThreadFrameArena();
             render::device::resetCurrentThreadGpuCommandCounters();
             beginFrameAllocationMeasurement();
             const auto cpuFrameStarted = std::chrono::steady_clock::now();

@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/CommitSeamFluxHistoryBatch.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 
 #include <algorithm>
@@ -111,6 +114,83 @@ void commitDeferredOuterSeamObligations(
         }
         store.seamPendingReceiverMasks[seamKey] |= resolvePendingReceiverMaskForCommittedSeam(
             store, seamKey, record.canonicalSubstepIndex, inspectHotAndArchivedTileSubsteps);
+    }
+}
+
+std::expected<void, std::string> validateArenaStagedSeamFluxBatches(
+    const PersistentSurfaceFlowStore& store, const ArenaStagedSeamFluxBatch& coupledSeamBatch,
+    const ArenaStagedSeamFluxBatch& deferredOuterSeamBatch) {
+    if (coupledSeamBatch.entries.empty() && deferredOuterSeamBatch.entries.empty()) {
+        return {};
+    }
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto uniqueSeamKeys = frameArena::makeArenaVector<WorldSurfaceFlowSeamKey>(
+        scratchArena, coupledSeamBatch.entries.size() + deferredOuterSeamBatch.entries.size());
+    const auto collectDistinctKeys = [&](const ArenaStagedSeamFluxBatch& batch) {
+        for (const auto& entry : batch.entries) {
+            if (std::ranges::find(uniqueSeamKeys, entry.seamKey) == uniqueSeamKeys.end()) {
+                uniqueSeamKeys.push_back(entry.seamKey);
+            }
+        }
+    };
+    collectDistinctKeys(coupledSeamBatch);
+    collectDistinctKeys(deferredOuterSeamBatch);
+
+    auto seamViews = frameArena::makeArenaVector<SurfaceFlowSeamFluxView>(scratchArena, 16U);
+    static const SurfaceFlowSeamFluxHistoryChannel emptyChannel{};
+    for (const WorldSurfaceFlowSeamKey& seamKey : uniqueSeamKeys) {
+        seamViews.clear();
+        for (const auto& entry : coupledSeamBatch.entries) {
+            if (entry.seamKey == seamKey) {
+                seamViews.push_back(coupledSeamBatch.buildFluxView(entry));
+            }
+        }
+        for (const auto& entry : deferredOuterSeamBatch.entries) {
+            if (entry.seamKey == seamKey) {
+                seamViews.push_back(deferredOuterSeamBatch.buildFluxView(entry));
+            }
+        }
+        const auto existingIterator = store.seamFluxHistories.find(seamKey);
+        const SurfaceFlowSeamFluxHistoryChannel& targetChannel =
+            existingIterator != store.seamFluxHistories.end() ? existingIterator->second : emptyChannel;
+        if (auto validated = targetChannel.validateAppendViewBatch(seamViews); !validated) {
+            return validated;
+        }
+    }
+    return {};
+}
+
+void commitArenaStagedSeamFluxBatches(PersistentSurfaceFlowStore& store,
+                                      const ArenaStagedSeamFluxBatch& coupledSeamBatch,
+                                      const ArenaStagedSeamFluxBatch& deferredOuterSeamBatch) {
+    const auto appendBatch = [&](const ArenaStagedSeamFluxBatch& batch) {
+        for (const auto& entry : batch.entries) {
+            auto& channel = store.seamFluxHistories[entry.seamKey];
+            if (channel.sourceRunIdentity() == 0U && store.sourceRunIdentity != 0U) {
+                channel.setSessionIdentity(store.sourceRunIdentity, store.sourceMatterRevision);
+            }
+            if (const auto appended = channel.appendViewChecked(batch.buildFluxView(entry)); !appended) {
+                return;
+            }
+        }
+    };
+    appendBatch(coupledSeamBatch);
+    appendBatch(deferredOuterSeamBatch);
+}
+
+void commitDeferredOuterSeamObligationsFromBatch(PersistentSurfaceFlowStore& store,
+                                                 const ArenaStagedSeamFluxBatch& deferredOuterSeamBatch,
+                                                 bool inspectHotAndArchivedTileSubsteps) {
+    for (const auto& entry : deferredOuterSeamBatch.entries) {
+        store.deferredOuterSeamKeys.insert(entry.seamKey);
+        auto [mandatoryIterator, inserted] =
+            store.seamFirstMandatorySubsteps.try_emplace(entry.seamKey, entry.canonicalSubstepIndex);
+        if (!inserted && entry.canonicalSubstepIndex > 0U && entry.canonicalSubstepIndex < mandatoryIterator->second) {
+            mandatoryIterator->second = entry.canonicalSubstepIndex;
+        }
+        store.seamPendingReceiverMasks[entry.seamKey] |= resolvePendingReceiverMaskForCommittedSeam(
+            store, entry.seamKey, entry.canonicalSubstepIndex, inspectHotAndArchivedTileSubsteps);
     }
 }
 

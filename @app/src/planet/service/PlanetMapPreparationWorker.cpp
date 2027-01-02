@@ -6,10 +6,11 @@
 
 namespace derivean::application {
 
-PlanetMapPreparationWorker::PlanetMapPreparationWorker()
-    : workerThread_([this]() {
-          runWorkerLoop();
-      }) {
+PlanetMapPreparationWorker::PlanetMapPreparationWorker() {
+    retiredObjects_.reserve(16U);
+    workerThread_ = std::jthread([this]() {
+        runWorkerLoop();
+    });
 }
 
 PlanetMapPreparationWorker::~PlanetMapPreparationWorker() {

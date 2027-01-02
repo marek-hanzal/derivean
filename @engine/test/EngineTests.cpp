@@ -2,6 +2,7 @@
 #include "brittle-discontinuity/BrittleDiscontinuityTests.hpp"
 #include "camera/CameraEngineTests.hpp"
 #include "fast-mathematics/FastMathematicsTests.hpp"
+#include "frame-arena/FrameArenaTests.hpp"
 #include "jolt/AsyncCollisionMeshReadbackTests.hpp"
 #include "jolt/JoltLifecycleTests.hpp"
 #include "jolt/LocalSignedDistanceCollisionTests.hpp"
@@ -64,6 +65,8 @@ int main(int argumentCount, char** argumentValues) try {
                                      derivean::engine::test::checkLocalSignedDistanceCollisionAndRockMeshes())) &&
         (!runAsyncCollisionMesh || derivean::engine::test::checkAsyncCollisionMeshReadbackPipeline());
     const bool queue = !shouldRunSuite("queue") || derivean::engine::test::checkWorkQueue();
+    const bool runFrameArena = shouldRunSuite("frameArena") || selectedSuites.contains("frame-arena");
+    const bool frameArena = !runFrameArena || derivean::engine::test::checkFrameArena();
     const bool planetEngine = !shouldRunSuite("planet") || derivean::engine::test::checkPlanetEngine();
     const bool planetPersistence =
         !shouldRunSuite("planetPersistence") || derivean::engine::test::checkPlanetPersistence();
@@ -121,7 +124,7 @@ int main(int argumentCount, char** argumentValues) try {
     const bool planetaryAutopsy =
         !selectedSuites.contains("planetaryAutopsy") || derivean::engine::test::checkPlanetaryAutopsy();
     std::printf(
-        "Engine tests | camera=%s jolt=%s queue=%s planet=%s planetPersistence=%s unifiedRelief=%s "
+        "Engine tests | camera=%s jolt=%s queue=%s frameArena=%s planet=%s planetPersistence=%s unifiedRelief=%s "
         "shorelineSwash=%s poi=%s "
         "movement=%s surfaceAimTeleport=%s surfaceInspection=%s causalAttribution=%s "
         "regionalLandscape=%s stratifiedContinuum=%s stratifiedDaytimeCoupling=%s surfaceSession=%s "
@@ -130,7 +133,7 @@ int main(int argumentCount, char** argumentValues) try {
         "terrainArchetypes=%s sandboxPlanet=%s surfaceAnchorSlot=%s materialInventory=%s fastMathematics=%s "
         "stringIdentifier=%s slotMap=%s "
         "planetaryAutopsy=%s\n",
-        camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL",
+        camera ? "PASS" : "FAIL", registration ? "PASS" : "FAIL", queue ? "PASS" : "FAIL", frameArena ? "PASS" : "FAIL",
         planetEngine ? "PASS" : "FAIL", planetPersistence ? "PASS" : "FAIL", unifiedRelief ? "PASS" : "FAIL",
         shorelineSwash ? "PASS" : "FAIL", pointsOfInterest ? "PASS" : "FAIL", movement ? "PASS" : "FAIL",
         surfaceAimTeleport ? "PASS" : "FAIL", surfaceInspection ? "PASS" : "FAIL", causalAttribution ? "PASS" : "FAIL",
@@ -141,10 +144,10 @@ int main(int argumentCount, char** argumentValues) try {
         terrainArchetypes ? "PASS" : "FAIL", sandboxPlanet ? "PASS" : "FAIL", surfaceAnchorSlot ? "PASS" : "FAIL",
         materialInventory ? "PASS" : "FAIL", fastMathematics ? "PASS" : "FAIL", stringIdentifier ? "PASS" : "FAIL",
         slotMap ? "PASS" : "FAIL", planetaryAutopsy ? "PASS" : "FAIL");
-    return (camera && registration && queue && planetEngine && planetPersistence && unifiedRelief && shorelineSwash &&
-            pointsOfInterest && movement && surfaceAimTeleport && surfaceInspection && causalAttribution &&
-            regionalLandscape && stratifiedContinuum && stratifiedDaytimeCoupling && surfaceSession &&
-            surfaceThermalCycle && brittleDiscontinuity && mesoscaleIncision && multiscaleField &&
+    return (camera && registration && queue && frameArena && planetEngine && planetPersistence && unifiedRelief &&
+            shorelineSwash && pointsOfInterest && movement && surfaceAimTeleport && surfaceInspection &&
+            causalAttribution && regionalLandscape && stratifiedContinuum && stratifiedDaytimeCoupling &&
+            surfaceSession && surfaceThermalCycle && brittleDiscontinuity && mesoscaleIncision && multiscaleField &&
             stratigraphicSubgrid && terrainArchetypes && sandboxPlanet && surfaceAnchorSlot && materialInventory &&
             fastMathematics && stringIdentifier && slotMap && planetaryAutopsy)
                ? 0

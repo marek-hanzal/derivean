@@ -12,11 +12,6 @@
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
 
-struct FixedDomainKeyBuffer {
-    std::array<WorldSurfaceFlowTileKey, 9> keys{};
-    std::size_t count = 0U;
-};
-
 [[nodiscard]] constexpr std::int64_t floorDivide(std::int64_t dividend, std::int64_t divisor) noexcept {
     if (dividend >= 0) {
         return dividend / divisor;
@@ -24,10 +19,10 @@ struct FixedDomainKeyBuffer {
     return -((-dividend + divisor - 1) / divisor);
 }
 
-[[nodiscard]] FixedDomainKeyBuffer resolveCanonicalDomainFixedBuffer(const WorldSurfaceFlowTileKey& tileKey,
-                                                                     double planetRadiusMeters,
-                                                                     double tileStrideMeters) noexcept {
-    FixedDomainKeyBuffer buffer{};
+[[nodiscard]] FixedSurfaceFlowTileKeyBuffer resolveCanonicalDomainFixedBuffer(const WorldSurfaceFlowTileKey& tileKey,
+                                                                              double planetRadiusMeters,
+                                                                              double tileStrideMeters) noexcept {
+    FixedSurfaceFlowTileKeyBuffer buffer{};
     const std::int64_t maximumIndex = maximumCubeFaceTileIndex(planetRadiusMeters, tileStrideMeters);
     const std::int64_t absoluteHorizontal = std::abs(tileKey.tileHorizontalIndex);
     const std::int64_t absoluteVertical = std::abs(tileKey.tileVerticalIndex);
@@ -113,17 +108,23 @@ std::int64_t maximumCubeFaceTileIndex(double planetRadiusMeters, double tileStri
     return std::max<std::int64_t>(1, computed);
 }
 
+FixedSurfaceFlowTileKeyBuffer resolveCanonicalDomainTileKeysFixed(const WorldSurfaceFlowTileKey& tileKey,
+                                                                  double planetRadiusMeters,
+                                                                  double tileStrideMeters) noexcept {
+    return resolveCanonicalDomainFixedBuffer(tileKey, planetRadiusMeters, tileStrideMeters);
+}
+
 std::vector<WorldSurfaceFlowTileKey> resolveCanonicalDomainTileKeys(const WorldSurfaceFlowTileKey& tileKey,
                                                                     double planetRadiusMeters,
                                                                     double tileStrideMeters) {
-    const FixedDomainKeyBuffer buffer =
+    const FixedSurfaceFlowTileKeyBuffer buffer =
         resolveCanonicalDomainFixedBuffer(tileKey, planetRadiusMeters, tileStrideMeters);
     return {buffer.keys.begin(), buffer.keys.begin() + static_cast<std::ptrdiff_t>(buffer.count)};
 }
 
 WorldSurfaceFlowTileKey canonicalDomainIdentityKey(const WorldSurfaceFlowTileKey& tileKey, double planetRadiusMeters,
                                                    double tileStrideMeters) noexcept {
-    const FixedDomainKeyBuffer buffer =
+    const FixedSurfaceFlowTileKeyBuffer buffer =
         resolveCanonicalDomainFixedBuffer(tileKey, planetRadiusMeters, tileStrideMeters);
     return buffer.count > 0U ? buffer.keys[0U] : tileKey;
 }

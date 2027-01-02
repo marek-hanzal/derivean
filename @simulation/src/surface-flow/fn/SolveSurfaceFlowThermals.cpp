@@ -8,8 +8,10 @@
 #include "surface-flow/fn/SurfaceFlowThermalAdvection.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::simulation::surfaceFlow {
@@ -50,7 +52,16 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
         detail::advectSurfaceFlowMassAndThermalEnergy(graph, state, workspace, workQueue);
 
     const double spaceTemperatureFourth = fourthPower(configuration.spaceTemperatureKelvin);
-    std::vector<SurfaceFlowThermalOutcome> chunkOutcomes(chunkCount);
+    constexpr std::size_t inlineChunkOutcomeCapacity = 64U;
+    std::array<SurfaceFlowThermalOutcome, inlineChunkOutcomeCapacity> inlineChunkOutcomes{};
+    std::vector<SurfaceFlowThermalOutcome> overflowChunkOutcomes;
+    std::span<SurfaceFlowThermalOutcome> chunkOutcomes{};
+    if (chunkCount <= inlineChunkOutcomeCapacity) {
+        chunkOutcomes = std::span<SurfaceFlowThermalOutcome>(inlineChunkOutcomes.data(), chunkCount);
+    } else {
+        overflowChunkOutcomes.resize(chunkCount);
+        chunkOutcomes = overflowChunkOutcomes;
+    }
     const auto* edgesData = graph.edges.data();
     const auto* offsetsData = graph.cellEdgeOffsets.data();
     const auto* edgeIndicesData = graph.cellEdgeIndices.data();

@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <glm/vec3.hpp>
+#include <optional>
 #include <vector>
 
 namespace derivean::engine::seismicMechanics {
@@ -120,6 +121,13 @@ template <typename ImpactForecast>
 // Deterministically schedules tectonic earthquakes inside [windowStart, windowEnd) within the observer's 250 km
 // seismic horizon strictly from authoritative L_surface strainRate, plasticDamage, and EOS shear modulus mu.
 [[nodiscard]] std::vector<SeismicWaveEvent> generateTectonicSeismicEventsInInterval(
+    std::uint64_t planetSeed, const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowStart,
+    const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowEnd, const planetRun::Snapshot* snapshot,
+    const surfaceExplorer::SurfaceRelief* relief, const glm::dvec3& observerDirectionUnit, double planetRadiusMeters);
+
+// Deterministically finds the earliest tectonic earthquake inside [windowStart, windowEnd) without allocating an event
+// list.
+[[nodiscard]] std::optional<SeismicWaveEvent> findEarliestTectonicSeismicEventInInterval(
     std::uint64_t planetSeed, const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowStart,
     const liveSurfaceTime::ExactLiveSurfaceTimestamp& windowEnd, const planetRun::Snapshot* snapshot,
     const surfaceExplorer::SurfaceRelief* relief, const glm::dvec3& observerDirectionUnit, double planetRadiusMeters);

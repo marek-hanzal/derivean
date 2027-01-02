@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowThermalSkin.hpp"
 #include "surface-flow-patch/fn/CoupledDomainSeamAndLedgerReduction.hpp"
@@ -26,12 +29,15 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
     std::span<const double> tileDeferredBoundaryVolumesCubicMeters,
     const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace, double substepSeconds, double runningElapsedSeconds,
     std::uint64_t canonicalSubstepIndex, bool useCoupledRadiativeSkin, std::uint32_t linearSolverIterations,
-    core::WorkQueue* workQueue, std::vector<simulation::surfaceFlow::SurfaceFlowLedger>& tileLedgersOut,
-    std::vector<SurfaceFlowSeamFluxRecord>* seamRecordsOut) {
+    core::WorkQueue* workQueue, std::span<simulation::surfaceFlow::SurfaceFlowLedger> tileLedgersOut,
+    ArenaStagedSeamFluxBatch* seamFluxBatchOut) {
     const std::size_t tileCount = coupledTiles.size();
     const std::uint32_t side = layout.gridSideCells;
+    reserveSeamFluxBatchForCoupledLayout(layout, seamFluxBatchOut);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
     if (useCoupledRadiativeSkin) {
-        std::vector<double> tileAmbientSkinRatios(tileCount, 0.0);
+        auto tileAmbientSkinRatios = frameArena::makeFilledArenaVector<double>(scratchArena, tileCount, 0.0);
         for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
             tileAmbientSkinRatios[tileIndex] = evaluateQuiescentAmbientSkinRatio(
                 *coupledTiles[tileIndex], runningElapsedSeconds, canonicalSubstepIndex);
@@ -40,11 +46,11 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
                                                 tileAmbientSkinRatios, layout.cellsPerTile, workQueue);
     }
 
-    std::vector<double> tileSeamBoundaryVolumes;
-    std::vector<double> tileSeamMaximumDischarges;
+    auto tileSeamBoundaryVolumes = frameArena::makeFilledArenaVector<double>(scratchArena, tileCount, 0.0);
+    auto tileSeamMaximumDischarges = frameArena::makeFilledArenaVector<double>(scratchArena, tileCount, 0.0);
     collectCoupledDomainSeamFluxRecords(layout, coupledGraph, coupledState, preStepSnapshot, workspace, tileCount,
                                         canonicalSubstepIndex, useCoupledRadiativeSkin, tileSeamBoundaryVolumes,
-                                        tileSeamMaximumDischarges, seamRecordsOut);
+                                        tileSeamMaximumDischarges, seamFluxBatchOut);
 
     const std::size_t stripsPerTile = side >= parallelRowStripsPerTile ? parallelRowStripsPerTile : 1U;
     const std::size_t totalStrips = tileCount * stripsPerTile;
@@ -79,7 +85,8 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
         }
     }
 
-    std::vector<StripThermalLedgerAccumulators> stripAccumulators(totalStrips);
+    auto stripAccumulators =
+        frameArena::makeFilledArenaVector<StripThermalLedgerAccumulators>(scratchArena, totalStrips);
     const auto evaluateThermalStrip = [&](std::size_t stripTaskIndex) noexcept {
         const std::size_t tileIndex = stripTaskIndex / stripsPerTile;
         const std::size_t stripIndex = stripTaskIndex % stripsPerTile;

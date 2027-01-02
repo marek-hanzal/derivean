@@ -1,4 +1,4 @@
-// Cohesive RmlUi desktop HUD service header (295 lines): owns RmlUi context/document lifecycle, input routing,
+// Cohesive RmlUi desktop HUD service header (297 lines): owns RmlUi context/document lifecycle, input routing,
 // panel visibility, map overlays, notices, and the F3 performance diagnostics overlay.
 #pragma once
 
@@ -18,6 +18,7 @@
 #include "ui/schema/HudNoticeBannerState.hpp"
 #include "ui/schema/HudPanelVisibilityState.hpp"
 #include "ui/schema/HudPointerInputState.hpp"
+#include "ui/schema/HudSurfaceStatusCacheState.hpp"
 
 #include <RmlUi/Core/EventListener.h>
 #include <SDL3/SDL_events.h>
@@ -275,6 +276,7 @@ class DiagnosticHud final : public Rml::EventListener {
     HudNoticeBannerState noticeBanner_{};
     DeepTimeProgressEstimateState deepTimeProgressEstimate_{};
     PerformanceOverlayState performanceOverlay_{};
+    HudSurfaceStatusCacheState surfaceStatusCache_{};
     render::interfaceBackend::SurfaceInspectorOverlayCacheState surfaceInspectorOverlayCache_{};
 
     SDL_Window* window_ = nullptr;

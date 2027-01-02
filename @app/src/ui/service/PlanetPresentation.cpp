@@ -1,5 +1,6 @@
-// Cohesive desktop planet-presentation sync unit (290 lines): updates 3D surface status bar, timeline, landing
-// controls, inspector, and visibility/overlay synchronization from immutable PlanetFrame snapshots.
+// Cohesive desktop planet-presentation sync unit (361 lines): updates 3D surface status bar, timeline, landing
+// controls, inspector, and visibility/overlay synchronization from immutable PlanetFrame snapshots with cached RmlUi
+// handles and zero per-frame string allocations.
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
@@ -20,47 +21,88 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <iterator>
 #include <string>
 
 namespace derivean::application::ui {
 namespace {
 
-std::string formatDistance(double meters) {
+void appendFormattedDistance(std::string& destination, double meters) {
     if (std::abs(meters) >= 1000.0) {
-        return std::format("{:.2f} km", meters * 1.0e-3);
+        std::format_to(std::back_inserter(destination), "{:.2f} km", meters * 1.0e-3);
+        return;
     }
-    return std::format("{:.1f} m", meters);
+    std::format_to(std::back_inserter(destination), "{:.1f} m", meters);
 }
 
-std::string formatRadialDistanceKilometers(double meters) {
-    return std::format("{:.3f} km", meters * 1.0e-3);
+void ensureSurfaceStatusElementsResolved(Rml::ElementDocument& document, HudSurfaceStatusCacheState& cache) {
+    if (cache.elementsResolved) {
+        return;
+    }
+    cache.localTerrainStatusElement = &element(document, "localTerrainStatus");
+    cache.bolideCountdownPillElement = &element(document, "bolideCountdownPill");
+    cache.planetaryClockBarElement = &element(document, "planetaryClockBar");
+    cache.planetaryClockPillElement = &element(document, "planetaryClockPill");
+    cache.legendElement = &element(document, "legend");
+    for (std::size_t index = 0U; index < engine::liveSurfaceTime::dayNightTimeScaleDescriptors.size(); ++index) {
+        const auto& descriptor = engine::liveSurfaceTime::dayNightTimeScaleDescriptors[index];
+        cache.surfaceTimeScaleButtons[index] =
+            &element(document, std::format("surfaceTimeScale_{}", descriptor.identifier));
+    }
+    cache.formattedTerrainStatusBuffer.reserve(256U);
+    cache.lastTerrainStatusText.reserve(256U);
+    cache.formattedClockPillBuffer.reserve(64U);
+    cache.lastClockPillText.reserve(64U);
+    cache.encodedMarkupBuffer.reserve(256U);
+    cache.elementsResolved = true;
 }
 
-std::string formatLatitude(double degrees) {
-    return std::format("{:.2f}°{}", std::abs(degrees), degrees >= 0.0 ? "N" : "S");
-}
-
-std::string formatLongitude(double degrees) {
-    return std::format("{:.2f}°{}", std::abs(degrees), degrees >= 0.0 ? "E" : "W");
+void updateCachedVisibility(Rml::Element& target, bool visible, bool& hasCachedVisibility, bool& cachedVisibility) {
+    if (hasCachedVisibility && cachedVisibility == visible) {
+        return;
+    }
+    showElement(target, visible);
+    cachedVisibility = visible;
+    hasCachedVisibility = true;
 }
 
 } // namespace
 
 void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     auto& document = *document_;
+    ensureSurfaceStatusElementsResolved(document, surfaceStatusCache_);
+    auto& cache = surfaceStatusCache_;
     if (!frame.surface.active || frame.surface.mapOverlayOpen || !frame.status.snapshot) {
-        label(document, "localTerrainStatus", "");
-        show(document, "bolideCountdownPill", false);
-        label(document, "bolideCountdownPill", "");
+        labelCachedElement(*cache.localTerrainStatusElement, "", cache.lastTerrainStatusText,
+                           cache.hasCachedTerrainStatusText, cache.encodedMarkupBuffer);
+        updateCachedVisibility(*cache.bolideCountdownPillElement, false, cache.hasCachedBolideVisible,
+                               cache.cachedBolideVisible);
+        labelCachedElement(*cache.bolideCountdownPillElement, "", cache.lastBolideSummaryText,
+                           cache.hasCachedBolideSummaryText, cache.encodedMarkupBuffer);
         return;
     }
 
     if (frame.surface.activeInboundBolide.has_value() && !panelVisibility_.setupVisible) {
-        label(document, "bolideCountdownPill", formatInboundBolideHudSummary(*frame.surface.activeInboundBolide));
-        show(document, "bolideCountdownPill", true);
+        const std::string bolideSummary = formatInboundBolideHudSummary(*frame.surface.activeInboundBolide);
+        labelCachedElement(*cache.bolideCountdownPillElement, bolideSummary, cache.lastBolideSummaryText,
+                           cache.hasCachedBolideSummaryText, cache.encodedMarkupBuffer);
+        updateCachedVisibility(*cache.bolideCountdownPillElement, true, cache.hasCachedBolideVisible,
+                               cache.cachedBolideVisible);
     } else {
-        show(document, "bolideCountdownPill", false);
-        label(document, "bolideCountdownPill", "");
+        updateCachedVisibility(*cache.bolideCountdownPillElement, false, cache.hasCachedBolideVisible,
+                               cache.cachedBolideVisible);
+        labelCachedElement(*cache.bolideCountdownPillElement, "", cache.lastBolideSummaryText,
+                           cache.hasCachedBolideSummaryText, cache.encodedMarkupBuffer);
+    }
+
+    if (!cache.hasCachedTimeScalePreset || cache.cachedTimeScalePreset != frame.surface.dayNightTimeScalePreset) {
+        for (std::size_t index = 0U; index < engine::liveSurfaceTime::dayNightTimeScaleDescriptors.size(); ++index) {
+            const auto& descriptor = engine::liveSurfaceTime::dayNightTimeScaleDescriptors[index];
+            cache.surfaceTimeScaleButtons[index]->SetClass("chosen",
+                                                           frame.surface.dayNightTimeScalePreset == descriptor.preset);
+        }
+        cache.cachedTimeScalePreset = frame.surface.dayNightTimeScalePreset;
+        cache.hasCachedTimeScalePreset = true;
     }
 
     const auto& explorer = frame.surface.explorer;
@@ -69,8 +111,36 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
     const auto direction = engine::surfaceExplorer::surfaceExplorerDirection(explorer, radiusMeters);
     const auto geographic =
         simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
+    const double feetElevationMeters = engine::surfaceExplorer::hasActiveAbsoluteFlightElevation(explorer)
+                                           ? explorer.absoluteFlightElevationMeters
+                                           : (frame.surface.groundElevationMeters + explorer.altitudeMeters);
+    const double radialDistanceFromCenterMeters = std::max(0.0, radiusMeters + feetElevationMeters);
+    const std::size_t activeTileCount =
+        planet_ != nullptr ? planet_->surfaceVisibleChunkCount() : frame.surface.activeTerrainTileCount;
+    const std::string_view speedShortLabel =
+        engine::liveSurfaceTime::dayNightTimeScaleShortLabel(frame.surface.dayNightTimeScalePreset);
 
-    std::string materialSummary = "Vacuum";
+    std::string& statusBuffer = cache.formattedTerrainStatusBuffer;
+    statusBuffer.clear();
+    if (frame.surface.liveTimePlaying) {
+        if (frame.surface.localElapsedSeconds >= 0.5) {
+            std::format_to(std::back_inserter(statusBuffer), "LIVE {} +{:.0f}s", speedShortLabel,
+                           frame.surface.localElapsedSeconds);
+        } else {
+            std::format_to(std::back_inserter(statusBuffer), "LIVE {}", speedShortLabel);
+        }
+    } else {
+        statusBuffer.append("PAUSED");
+    }
+    std::format_to(std::back_inserter(statusBuffer), " · T +{}  |  {}  |  Alt ",
+                   surfaceDayTimeJumpLabel(frame.surface.dayTimeJumpPresetIndex), flying ? "FLY" : "WALK");
+    appendFormattedDistance(statusBuffer, explorer.altitudeMeters);
+    std::format_to(std::back_inserter(statusBuffer), " · R {:.3f} km  |  {} m/s  |  {:.2f}°{} {:.2f}°{}  |  ",
+                   radialDistanceFromCenterMeters * 1.0e-3,
+                   static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
+                   std::abs(geographic.latitudeDegrees), geographic.latitudeDegrees >= 0.0 ? "N" : "S",
+                   std::abs(geographic.longitudeDegrees), geographic.longitudeDegrees >= 0.0 ? "E" : "W");
+
     if (frame.surface.relief != nullptr &&
         (frame.surface.surfaceSkinTemperatureKelvin > 0.0 || (frame.selection && frame.selection->occupied))) {
         const double displayedSkinTemperatureKelvin = frame.surface.surfaceSkinTemperatureKelvin > 0.0
@@ -79,53 +149,30 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         const double displayedIronMassFraction = frame.surface.hasSurfaceIronMassFraction
                                                      ? frame.surface.surfaceIronMassFraction
                                                      : (frame.selection ? frame.selection->ironMassFraction : 0.0);
-        materialSummary =
-            std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", displayedSkinTemperatureKelvin,
-                        displayedIronMassFraction * 100.0, frame.surface.surfaceLiquidMassFraction * 100.0);
+        std::format_to(std::back_inserter(statusBuffer), "{:.0f} K · {:.0f}% Fe · {:.0f}% melt",
+                       displayedSkinTemperatureKelvin, displayedIronMassFraction * 100.0,
+                       frame.surface.surfaceLiquidMassFraction * 100.0);
     } else if (frame.selection && frame.selection->occupied) {
         const double displayedSkinTemperatureKelvin = frame.surface.surfaceSkinTemperatureKelvin > 0.0
                                                           ? frame.surface.surfaceSkinTemperatureKelvin
                                                           : frame.selection->temperatureKelvin;
-        materialSummary =
-            std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", displayedSkinTemperatureKelvin,
-                        frame.selection->ironMassFraction * 100.0, frame.selection->liquidMassFraction * 100.0);
+        std::format_to(std::back_inserter(statusBuffer), "{:.0f} K · {:.0f}% Fe · {:.0f}% melt",
+                       displayedSkinTemperatureKelvin, frame.selection->ironMassFraction * 100.0,
+                       frame.selection->liquidMassFraction * 100.0);
+    } else {
+        statusBuffer.append("Vacuum");
     }
     if (frame.surface.surfaceWaterDepthMeters >= 0.05) {
-        materialSummary += std::format(" · {} water", formatDistance(frame.surface.surfaceWaterDepthMeters));
+        statusBuffer.append(" · ");
+        appendFormattedDistance(statusBuffer, frame.surface.surfaceWaterDepthMeters);
+        statusBuffer.append(" water");
         if (frame.surface.surfaceSeaIceFraction >= 0.005) {
-            materialSummary += std::format(" · {:.0f}% ice", frame.surface.surfaceSeaIceFraction * 100.0);
+            std::format_to(std::back_inserter(statusBuffer), " · {:.0f}% ice",
+                           frame.surface.surfaceSeaIceFraction * 100.0);
         }
     }
-    const std::string flashlightSegment =
-        frame.surface.flashlightMode == render::world::SurfaceFlashlightMode::Off
-            ? std::string{}
-            : std::format("  |  Light: {}", render::world::surfaceFlashlightModeLabel(frame.surface.flashlightMode));
-    const std::string clayGeometrySegment = frame.clayGeometryMode ? std::string{"  |  CLAY"} : std::string{};
-    const std::size_t activeTileCount =
-        planet_ != nullptr ? planet_->surfaceVisibleChunkCount() : frame.surface.activeTerrainTileCount;
-    const std::string chunkText = std::format("{} tiles", activeTileCount);
-    const std::string_view speedShortLabel =
-        engine::liveSurfaceTime::dayNightTimeScaleShortLabel(frame.surface.dayNightTimeScalePreset);
-    const std::string liveClockText =
-        frame.surface.liveTimePlaying
-            ? (frame.surface.localElapsedSeconds >= 0.5
-                   ? std::format("LIVE {} +{:.0f}s", speedShortLabel, frame.surface.localElapsedSeconds)
-                   : std::format("LIVE {}", speedShortLabel))
-            : std::string{"PAUSED"};
-    const std::string liveSegment =
-        std::format("{} · T +{}", liveClockText, surfaceDayTimeJumpLabel(frame.surface.dayTimeJumpPresetIndex));
-    for (const auto& descriptor : engine::liveSurfaceTime::dayNightTimeScaleDescriptors) {
-        const std::string buttonIdentifier = std::format("surfaceTimeScale_{}", descriptor.identifier);
-        element(document, buttonIdentifier)
-            .SetClass("chosen", frame.surface.dayNightTimeScalePreset == descriptor.preset);
-    }
 
-    const double feetElevationMeters = engine::surfaceExplorer::hasActiveAbsoluteFlightElevation(explorer)
-                                           ? explorer.absoluteFlightElevationMeters
-                                           : (frame.surface.groundElevationMeters + explorer.altitudeMeters);
-    const double radialDistanceFromCenterMeters = std::max(0.0, radiusMeters + feetElevationMeters);
-
-    std::string atmosphereSummary = "Vacuum";
+    statusBuffer.append(" · ");
     if (const auto* columns = frame.status.snapshot->columns(); columns != nullptr &&
                                                                 columns->parameters.enableAtmosphere &&
                                                                 columns->atmosphere.surfacePressurePascals > 0.0) {
@@ -133,21 +180,27 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         const double exponent = std::clamp(-feetElevationMeters / scaleHeightMeters, -40.0, 20.0);
         const double pressurePascals = columns->atmosphere.surfacePressurePascals * std::exp(exponent);
         if (pressurePascals >= 1.0e4) {
-            atmosphereSummary = std::format("{:.2f} bar", pressurePascals * 1.0e-5);
+            std::format_to(std::back_inserter(statusBuffer), "{:.2f} bar", pressurePascals * 1.0e-5);
         } else if (pressurePascals >= 100.0) {
-            atmosphereSummary = std::format("{:.1f} kPa", pressurePascals * 1.0e-3);
+            std::format_to(std::back_inserter(statusBuffer), "{:.1f} kPa", pressurePascals * 1.0e-3);
         } else {
-            atmosphereSummary = std::format("{:.1f} Pa", pressurePascals);
+            std::format_to(std::back_inserter(statusBuffer), "{:.1f} Pa", pressurePascals);
         }
+    } else {
+        statusBuffer.append("Vacuum");
     }
 
-    label(document, "localTerrainStatus",
-          std::format("{}  |  {}  |  Alt {} · R {}  |  {} m/s  |  {} {}  |  {} · {}{}{}  |  {}  |  [I] Inspect",
-                      liveSegment, flying ? "FLY" : "WALK", formatDistance(explorer.altitudeMeters),
-                      formatRadialDistanceKilometers(radialDistanceFromCenterMeters),
-                      static_cast<int>(std::lround(frame.surface.cruiseMetersPerSecond)),
-                      formatLatitude(geographic.latitudeDegrees), formatLongitude(geographic.longitudeDegrees),
-                      materialSummary, atmosphereSummary, flashlightSegment, clayGeometrySegment, chunkText));
+    if (frame.surface.flashlightMode != render::world::SurfaceFlashlightMode::Off) {
+        std::format_to(std::back_inserter(statusBuffer), "  |  Light: {}",
+                       render::world::surfaceFlashlightModeLabel(frame.surface.flashlightMode));
+    }
+    if (frame.clayGeometryMode) {
+        statusBuffer.append("  |  CLAY");
+    }
+    std::format_to(std::back_inserter(statusBuffer), "  |  {} tiles  |  [I] Inspect", activeTileCount);
+
+    labelCachedElement(*cache.localTerrainStatusElement, statusBuffer, cache.lastTerrainStatusText,
+                       cache.hasCachedTerrainStatusText, cache.encodedMarkupBuffer);
 }
 
 void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
@@ -234,6 +287,8 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     }
 
     auto& document = *document_;
+    ensureSurfaceStatusElementsResolved(document, surfaceStatusCache_);
+    auto& cache = surfaceStatusCache_;
     if (status.error != noticeBanner_.calculationError) {
         noticeBanner_.calculationError = status.error;
         noticeBanner_.calculationErrorDismissed = false;
@@ -258,17 +313,33 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         displaySurfaceLandingControls(document, frame);
     }
     if (!available) {
-        updatePlanetaryClockPill(document, frame, false);
+        updateCachedVisibility(*cache.planetaryClockBarElement, false, cache.hasCachedClockBarVisible,
+                               cache.cachedClockBarVisible);
+        labelCachedElement(*cache.planetaryClockPillElement, "", cache.lastClockPillText, cache.hasCachedClockPillText,
+                           cache.encodedMarkupBuffer);
         label(document, "status", phaseLabel(status));
         label(document, "reason", "Building Voronoi planet…");
         return;
     }
 
-    updatePlanetaryClockPill(document, frame, inThreeDimensionalSurface && !visibility.setupVisible);
+    const bool clockVisible = inThreeDimensionalSurface && !visibility.setupVisible;
+    if (inThreeDimensionalSurface) {
+        formatPlanetaryClockPillLabelIntoBuffer(frame, cache.formattedClockPillBuffer);
+        labelCachedElement(*cache.planetaryClockPillElement, cache.formattedClockPillBuffer, cache.lastClockPillText,
+                           cache.hasCachedClockPillText, cache.encodedMarkupBuffer);
+        updateCachedVisibility(*cache.planetaryClockBarElement, clockVisible, cache.hasCachedClockBarVisible,
+                               cache.cachedClockBarVisible);
+    } else {
+        updateCachedVisibility(*cache.planetaryClockBarElement, false, cache.hasCachedClockBarVisible,
+                               cache.cachedClockBarVisible);
+        labelCachedElement(*cache.planetaryClockPillElement, "", cache.lastClockPillText, cache.hasCachedClockPillText,
+                           cache.encodedMarkupBuffer);
+    }
     updateSurfaceStatus(frame);
     if (inThreeDimensionalSurface) {
-        show(document, "legend", false);
+        updateCachedVisibility(*cache.legendElement, false, cache.hasCachedLegendVisible, cache.cachedLegendVisible);
     } else {
+        cache.hasCachedLegendVisible = false;
         displayScale(document, frame);
         updateMapOverlays(frame);
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
@@ -19,6 +20,12 @@ namespace derivean::engine::surfaceFlowPatch {
 
 // Collects ALL synchronized active tiles belonging to activePatch's canonical world-fixed coupled domain
 // currently present in store.tiles, sorted deterministically by WorldSurfaceFlowTileKey.
+// Zero-allocation variant populating a caller-owned arena vector with the synchronized active tiles in activePatch's
+// canonical coupled domain (plus any expanded wavefront tiles).
+void collectSynchronizedCoupledTileGroupInArena(PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch,
+                                                frameArena::ArenaVector<LocalSurfaceFlowPatch*>& groupOut,
+                                                core::WorkQueue* workQueue = nullptr);
+
 [[nodiscard]] std::vector<LocalSurfaceFlowPatch*> collectSynchronizedCoupledTileGroup(
     PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch, core::WorkQueue* workQueue = nullptr);
 

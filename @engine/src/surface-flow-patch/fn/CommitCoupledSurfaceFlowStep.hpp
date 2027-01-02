@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-flow-patch/fn/CommitSeamFluxHistoryBatch.hpp"
+#include "surface-flow-patch/schema/ArenaStagedSeamFluxBatch.hpp"
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
@@ -29,15 +30,14 @@ void packCoupledSurfaceFlowStateFromTiles(PersistentSurfaceFlowStore& store,
                                           const CoupledSurfaceFlowDomainLayout& layout, core::WorkQueue* workQueue);
 
 // Atomically commits validated coupled-domain tile states, cumulative ledgers, physical seam application watermarks,
-// seam discharges, staged COW seam-flux histories, deferred outer-seam obligations, and resident buffer tracking.
+// seam discharges, validated arena-staged seam-flux histories, deferred outer-seam obligations, and resident tracking.
 void commitCoupledSurfaceFlowStepToStore(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const CoupledSurfaceFlowDomainLayout& layout, std::uint64_t runningCanonicalSubstep, double runningElapsedSeconds,
     const simulation::time::SimulationClock& stepClock, std::span<const std::uint8_t> tileReceivedExternalInput,
-    std::span<const std::vector<simulation::surfaceFlow::SurfaceFlowLedger>> perTileSubstepLedgers,
+    std::span<const simulation::surfaceFlow::SurfaceFlowLedger> perTileSubstepLedgersFlat, std::size_t substepCount,
     const std::map<SurfaceFlowSeamApplicationKey, std::uint64_t>& stagedPhysicalApplySubsteps,
-    StagedSeamFluxHistoryBatch& stagedSeamHistories,
-    std::span<const std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingDeferredOuterRecords,
+    const ArenaStagedSeamFluxBatch& coupledSeamBatch, const ArenaStagedSeamFluxBatch& deferredOuterSeamBatch,
     core::WorkQueue* workQueue);
 
 } // namespace derivean::engine::surfaceFlowPatch

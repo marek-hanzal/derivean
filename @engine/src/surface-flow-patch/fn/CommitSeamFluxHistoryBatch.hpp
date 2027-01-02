@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface-flow-patch/schema/ArenaStagedSeamFluxBatch.hpp"
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow-patch/schema/SurfaceFlowSeamFluxRecord.hpp"
@@ -46,5 +47,22 @@ void commitDeferredOuterSeamObligations(
     PersistentSurfaceFlowStore& store,
     std::span<const std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingRecords,
     bool inspectHotAndArchivedTileSubsteps = true);
+
+// Zero-allocation H06 pre-commit validation of arena-staged coupled and deferred outer seam flux batches without
+// mutating store or copy-on-write cloning active tail pages.
+[[nodiscard]] std::expected<void, std::string> validateArenaStagedSeamFluxBatches(
+    const PersistentSurfaceFlowStore& store, const ArenaStagedSeamFluxBatch& coupledSeamBatch,
+    const ArenaStagedSeamFluxBatch& deferredOuterSeamBatch);
+
+// Appends previously validated arena-staged coupled and deferred outer seam flux entries directly into
+// store.seamFluxHistories.
+void commitArenaStagedSeamFluxBatches(PersistentSurfaceFlowStore& store,
+                                      const ArenaStagedSeamFluxBatch& coupledSeamBatch,
+                                      const ArenaStagedSeamFluxBatch& deferredOuterSeamBatch);
+
+// Commits deferred outer-seam obligation metadata from an arena-staged batch into store.
+void commitDeferredOuterSeamObligationsFromBatch(PersistentSurfaceFlowStore& store,
+                                                 const ArenaStagedSeamFluxBatch& deferredOuterSeamBatch,
+                                                 bool inspectHotAndArchivedTileSubsteps = true);
 
 } // namespace derivean::engine::surfaceFlowPatch

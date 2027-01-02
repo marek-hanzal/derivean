@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/PrepareNeighborhoodOwnerOverlays.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledSeamMomentum.hpp"
 #include "surface-flow-patch/fn/SampleOwnerTileOverlay.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
@@ -114,22 +117,26 @@ PreparedNeighborhoodOwnerOverlays prepareNeighborhoodOwnerOverlays(const Persist
         static_cast<std::size_t>(activePatch.gridSideCells) * static_cast<std::size_t>(activePatch.gridSideCells);
 
     PreparedNeighborhoodOwnerOverlays prepared{};
-    prepared.ownerOverlayOffsets.assign(ownerSlotCount, std::numeric_limits<std::size_t>::max());
+    table.ownerOverlayOffsetsScratch.assign(ownerSlotCount, std::numeric_limits<std::size_t>::max());
+    prepared.ownerOverlayOffsets = table.ownerOverlayOffsetsScratch;
     prepared.referenceWetPatch = activePatch.hasActiveMobileFlow ? &activePatch : nullptr;
     prepared.resolvedFluidKind = activePatch.fluidKind;
 
-    std::vector<OwnerTileReadView> ownerViews(ownerSlotCount);
-    std::vector<OwnerTangentVelocityProjectionMatrix> ownerVelocityRotations(ownerSlotCount);
-    std::vector<TileFourBorderDischarges> ownerBorderDischarges(ownerSlotCount);
-    std::vector<std::size_t> presentOwnerSlots;
-    presentOwnerSlots.reserve(ownerSlotCount);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto ownerViews = frameArena::makeFilledArenaVector<OwnerTileReadView>(scratchArena, ownerSlotCount);
+    auto ownerVelocityRotations =
+        frameArena::makeFilledArenaVector<OwnerTangentVelocityProjectionMatrix>(scratchArena, ownerSlotCount);
+    auto ownerBorderDischarges =
+        frameArena::makeFilledArenaVector<TileFourBorderDischarges>(scratchArena, ownerSlotCount);
+    auto presentOwnerSlots = frameArena::makeArenaVector<std::size_t>(scratchArena, ownerSlotCount);
 
     for (std::size_t slot = 0U; slot < ownerSlotCount; ++slot) {
         ownerViews[slot] = resolveSynchronizedOwnerTile(store, activePatch, table.ownerTileKeys[slot]);
         if (ownerViews[slot].hotPatch == nullptr && ownerViews[slot].archivedState == nullptr) {
             continue;
         }
-        prepared.ownerOverlayOffsets[slot] = presentOwnerSlots.size() * cellsPerTile;
+        table.ownerOverlayOffsetsScratch[slot] = presentOwnerSlots.size() * cellsPerTile;
         ownerVelocityRotations[slot] = resolveOwnerVelocityRotationIntoTarget(
             ownerViews[slot], table.ownerTileKeys[slot], activePatch.planetRadiusMeters, activePatch);
         ownerBorderDischarges[slot] =

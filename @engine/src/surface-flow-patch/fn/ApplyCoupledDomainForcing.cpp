@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/AdvanceCoupledDomainOperators.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "surface-flow-patch/fn/EvaluateLocalSurfaceTides.hpp"
@@ -36,7 +39,9 @@ struct DomainBoussinesqReference {
     if (tileCount == 0U || cellsPerTile == 0U) {
         return {};
     }
-    std::vector<TileTemperatureStats> tileStats(tileCount);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto tileStats = frameArena::makeFilledArenaVector<TileTemperatureStats>(scratchArena, tileCount);
     const auto scanTile = [&](std::size_t tileIndex) noexcept {
         const std::size_t beginCell = tileIndex * cellsPerTile;
         const std::size_t endCell = std::min(beginCell + cellsPerTile, coupledState.cells.size());

@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/fn/InlineCellThermodynamics.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -25,20 +28,21 @@ void captureCoupledDomainThermalSkinSnapshot(const simulation::surfaceFlow::Surf
                                              const CoupledSurfaceFlowDomainLayout& layout,
                                              const simulation::surfaceFlow::SurfaceFlowConfiguration& configuration,
                                              PreStepThermalSkinSnapshot& snapshotOut,
-                                             std::vector<TileVolumeTotals>& initialTileTotalsOut,
+                                             std::span<TileVolumeTotals> initialTileTotalsOut,
                                              core::WorkQueue* workQueue) {
     const std::size_t cellCount = coupledState.cells.size();
-    const std::size_t tileCount = layout.tileKeys.size();
+    const std::size_t tileCount = std::min(layout.tileKeys.size(), initialTileTotalsOut.size());
     const std::uint32_t side = layout.gridSideCells;
     snapshotOut.surfaceElevationsMeters.resize(cellCount);
     snapshotOut.mobileVolumesCubicMeters.resize(cellCount);
     snapshotOut.densitiesKilogramsPerCubicMeter.resize(cellCount);
     snapshotOut.skinEnergyAnomaliesJoules.resize(cellCount);
-    initialTileTotalsOut.resize(tileCount);
 
     const std::size_t stripsPerTile = side >= snapshotParallelRowStripsPerTile ? snapshotParallelRowStripsPerTile : 1U;
     const std::size_t totalStrips = tileCount * stripsPerTile;
-    std::vector<StripVolumeAccumulators> stripTotals(totalStrips);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto stripTotals = frameArena::makeFilledArenaVector<StripVolumeAccumulators>(scratchArena, totalStrips);
 
     const auto captureStrip = [&](std::size_t stripTaskIndex) noexcept {
         const std::size_t tileIndex = stripTaskIndex / stripsPerTile;

@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/PublishLocalSurfaceFlowSnapshot.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/BuildNeighborhoodSnapshotGatherTable.hpp"
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
@@ -70,8 +73,12 @@ std::shared_ptr<const surfaceExplorer::LocalSurfaceFlowSnapshot> publishPersiste
 
     const auto& table = activePatch.neighborhoodGatherTable;
     const std::size_t stripCount = (snapshotSide + snapshotParallelRowsPerStrip - 1U) / snapshotParallelRowsPerStrip;
-    std::vector<double> stripMinimumElevations(stripCount, std::numeric_limits<double>::max());
-    std::vector<double> stripMaximumElevations(stripCount, std::numeric_limits<double>::lowest());
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto stripMinimumElevations =
+        frameArena::makeFilledArenaVector<double>(scratchArena, stripCount, std::numeric_limits<double>::max());
+    auto stripMaximumElevations =
+        frameArena::makeFilledArenaVector<double>(scratchArena, stripCount, std::numeric_limits<double>::lowest());
 
     const auto fillSnapshotStrip = [&](std::size_t stripIndex) noexcept {
         const std::uint32_t beginRow = static_cast<std::uint32_t>(stripIndex * snapshotParallelRowsPerStrip);

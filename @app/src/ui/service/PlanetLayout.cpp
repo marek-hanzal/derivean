@@ -10,6 +10,12 @@ namespace derivean::application::ui {
 
 void DiagnosticHud::updateLayout() {
     auto& document = *document_;
+    surfaceStatusCache_.hasCachedBolideVisible = false;
+    surfaceStatusCache_.hasCachedClockBarVisible = false;
+    surfaceStatusCache_.hasCachedLegendVisible = false;
+    surfaceStatusCache_.hasCachedTerrainStatusText = false;
+    surfaceStatusCache_.hasCachedBolideSummaryText = false;
+    surfaceStatusCache_.hasCachedClockPillText = false;
     const auto& visibility = panelVisibility_;
     const bool home = visibility.setupVisible && !visibility.customSetup;
     const bool inThreeDimensionalSurface = visibility.surfaceModeActive && !visibility.surfaceMapOverlayOpen;

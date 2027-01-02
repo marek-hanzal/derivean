@@ -5,6 +5,7 @@
 #include "desktop/fn/HandleDesktopEvents.hpp"
 #include "desktop/fn/StepDesktopSurfaceMotion.hpp"
 #include "desktop/schema/DesktopScene.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "input/service/DesktopEventQueue.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
 #include "mcp/schema/McpTools.hpp"
@@ -151,6 +152,7 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
     };
 
     while (!stopRequested.load(std::memory_order_relaxed) && (!desktop || desktop->running())) {
+        const engine::frameArena::ScopedFrameArenaReset frameArenaResetGuard;
         synchronizeRun(scene.planet.pollBackgroundState());
 
         if (window) {

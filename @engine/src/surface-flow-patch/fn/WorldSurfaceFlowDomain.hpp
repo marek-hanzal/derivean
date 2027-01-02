@@ -1,6 +1,7 @@
 #pragma once
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/schema/FixedSurfaceFlowTileKeyBuffer.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowSeamDescriptor.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 
@@ -47,6 +48,11 @@ constexpr void borderCellRowColumn(TileBorderSide borderSide, std::uint32_t slot
 // - Cube-edge boundaries: canonical 2-tile cross-face coupled seam pairs across all twelve cube edges.
 // - Cube corners: canonical 3-tile cross-face coupled corner triples at all eight cube corners.
 // Forms a strict equivalence partition of the entire cube-sphere independent of camera trajectory.
+// Zero-allocation variant returning the sorted canonical domain tile keys in a fixed stack buffer.
+[[nodiscard]] FixedSurfaceFlowTileKeyBuffer resolveCanonicalDomainTileKeysFixed(
+    const WorldSurfaceFlowTileKey& tileKey, double planetRadiusMeters,
+    double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters) noexcept;
+
 [[nodiscard]] std::vector<WorldSurfaceFlowTileKey> resolveCanonicalDomainTileKeys(
     const WorldSurfaceFlowTileKey& tileKey, double planetRadiusMeters,
     double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters);

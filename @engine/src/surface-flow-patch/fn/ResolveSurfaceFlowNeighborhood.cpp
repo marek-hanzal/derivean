@@ -1,3 +1,5 @@
+// Cohesive surface-flow neighborhood resolution unit (280 lines): resolves fixed Moore/canonical tile sets, localized
+// shoreline classification, wet neighbor domain discovery, and synchronized wet domain group collection.
 #include "surface-flow-patch/fn/ResolveSurfaceFlowNeighborhood.hpp"
 
 #include "planet-run/schema/Snapshot.hpp"
@@ -37,31 +39,41 @@ namespace {
 
 } // namespace
 
-std::vector<WorldSurfaceFlowTileKey> collectMooreNeighborhoodTileKeys(const WorldSurfaceFlowTileKey& centerKey,
-                                                                      double planetRadiusMeters,
-                                                                      double tileStrideMeters) {
-    std::vector<WorldSurfaceFlowTileKey> neighborhoodKeys{centerKey};
+FixedSurfaceFlowTileKeyBuffer collectMooreNeighborhoodTileKeysFixed(const WorldSurfaceFlowTileKey& centerKey,
+                                                                    double planetRadiusMeters,
+                                                                    double tileStrideMeters) noexcept {
+    FixedSurfaceFlowTileKeyBuffer buffer{};
+    buffer.keys[0U] = centerKey;
+    buffer.count = 1U;
     if (!(planetRadiusMeters > 0.0)) {
-        return neighborhoodKeys;
+        return buffer;
     }
-    neighborhoodKeys.reserve(9U);
     const auto neighborOf = [&](const WorldSurfaceFlowTileKey& key, TileBorderSide side) noexcept {
         return resolveCardinalNeighborTileKey(key, side, planetRadiusMeters, tileStrideMeters);
     };
     const WorldSurfaceFlowTileKey northKey = neighborOf(centerKey, TileBorderSide::North);
     const WorldSurfaceFlowTileKey southKey = neighborOf(centerKey, TileBorderSide::South);
-    neighborhoodKeys.push_back(neighborOf(centerKey, TileBorderSide::West));
-    neighborhoodKeys.push_back(neighborOf(centerKey, TileBorderSide::East));
-    neighborhoodKeys.push_back(northKey);
-    neighborhoodKeys.push_back(southKey);
-    neighborhoodKeys.push_back(neighborOf(northKey, TileBorderSide::West));
-    neighborhoodKeys.push_back(neighborOf(northKey, TileBorderSide::East));
-    neighborhoodKeys.push_back(neighborOf(southKey, TileBorderSide::West));
-    neighborhoodKeys.push_back(neighborOf(southKey, TileBorderSide::East));
-    std::ranges::sort(neighborhoodKeys);
-    const auto uniqueRange = std::ranges::unique(neighborhoodKeys);
-    neighborhoodKeys.erase(uniqueRange.begin(), uniqueRange.end());
-    return neighborhoodKeys;
+    buffer.keys[buffer.count++] = neighborOf(centerKey, TileBorderSide::West);
+    buffer.keys[buffer.count++] = neighborOf(centerKey, TileBorderSide::East);
+    buffer.keys[buffer.count++] = northKey;
+    buffer.keys[buffer.count++] = southKey;
+    buffer.keys[buffer.count++] = neighborOf(northKey, TileBorderSide::West);
+    buffer.keys[buffer.count++] = neighborOf(northKey, TileBorderSide::East);
+    buffer.keys[buffer.count++] = neighborOf(southKey, TileBorderSide::West);
+    buffer.keys[buffer.count++] = neighborOf(southKey, TileBorderSide::East);
+    auto* const beginIterator = buffer.keys.data();
+    auto* const endIterator = beginIterator + buffer.count;
+    std::sort(beginIterator, endIterator);
+    buffer.count = static_cast<std::size_t>(std::unique(beginIterator, endIterator) - beginIterator);
+    return buffer;
+}
+
+std::vector<WorldSurfaceFlowTileKey> collectMooreNeighborhoodTileKeys(const WorldSurfaceFlowTileKey& centerKey,
+                                                                      double planetRadiusMeters,
+                                                                      double tileStrideMeters) {
+    const FixedSurfaceFlowTileKeyBuffer buffer =
+        collectMooreNeighborhoodTileKeysFixed(centerKey, planetRadiusMeters, tileStrideMeters);
+    return {buffer.keys.begin(), buffer.keys.begin() + static_cast<std::ptrdiff_t>(buffer.count)};
 }
 
 bool isLocalizedFluidPatchRegion(const LocalSurfaceFlowPatch& activePatch,
@@ -136,7 +148,9 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
         return {};
     }
 
-    for (const auto& neighborKey : collectMooreNeighborhoodTileKeys(dryPatch.tileKey, planetRadiusMeters)) {
+    const FixedSurfaceFlowTileKeyBuffer mooreKeys =
+        collectMooreNeighborhoodTileKeysFixed(dryPatch.tileKey, planetRadiusMeters);
+    for (const auto& neighborKey : mooreKeys.span()) {
         if (neighborKey == dryPatch.tileKey) {
             continue;
         }
@@ -206,42 +220,61 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
     return packSortedDomainTargets(wetDomains);
 }
 
-std::vector<std::vector<LocalSurfaceFlowPatch*>> collectSynchronizedNeighborhoodWetDomainGroups(
-    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch) {
-    std::vector<std::vector<LocalSurfaceFlowPatch*>> groups;
+FixedSynchronizedWetDomainGroupList collectSynchronizedNeighborhoodWetDomainGroups(
+    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch) noexcept {
+    FixedSynchronizedWetDomainGroupList result{};
     if (!activePatch.usesCubeFaceLattice || !(activePatch.planetRadiusMeters > 0.0)) {
-        return groups;
+        return result;
     }
     const double radiusMeters = activePatch.planetRadiusMeters;
     const std::uint64_t targetSubsteps = activePatch.completedCanonicalSubsteps;
-    std::set<WorldSurfaceFlowTileKey> candidateDomainKeys;
-    for (const auto& neighborKey : collectMooreNeighborhoodTileKeys(activePatch.tileKey, radiusMeters)) {
+
+    FixedSurfaceFlowTileKeyBuffer candidateDomainKeys{};
+    const FixedSurfaceFlowTileKeyBuffer mooreKeys =
+        collectMooreNeighborhoodTileKeysFixed(activePatch.tileKey, radiusMeters);
+    for (const auto& neighborKey : mooreKeys.span()) {
         const auto iterator = store.tiles.find(neighborKey);
         if (iterator != store.tiles.end() && iterator->second.patch.hasActiveMobileFlow &&
-            iterator->second.patch.completedCanonicalSubsteps == targetSubsteps) {
-            candidateDomainKeys.insert(canonicalDomainIdentityKey(neighborKey, radiusMeters));
+            iterator->second.patch.completedCanonicalSubsteps == targetSubsteps &&
+            candidateDomainKeys.count < FixedSurfaceFlowTileKeyBuffer::maximumTileKeyCount) {
+            candidateDomainKeys.keys[candidateDomainKeys.count++] =
+                canonicalDomainIdentityKey(neighborKey, radiusMeters);
         }
     }
-    for (const auto& domainIdentityKey : candidateDomainKeys) {
-        std::vector<LocalSurfaceFlowPatch*> domainGroup;
-        for (const auto& memberKey : resolveCanonicalDomainTileKeys(domainIdentityKey, radiusMeters)) {
+    auto* const domainBegin = candidateDomainKeys.keys.data();
+    auto* const domainEnd = domainBegin + candidateDomainKeys.count;
+    std::sort(domainBegin, domainEnd);
+    candidateDomainKeys.count = static_cast<std::size_t>(std::unique(domainBegin, domainEnd) - domainBegin);
+
+    for (const auto& domainIdentityKey : candidateDomainKeys.span()) {
+        if (result.groupCount >= FixedSynchronizedWetDomainGroupList::maximumDomainGroups) {
+            break;
+        }
+        FixedSynchronizedWetDomainGroup domainGroup{};
+        const FixedSurfaceFlowTileKeyBuffer domainKeys =
+            resolveCanonicalDomainTileKeysFixed(domainIdentityKey, radiusMeters);
+        for (const auto& memberKey : domainKeys.span()) {
+            if (domainGroup.count >= FixedSynchronizedWetDomainGroup::maximumTilesPerDomain) {
+                break;
+            }
             if (const auto iterator = store.tiles.find(memberKey); iterator != store.tiles.end()) {
                 auto& candidate = iterator->second.patch;
                 if (candidate.hasActiveMobileFlow && candidate.usesCubeFaceLattice && candidate.sharedGraph &&
                     candidate.gridSideCells == activePatch.gridSideCells &&
                     candidate.completedCanonicalSubsteps == targetSubsteps) {
-                    domainGroup.push_back(&candidate);
+                    domainGroup.tiles[domainGroup.count++] = &candidate;
                 }
             }
         }
         if (!domainGroup.empty()) {
-            std::ranges::sort(domainGroup, [](const auto* first, const auto* second) noexcept {
-                return first->tileKey < second->tileKey;
-            });
-            groups.push_back(std::move(domainGroup));
+            std::sort(domainGroup.tiles.data(), domainGroup.tiles.data() + domainGroup.count,
+                      [](const auto* first, const auto* second) noexcept {
+                          return first->tileKey < second->tileKey;
+                      });
+            result.groups[result.groupCount++] = domainGroup;
         }
     }
-    return groups;
+    return result;
 }
 
 } // namespace derivean::engine::surfaceFlowPatch

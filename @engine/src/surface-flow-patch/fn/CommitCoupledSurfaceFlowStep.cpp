@@ -59,10 +59,9 @@ void commitCoupledSurfaceFlowStepToStore(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const CoupledSurfaceFlowDomainLayout& layout, std::uint64_t runningCanonicalSubstep, double runningElapsedSeconds,
     const simulation::time::SimulationClock& stepClock, std::span<const std::uint8_t> tileReceivedExternalInput,
-    std::span<const std::vector<simulation::surfaceFlow::SurfaceFlowLedger>> perTileSubstepLedgers,
+    std::span<const simulation::surfaceFlow::SurfaceFlowLedger> perTileSubstepLedgersFlat, std::size_t substepCount,
     const std::map<SurfaceFlowSeamApplicationKey, std::uint64_t>& stagedPhysicalApplySubsteps,
-    StagedSeamFluxHistoryBatch& stagedSeamHistories,
-    std::span<const std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingDeferredOuterRecords,
+    const ArenaStagedSeamFluxBatch& coupledSeamBatch, const ArenaStagedSeamFluxBatch& deferredOuterSeamBatch,
     core::WorkQueue* workQueue) {
     const std::size_t tileCount = coupledTiles.size();
     const auto& coupledState = store.coupledStateBuffer;
@@ -102,8 +101,10 @@ void commitCoupledSurfaceFlowStepToStore(
         tile.localElapsedSeconds = runningElapsedSeconds;
         tile.lastSimulationClock = stepClock;
         tile.hasExternalPhysicalInput = tile.hasExternalPhysicalInput || componentHasExternalInput;
-        for (const auto& substepTileLedger : perTileSubstepLedgers[tileIndex]) {
-            simulation::surfaceFlow::appendSurfaceFlowLedger(tile.cumulativeLedger, substepTileLedger);
+        const std::size_t tileLedgerOffset = tileIndex * substepCount;
+        for (std::size_t substepIndex = 0U; substepIndex < substepCount; ++substepIndex) {
+            simulation::surfaceFlow::appendSurfaceFlowLedger(
+                tile.cumulativeLedger, perTileSubstepLedgersFlat[tileLedgerOffset + substepIndex]);
         }
         markCommittedTileStateDigest(tile);
     };
@@ -124,8 +125,8 @@ void commitCoupledSurfaceFlowStepToStore(
         existing = std::max(existing, appliedSubstep);
     }
     commitCoupledSeamEdgeDischarges(store, layout);
-    commitStagedSeamFluxHistoryBatch(store, stagedSeamHistories);
-    commitDeferredOuterSeamObligations(store, pendingDeferredOuterRecords, false);
+    commitArenaStagedSeamFluxBatches(store, coupledSeamBatch, deferredOuterSeamBatch);
+    commitDeferredOuterSeamObligationsFromBatch(store, deferredOuterSeamBatch, false);
 
     store.residentCoupledTilePointers.resize(tileCount);
     store.residentCoupledTileDigests.resize(tileCount);

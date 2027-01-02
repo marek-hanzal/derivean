@@ -7,6 +7,7 @@
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace derivean::terrain::sparseSdf::detail {
@@ -21,9 +22,9 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
                                    std::int32_t targetOriginX, std::int32_t targetOriginZ,
                                    const PreviousChartFrameBasis& previousBasis,
                                    const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
-                                   std::vector<GpuColumnContextCell>& previousRingSnapshot,
-                                   std::vector<float>& previousUpwardMarginSnapshot,
-                                   std::vector<float>& previousDownwardMarginSnapshot,
+                                   std::span<GpuColumnContextCell> previousRingSnapshot,
+                                   std::span<float> previousUpwardMarginSnapshot,
+                                   std::span<float> previousDownwardMarginSnapshot,
                                    std::vector<DirtyClipmapBufferSpan>& dirtySpansOut);
 
 } // namespace derivean::terrain::sparseSdf::detail

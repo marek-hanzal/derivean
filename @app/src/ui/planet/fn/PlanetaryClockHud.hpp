@@ -20,6 +20,8 @@ namespace derivean::application::ui {
 [[nodiscard]] PlanetaryClockHudReading buildPlanetaryClockReading(
     const simulation::time::SimulationClock& confirmedClock, double observerLongitudeDegrees);
 [[nodiscard]] PlanetaryClockHudReading evaluatePlanetaryClockHud(const PlanetFrame& frame);
+// Formats only the compact HH:MM clock pill label directly into bufferOut with zero intermediate string allocations.
+void formatPlanetaryClockPillLabelIntoBuffer(const PlanetFrame& frame, std::string& bufferOut);
 void updatePlanetaryClockPill(Rml::ElementDocument& document, const PlanetFrame& frame, bool visible);
 
 } // namespace derivean::application::ui

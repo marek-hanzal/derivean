@@ -3,48 +3,12 @@
 #include "surface-flow-patch/fn/InspectSeamFluxHistoryPage.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <span>
-#include <string_view>
 
 namespace derivean::engine::surfaceFlowPatch {
-namespace {
-
-[[nodiscard]] bool checkFiniteAndDetectAllZero(std::span<const double> values, bool& allZeroInOut) noexcept {
-    for (const double value : values) {
-        if (!std::isfinite(value)) {
-            return false;
-        }
-        if (value != 0.0) {
-            allZeroInOut = false;
-        }
-    }
-    return true;
-}
-
-[[nodiscard]] std::expected<bool, std::string> validateSeamFluxArrays(
-    std::uint64_t canonicalSubstepIndex, std::size_t expectedSlotCount, std::span<const double> volumeFluxes,
-    std::span<const double> massFluxes, std::span<const double> bulkEnthalpyFluxes,
-    std::span<const double> skinEnthalpyFluxes, std::string_view labelSuffix) {
-    if (expectedSlotCount == 0U || volumeFluxes.size() != expectedSlotCount || massFluxes.size() != expectedSlotCount ||
-        bulkEnthalpyFluxes.size() != expectedSlotCount || skinEnthalpyFluxes.size() != expectedSlotCount) {
-        return std::unexpected(std::format("Malformed surface-flow seam flux{} arrays at canonical substep {}",
-                                           labelSuffix, canonicalSubstepIndex));
-    }
-    bool allZero = true;
-    if (!checkFiniteAndDetectAllZero(volumeFluxes, allZero) || !checkFiniteAndDetectAllZero(massFluxes, allZero) ||
-        !checkFiniteAndDetectAllZero(bulkEnthalpyFluxes, allZero) ||
-        !checkFiniteAndDetectAllZero(skinEnthalpyFluxes, allZero)) {
-        return std::unexpected(std::format("Non-finite surface-flow seam flux{} value at canonical substep {}",
-                                           labelSuffix, canonicalSubstepIndex));
-    }
-    return allZero;
-}
-
-} // namespace
 
 std::expected<void, std::string> SurfaceFlowSeamFluxHistory::appendChecked(const SurfaceFlowSeamFluxRecord& record) {
     if (record.canonicalSubstepIndex == 0U) {
@@ -62,7 +26,8 @@ std::expected<void, std::string> SurfaceFlowSeamFluxHistory::appendChecked(const
                                   std::span<const double>(record.edgeMassFluxesKilograms),
                                   std::span<const double>(record.edgeBulkEnthalpyFluxesJoules),
                                   std::span<const double>(record.edgeSkinEnthalpyFluxesJoules)}) {
-            if (!array.empty() && (array.size() != slotCount || !checkFiniteAndDetectAllZero(array, allZero))) {
+            if (!array.empty() &&
+                (array.size() != slotCount || !checkSeamFluxValuesFiniteAndDetectAllZero(array, allZero))) {
                 return std::unexpected("Invalid payload on explicit-zero surface-flow seam flux record");
             }
         }
@@ -77,7 +42,7 @@ std::expected<void, std::string> SurfaceFlowSeamFluxHistory::appendChecked(const
         return std::unexpected(std::format("Malformed surface-flow seam flux record arrays at canonical substep {}",
                                            record.canonicalSubstepIndex));
     }
-    const auto allZero = validateSeamFluxArrays(
+    const auto allZero = validateSeamFluxArrayDimensionsAndValues(
         record.canonicalSubstepIndex, slotCount, record.edgeVolumeFluxesCubicMeters, record.edgeMassFluxesKilograms,
         record.edgeBulkEnthalpyFluxesJoules, record.edgeSkinEnthalpyFluxesJoules, " record");
     if (!allZero) {
@@ -108,10 +73,10 @@ std::expected<void, std::string> SurfaceFlowSeamFluxHistory::appendViewChecked(
                                          fluxView.edgeSlotCount);
     }
     const std::size_t slotCount = fluxView.edgeSlotCount;
-    const auto allZero =
-        validateSeamFluxArrays(fluxView.canonicalSubstepIndex, slotCount, fluxView.edgeVolumeFluxesCubicMeters,
-                               fluxView.edgeMassFluxesKilograms, fluxView.edgeBulkEnthalpyFluxesJoules,
-                               fluxView.edgeSkinEnthalpyFluxesJoules, "");
+    const auto allZero = validateSeamFluxArrayDimensionsAndValues(
+        fluxView.canonicalSubstepIndex, slotCount, fluxView.edgeVolumeFluxesCubicMeters,
+        fluxView.edgeMassFluxesKilograms, fluxView.edgeBulkEnthalpyFluxesJoules, fluxView.edgeSkinEnthalpyFluxesJoules,
+        "");
     if (!allZero) {
         return std::unexpected(allZero.error());
     }
@@ -141,7 +106,11 @@ std::expected<void, std::string> SurfaceFlowSeamFluxHistory::appendViewChecked(
 
     SeamFluxHistoryPage& tailPage = ensureWritableTailPage();
     const auto payloadOffset = static_cast<std::uint32_t>(tailPage.payloadDoubles.size());
-    tailPage.payloadDoubles.reserve(tailPage.payloadDoubles.size() + 4U * slotCount);
+    const std::size_t requiredPayloadCapacity = tailPage.payloadDoubles.size() + 4U * slotCount;
+    if (tailPage.payloadDoubles.capacity() < requiredPayloadCapacity) {
+        const std::size_t fullPagePayloadCapacity = surfaceFlowSeamHistoryRecordsPerPage * 4U * slotCount;
+        tailPage.payloadDoubles.reserve(std::max(requiredPayloadCapacity, fullPagePayloadCapacity));
+    }
     tailPage.payloadDoubles.insert(tailPage.payloadDoubles.end(), fluxView.edgeVolumeFluxesCubicMeters.begin(),
                                    fluxView.edgeVolumeFluxesCubicMeters.end());
     tailPage.payloadDoubles.insert(tailPage.payloadDoubles.end(), fluxView.edgeMassFluxesKilograms.begin(),

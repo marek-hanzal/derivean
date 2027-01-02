@@ -70,9 +70,10 @@ void PlanetMapPreparationWorker::runWorkerLoop() {
         return earliestNextTime;
     };
 
+    std::vector<std::shared_ptr<const void>> retiredBatch;
+    retiredBatch.reserve(16U);
     for (;;) {
         PreparationRequest request{};
-        std::vector<std::shared_ptr<const void>> retiredBatch;
         {
             std::unique_lock lock(mutex_);
             if (stopRequested_) {

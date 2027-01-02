@@ -19,6 +19,7 @@ struct NeighborhoodSnapshotGatherTable {
     std::vector<WorldSurfaceFlowTileKey> ownerTileKeys;
     std::vector<NeighborhoodSnapshotGatherCell> cells;
     std::vector<PrecomputedOwnerOverlayCell> ownerOverlayScratch;
+    std::vector<std::size_t> ownerOverlayOffsetsScratch;
 };
 
 } // namespace derivean::engine::surfaceFlowPatch

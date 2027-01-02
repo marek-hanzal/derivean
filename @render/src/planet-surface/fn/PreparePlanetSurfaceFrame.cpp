@@ -80,7 +80,7 @@ bool preparePlanetSurfaceFrame(
     surfaceUniforms.maximumPlanetaryReliefMeters = resolveAuthoritativeMaximumPlanetaryReliefMeters(relief);
 
     OceanWaveFieldFrameData oceanWaveFieldData =
-        buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief);
+        buildOceanWaveFieldFrameData(explorer, explorerView, radiusMeters, relief, &oceanWaveFieldTextures);
     if (!oceanWaveFieldTextures.update(commandBuffer, oceanWaveFieldData.snapshot)) {
         oceanWaveFieldTextures.finishSubmission(false);
         return false;

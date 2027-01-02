@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/AdvanceCoupledDomainOperators.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledSeamMomentum.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowMomentumOperators.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -73,9 +76,13 @@ void advanceCoupledDomainMomentumPreStep(std::span<LocalSurfaceFlowPatch* const>
         }
     }
 
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto tileBorders = frameArena::makeFilledArenaVector<TileFourBorderDischarges>(scratchArena, tileCount);
+
     const auto runPhase = [&](bool coriolisPhase) {
         scratchDischarges.assign(discharges.begin(), discharges.end());
-        const auto tileBorders = buildTileBorderDischargeViews(layout, tileCount, scratchDischarges);
+        fillTileBorderDischargeViews(layout, tileCount, scratchDischarges, tileBorders);
         const auto runStrip = [&](std::size_t stripTaskIndex) noexcept {
             const std::size_t tileIndex = stripTaskIndex / stripsPerTile;
             const std::size_t stripIndex = stripTaskIndex % stripsPerTile;

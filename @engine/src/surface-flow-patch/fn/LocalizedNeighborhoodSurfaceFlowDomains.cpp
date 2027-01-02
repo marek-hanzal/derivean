@@ -1,7 +1,10 @@
-// Cohesive localized neighborhood surface-flow domain coordinator (254 lines): acquires/catches up canonical 3x3
+// Cohesive localized neighborhood surface-flow domain coordinator (259 lines): acquires/catches up canonical 3x3
 // domains, attaches wet Moore neighbors onto dry tiles, and steps synchronized wet domains with exact tidal alignment.
 #include "surface-flow-patch/fn/LocalizedNeighborhoodSurfaceFlowDomains.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 #include "surface-flow-patch/fn/ArchiveSurfaceFlowTileState.hpp"
@@ -163,42 +166,44 @@ simulation::time::SimulationClock resolveSynchronizedSubstepAstronomicalClock(
 
 std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepLocalizedNeighborhoodWetSurfaceFlowDomains(
     PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch,
-    std::span<std::vector<LocalSurfaceFlowPatch*>> wetDomainGroups, std::uint64_t targetSubsteps,
+    const FixedSynchronizedWetDomainGroupList& wetDomainGroups, std::uint64_t targetSubsteps,
     core::WorkQueue* workQueue, const simulation::time::SimulationClock* astronomicalBoundaryClockOverride,
     double astronomicalClockScale) {
-    const std::uint64_t currentSubsteps = wetDomainGroups.front().front()->completedCanonicalSubsteps;
+    const std::uint64_t currentSubsteps = wetDomainGroups.groups[0U].tiles[0U]->completedCanonicalSubsteps;
     if (targetSubsteps <= currentSubsteps) {
         return simulation::surfaceFlow::SurfaceFlowLedger{.availableLiquidDepthMeters =
                                                               activePatch.meanAvailableLiquidDepthMeters};
     }
     const std::uint64_t ticksToRun = targetSubsteps - currentSubsteps;
     const double canonicalDeltaSeconds = static_cast<double>(ticksToRun) * defaultLocalFlowMaximumSubstepSeconds;
-    std::vector<simulation::surfaceFlow::SurfaceFlowLedger> domainLedgers;
-    domainLedgers.reserve(wetDomainGroups.size());
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto domainLedgers = frameArena::makeArenaVector<simulation::surfaceFlow::SurfaceFlowLedger>(
+        scratchArena, wetDomainGroups.groupCount);
     std::uint32_t totalIterations = 0U;
     const std::uint64_t accessStamp = ++store.nextAccessSequence;
-    for (auto& domainGroup : wetDomainGroups) {
+    for (const FixedSynchronizedWetDomainGroup& domainGroup : wetDomainGroups.span()) {
         double effectiveClockScale = astronomicalClockScale;
         const simulation::time::SimulationClock domainStartClock =
             astronomicalBoundaryClockOverride != nullptr
-                ? resolveSynchronizedSubstepAstronomicalClock(domainGroup.front()->lastSimulationClock,
+                ? resolveSynchronizedSubstepAstronomicalClock(domainGroup.tiles[0U]->lastSimulationClock,
                                                               *astronomicalBoundaryClockOverride, canonicalDeltaSeconds,
                                                               astronomicalClockScale, effectiveClockScale)
-                : domainGroup.front()->lastSimulationClock;
-        auto stepped = stepCoupledSurfaceFlowTiles(store, domainGroup, domainStartClock, canonicalDeltaSeconds,
+                : domainGroup.tiles[0U]->lastSimulationClock;
+        auto stepped = stepCoupledSurfaceFlowTiles(store, domainGroup.span(), domainStartClock, canonicalDeltaSeconds,
                                                    workQueue, false, {}, effectiveClockScale);
         if (!stepped) {
             return std::unexpected(std::move(stepped.error()));
         }
         totalIterations += stepped->linearSolverIterations;
         domainLedgers.push_back(*stepped);
-        for (LocalSurfaceFlowPatch* tile : domainGroup) {
+        for (LocalSurfaceFlowPatch* tile : domainGroup.span()) {
             if (const auto iterator = store.tiles.find(tile->tileKey); iterator != store.tiles.end()) {
                 iterator->second.lastAccessSequence = accessStamp;
             }
         }
     }
-    const LocalSurfaceFlowPatch* referenceSteppedTile = wetDomainGroups.front().front();
+    const LocalSurfaceFlowPatch* referenceSteppedTile = wetDomainGroups.groups[0U].tiles[0U];
     if (!activePatch.hasActiveMobileFlow) {
         activePatch.completedCanonicalSubsteps = referenceSteppedTile->completedCanonicalSubsteps;
         activePatch.localElapsedSeconds = referenceSteppedTile->localElapsedSeconds;

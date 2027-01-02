@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
 
@@ -75,15 +78,15 @@ std::expected<void, std::string> applyCommittedDeferredOuterSeamFluxesForSubstep
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
     const CoupledSurfaceFlowDomainLayout& layout, const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
     simulation::surfaceFlow::SurfaceFlowState& coupledState, std::span<double> coupledSkinTemperaturesKelvin,
-    std::uint64_t runningCanonicalSubstep, std::vector<std::uint8_t>& tileConsumedBorderMasksOut,
-    std::vector<double>& tileDeferredBoundaryVolumesOut,
+    std::uint64_t runningCanonicalSubstep, std::span<std::uint8_t> tileConsumedBorderMasksOut,
+    std::span<double> tileDeferredBoundaryVolumesOut,
     std::map<SurfaceFlowSeamApplicationKey, std::uint64_t>* stagedPhysicalApplySubsteps,
-    std::vector<std::uint8_t>* tileReceivedExternalInputOut) {
+    std::span<std::uint8_t> tileReceivedExternalInputOut) {
     const std::size_t tileCount = coupledTiles.size();
-    tileConsumedBorderMasksOut.assign(tileCount, 0U);
-    tileDeferredBoundaryVolumesOut.assign(tileCount, 0.0);
-    if (tileReceivedExternalInputOut != nullptr) {
-        tileReceivedExternalInputOut->assign(tileCount, 0U);
+    std::ranges::fill(tileConsumedBorderMasksOut, static_cast<std::uint8_t>(0U));
+    std::ranges::fill(tileDeferredBoundaryVolumesOut, 0.0);
+    if (!tileReceivedExternalInputOut.empty()) {
+        std::ranges::fill(tileReceivedExternalInputOut, static_cast<std::uint8_t>(0U));
     }
     if (store.deferredOuterSeamKeys.empty() || tileCount == 0U || runningCanonicalSubstep == 0U) {
         return {};
@@ -102,8 +105,10 @@ std::expected<void, std::string> applyCommittedDeferredOuterSeamFluxesForSubstep
     const std::uint32_t side = layout.gridSideCells;
     const double radiusMeters = coupledTiles.front()->planetRadiusMeters;
     const double tileStrideMeters = static_cast<double>(side) * coupledTiles.front()->cellSpacingMeters;
-    std::vector<ValidatedSeamApplication> pendingApplications;
-    std::vector<std::uint8_t> alreadyAppliedBorderMasks(tileCount, 0U);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto pendingApplications = frameArena::makeArenaVector<ValidatedSeamApplication>(scratchArena, 8U);
+    auto alreadyAppliedBorderMasks = frameArena::makeFilledArenaVector<std::uint8_t>(scratchArena, tileCount, 0U);
 
     // Phase 1: Validate all active deferred outer seams, producer coverage, and flux arrays before mutating any state.
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
@@ -176,15 +181,15 @@ std::expected<void, std::string> applyCommittedDeferredOuterSeamFluxesForSubstep
     }
 
     // Phase 2: Commit validated physical fluxes and advance physical application watermarks atomically.
-    std::vector<world::CompensatedSum> tileDeferredVolumeSums(tileCount);
+    auto tileDeferredVolumeSums = frameArena::makeFilledArenaVector<world::CompensatedSum>(scratchArena, tileCount);
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
         tileConsumedBorderMasksOut[tileIndex] |= alreadyAppliedBorderMasks[tileIndex];
     }
     for (const ValidatedSeamApplication& application : pendingApplications) {
         const std::size_t cellOffset = application.tileIndex * layout.cellsPerTile;
         tileConsumedBorderMasksOut[application.tileIndex] |= application.borderBit;
-        if (tileReceivedExternalInputOut != nullptr) {
-            (*tileReceivedExternalInputOut)[application.tileIndex] = 1U;
+        if (!tileReceivedExternalInputOut.empty()) {
+            tileReceivedExternalInputOut[application.tileIndex] = 1U;
         } else {
             coupledTiles[application.tileIndex]->hasExternalPhysicalInput = true;
         }

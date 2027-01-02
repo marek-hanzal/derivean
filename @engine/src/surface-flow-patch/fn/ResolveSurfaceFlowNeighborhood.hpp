@@ -1,6 +1,8 @@
 #pragma once
 
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
+#include "surface-flow-patch/schema/FixedSurfaceFlowTileKeyBuffer.hpp"
+#include "surface-flow-patch/schema/FixedSynchronizedWetDomainGroupList.hpp"
 #include "surface-flow-patch/schema/WorldSurfaceFlowTileKey.hpp"
 
 #include <cstddef>
@@ -21,6 +23,11 @@ struct WetNeighborDomainTarget {
     WorldSurfaceFlowTileKey domainIdentityKey{};
     WorldSurfaceFlowTileKey representativeTileKey{};
 };
+
+// Zero-allocation variant returning the sorted Moore 3 x 3 neighborhood tile keys in a fixed stack buffer.
+[[nodiscard]] FixedSurfaceFlowTileKeyBuffer collectMooreNeighborhoodTileKeysFixed(
+    const WorldSurfaceFlowTileKey& centerKey, double planetRadiusMeters,
+    double tileStrideMeters = defaultLocalFlowWorldTileStrideMeters) noexcept;
 
 // Collects the sorted, deduplicated Moore 3 x 3 neighborhood tile keys (center + 4 cardinal + 4 diagonal)
 // surrounding centerKey, handling cube-face boundary crossings deterministically.
@@ -46,8 +53,8 @@ struct WetNeighborDomainTarget {
     double planetRadiusMeters, std::stop_token cancellation = {});
 
 // Collects all distinct canonical wet-tile groups in store.tiles overlapping activePatch's 3 x 3 Moore
-// neighborhood that share activePatch's canonical substep clock.
-[[nodiscard]] std::vector<std::vector<LocalSurfaceFlowPatch*>> collectSynchronizedNeighborhoodWetDomainGroups(
-    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch);
+// neighborhood that share activePatch's canonical substep clock without heap allocations.
+[[nodiscard]] FixedSynchronizedWetDomainGroupList collectSynchronizedNeighborhoodWetDomainGroups(
+    PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch) noexcept;
 
 } // namespace derivean::engine::surfaceFlowPatch

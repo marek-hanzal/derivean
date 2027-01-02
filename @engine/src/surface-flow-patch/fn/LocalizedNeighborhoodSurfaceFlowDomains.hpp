@@ -1,6 +1,7 @@
 #pragma once
 
 #include "planet-run/schema/Snapshot.hpp"
+#include "surface-flow-patch/schema/FixedSynchronizedWetDomainGroupList.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 #include "surface-flow/schema/SurfaceFlowLedger.hpp"
@@ -45,7 +46,7 @@ acquireAndCatchUpCanonicalSurfaceFlowDomain(
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string>
 stepLocalizedNeighborhoodWetSurfaceFlowDomains(
     PersistentSurfaceFlowStore& store, LocalSurfaceFlowPatch& activePatch,
-    std::span<std::vector<LocalSurfaceFlowPatch*>> wetDomainGroups, std::uint64_t targetSubsteps,
+    const FixedSynchronizedWetDomainGroupList& wetDomainGroups, std::uint64_t targetSubsteps,
     core::WorkQueue* workQueue, const simulation::time::SimulationClock* astronomicalBoundaryClockOverride = nullptr,
     double astronomicalClockScale = 1.0);
 

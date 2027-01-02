@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureAndFoam.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "surface-flow-patch/fn/ComputeSnapshotWaveExposureCache.hpp"
 
@@ -95,7 +98,9 @@ void computeCardinalWaveExposureField(std::uint32_t gridSideCells,
     }
 
     const std::int32_t sideSigned = static_cast<std::int32_t>(gridSideCells);
-    std::vector<float> rayEnergy(cellCount, 0.0f);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto rayEnergy = frameArena::makeFilledArenaVector<float>(scratchArena, cellCount, 0.0f);
     for (const DirectionalSpreadingRay& ray : hasselmannDirectionalRays) {
         const double cosineOffset = std::cos(ray.offsetAngleRadians);
         const double sineOffset = std::sin(ray.offsetAngleRadians);
@@ -149,7 +154,7 @@ void computeCardinalWaveExposureField(std::uint32_t gridSideCells,
 
     // Two wet-only homogeneous Neumann Jacobi diffraction passes produce smooth Sommerfeld penumbras around
     // headlands while strictly blocking zero-flux dry barriers from ever leaking wave energy across solid rock.
-    std::vector<float> diffractionScratch(cellCount, 0.0f);
+    auto diffractionScratch = frameArena::makeFilledArenaVector<float>(scratchArena, cellCount, 0.0f);
     for (std::uint32_t passIndex = 0U; passIndex < neumannDiffractionPassCount; ++passIndex) {
         for (std::uint32_t row = 0U; row < gridSideCells; ++row) {
             const std::size_t rowOffset = static_cast<std::size_t>(row) * gridSideCells;
@@ -177,7 +182,7 @@ void computeCardinalWaveExposureField(std::uint32_t gridSideCells,
                     std::clamp(centerExposure + neumannDiffractionCoefficient * neighborDifferenceSum, 0.0f, 1.0f);
             }
         }
-        exposureOut.swap(diffractionScratch);
+        std::copy_n(diffractionScratch.data(), cellCount, exposureOut.data());
     }
 }
 

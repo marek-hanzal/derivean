@@ -1,7 +1,10 @@
-// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (270 lines): coordinates chart re-anchor reprojection,
+// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (275 lines): coordinates chart re-anchor reprojection,
 // progressive/full ring dirty scheduling, live-flow patching, and GPU span emission.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/EmitDirtyClipmapSpans.hpp"
@@ -147,12 +150,14 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
                                                             explorer, planetRadiusMeters)) {
                 preservedStaggeredReanchor = true;
             } else if (!basisTranslationOnly) {
-                std::vector<GpuColumnContextCell> previousRingSnapshot;
-                std::vector<float> previousUpwardMarginSnapshot;
-                std::vector<float> previousDownwardMarginSnapshot;
-                previousRingSnapshot.reserve(sparseSdfClipmapCellsPerRing);
-                previousUpwardMarginSnapshot.reserve(sparseSdfClipmapCellsPerRing);
-                previousDownwardMarginSnapshot.reserve(sparseSdfClipmapCellsPerRing);
+                engine::frameArena::LinearBumpArena& frameArena = engine::frameArena::acquireCurrentThreadFrameArena();
+                const engine::frameArena::ScopedFrameArenaCheckpoint reprojectCheckpoint{frameArena};
+                auto previousRingSnapshot = engine::frameArena::makeFilledArenaVector<GpuColumnContextCell>(
+                    frameArena, sparseSdfClipmapCellsPerRing);
+                auto previousUpwardMarginSnapshot =
+                    engine::frameArena::makeFilledArenaVector<float>(frameArena, sparseSdfClipmapCellsPerRing);
+                auto previousDownwardMarginSnapshot =
+                    engine::frameArena::makeFilledArenaVector<float>(frameArena, sparseSdfClipmapCellsPerRing);
                 for (std::uint32_t ringIndex = minimumActiveRing + 1U; ringIndex < sparseSdfClipmapRingCount;
                      ++ringIndex) {
                     const auto [targetOriginX, targetOriginZ] = computeRingOrigin(clipmapState.rings[ringIndex]);

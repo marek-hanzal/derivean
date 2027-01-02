@@ -1,5 +1,10 @@
+// Cohesive coupled surface-flow domain stepper (288 lines): orchestrates multi-tile substep scheduling, arena-staged
+// seam flux collection/validation, and H06 atomic commit across permeable connected components.
 #include "surface-flow-patch/fn/StepCoupledSurfaceFlowTiles.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledDomainOperators.hpp"
 #include "surface-flow-patch/fn/AdvanceCoupledDomainThermalSkin.hpp"
 #include "surface-flow-patch/fn/AdvanceSurfaceFlowBreakingFoam.hpp"
@@ -10,6 +15,7 @@
 #include "surface-flow-patch/fn/InterDomainSeamFluxExchange.hpp"
 #include "surface-flow-patch/fn/StepLocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/fn/WorldSurfaceFlowDomain.hpp"
+#include "surface-flow-patch/schema/ArenaStagedSeamFluxBatch.hpp"
 #include "surface-flow/fn/AccumulateSurfaceFlowLedger.hpp"
 #include "surface-flow/fn/EvolveSurfaceFlow.hpp"
 #include "time/fn/SimulationClockOperations.hpp"
@@ -24,6 +30,30 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 namespace {
+
+[[nodiscard]] bool isSinglePermeableConnectedComponent(std::span<LocalSurfaceFlowPatch* const> coupledTiles,
+                                                       frameArena::LinearBumpArena& scratchArena) {
+    const std::size_t tileCount = coupledTiles.size();
+    if (tileCount <= 1U) {
+        return true;
+    }
+    const frameArena::ScopedFrameArenaCheckpoint checkpoint{scratchArena};
+    auto visited = frameArena::makeFilledArenaVector<std::uint8_t>(scratchArena, tileCount, 0U);
+    auto queue = frameArena::makeArenaVector<std::size_t>(scratchArena, tileCount);
+    visited[0U] = 1U;
+    queue.push_back(0U);
+    for (std::size_t cursor = 0U; cursor < queue.size(); ++cursor) {
+        const std::size_t currentIndex = queue[cursor];
+        for (std::size_t candidateIndex = 0U; candidateIndex < tileCount; ++candidateIndex) {
+            if (visited[candidateIndex] == 0U &&
+                tilesSharePermeableWetSeam(*coupledTiles[currentIndex], *coupledTiles[candidateIndex])) {
+                visited[candidateIndex] = 1U;
+                queue.push_back(candidateIndex);
+            }
+        }
+    }
+    return queue.size() == tileCount;
+}
 
 [[nodiscard]] std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepConnectedCoupledDomainTiles(
     PersistentSurfaceFlowStore& store, std::span<LocalSurfaceFlowPatch* const> coupledTiles,
@@ -55,25 +85,36 @@ namespace {
     }
 
     const std::size_t tileCount = coupledTiles.size();
+    const auto substepCountUnsigned = static_cast<std::size_t>(substepCount);
     const bool isCanonicalSubstep = substepSeconds == defaultLocalFlowMaximumSubstepSeconds;
     std::uint64_t runningCanonicalSubstep = coupledTiles.front()->completedCanonicalSubsteps;
     double runningElapsedSeconds = coupledTiles.front()->localElapsedSeconds;
     simulation::time::SimulationClock stepClock = startClock;
 
-    std::vector<simulation::surfaceFlow::SurfaceFlowLedger> domainSubstepLedgers;
-    domainSubstepLedgers.reserve(static_cast<std::size_t>(substepCount));
-    std::vector<std::vector<simulation::surfaceFlow::SurfaceFlowLedger>> perTileSubstepLedgers(tileCount);
-    std::vector<std::vector<SurfaceFlowSeamFluxRecord>> substepSeamRecords(
-        isCanonicalSubstep ? static_cast<std::size_t>(substepCount) : 0U);
-    std::vector<TileVolumeTotals> initialTileTotals;
-    std::vector<TileVolumeTotals> postInjectionTotalsScratch;
-    std::vector<std::uint8_t> tileConsumedDeferredBorderMasks;
-    std::vector<double> tileDeferredBoundaryVolumes;
-    std::vector<std::uint8_t> tileReceivedExternalInputSubstep;
-    std::vector<std::uint8_t> tileReceivedExternalInputCumulative(tileCount, 0U);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto domainSubstepLedgers =
+        frameArena::makeArenaVector<simulation::surfaceFlow::SurfaceFlowLedger>(scratchArena, substepCountUnsigned);
+    auto perTileSubstepLedgersFlat = frameArena::makeFilledArenaVector<simulation::surfaceFlow::SurfaceFlowLedger>(
+        scratchArena, tileCount * substepCountUnsigned);
+    ArenaStagedSeamFluxBatch coupledSeamBatch{scratchArena};
+    ArenaStagedSeamFluxBatch deferredOuterSeamBatch{scratchArena};
+    if (isCanonicalSubstep) {
+        coupledSeamBatch.entries.reserve(substepCountUnsigned * layout.seamBindings.size());
+        coupledSeamBatch.payloadDoubles.reserve(substepCountUnsigned * layout.seamBindings.size() * 4U *
+                                                layout.gridSideCells);
+    }
+    auto initialTileTotals = frameArena::makeFilledArenaVector<TileVolumeTotals>(scratchArena, tileCount);
+    auto postInjectionTotalsScratch = frameArena::makeFilledArenaVector<TileVolumeTotals>(scratchArena, tileCount);
+    auto tileConsumedDeferredBorderMasks = frameArena::makeFilledArenaVector<std::uint8_t>(scratchArena, tileCount, 0U);
+    auto tileDeferredBoundaryVolumes = frameArena::makeFilledArenaVector<double>(scratchArena, tileCount, 0.0);
+    auto tileReceivedExternalInputSubstep =
+        frameArena::makeFilledArenaVector<std::uint8_t>(scratchArena, tileCount, 0U);
+    auto tileReceivedExternalInputCumulative =
+        frameArena::makeFilledArenaVector<std::uint8_t>(scratchArena, tileCount, 0U);
     std::map<SurfaceFlowSeamApplicationKey, std::uint64_t> stagedPhysicalApplySubsteps;
-    std::vector<std::pair<WorldSurfaceFlowSeamKey, SurfaceFlowSeamFluxRecord>> pendingDeferredOuterRecords;
-    std::vector<simulation::surfaceFlow::SurfaceFlowLedger> currentTileLedgers;
+    auto currentTileLedgers =
+        frameArena::makeFilledArenaVector<simulation::surfaceFlow::SurfaceFlowLedger>(scratchArena, tileCount);
 
     const double safeAstronomicalClockScale =
         (std::isfinite(astronomicalClockScale) && astronomicalClockScale > 0.0) ? astronomicalClockScale : 1.0;
@@ -96,7 +137,7 @@ namespace {
             if (auto appliedDeferred = applyCommittedDeferredOuterSeamFluxesForSubstep(
                     store, coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, runningCanonicalSubstep,
                     tileConsumedDeferredBorderMasks, tileDeferredBoundaryVolumes, &stagedPhysicalApplySubsteps,
-                    &tileReceivedExternalInputSubstep);
+                    tileReceivedExternalInputSubstep);
                 !appliedDeferred) {
                 return std::unexpected(std::move(appliedDeferred.error()));
             }
@@ -104,8 +145,8 @@ namespace {
                 tileReceivedExternalInputCumulative[tileIndex] |= tileReceivedExternalInputSubstep[tileIndex];
             }
         } else {
-            tileConsumedDeferredBorderMasks.assign(tileCount, 0U);
-            tileDeferredBoundaryVolumes.assign(tileCount, 0.0);
+            std::ranges::fill(tileConsumedDeferredBorderMasks, static_cast<std::uint8_t>(0U));
+            std::ranges::fill(tileDeferredBoundaryVolumes, 0.0);
         }
         const bool anyConsumedDeferredBorder =
             std::ranges::any_of(tileConsumedDeferredBorderMasks, [](std::uint8_t mask) noexcept {
@@ -126,13 +167,12 @@ namespace {
             return std::unexpected(std::move(hydrodynamicLedger.error()));
         }
 
-        std::vector<SurfaceFlowSeamFluxRecord>* recordTarget =
-            isCanonicalSubstep ? &substepSeamRecords[static_cast<std::size_t>(substep)] : nullptr;
         advanceCoupledDomainRadiativeSkinAndLedgers(
             coupledTiles, layout, graph, coupledState, coupledSkinTemperatures, store.coupledThermalSkinSnapshot,
             initialTileTotals, tileDeferredBoundaryVolumes, store.sharedWorkspace, substepSeconds,
             runningElapsedSeconds, runningCanonicalSubstep, useCoupledRadiativeSkin,
-            hydrodynamicLedger->linearSolverIterations, workQueue, currentTileLedgers, recordTarget);
+            hydrodynamicLedger->linearSolverIterations, workQueue, currentTileLedgers,
+            isCanonicalSubstep ? &coupledSeamBatch : nullptr);
         if (coupledTiles.front()->fluidKind == surfaceExplorer::SurfaceFlowFluidKind::Water) {
             advanceCoupledDomainBreakingFoam(coupledTiles, layout, coupledState, substepSeconds,
                                              store.coupledBreakingFoamBuffer, store.coupledBreakingFoamScratchBuffer,
@@ -142,11 +182,12 @@ namespace {
             collectOutgoingDeferredOuterSeamFluxesForSubstep(store, coupledTiles, layout,
                                                              store.coupledThermalSkinSnapshot, store.sharedWorkspace,
                                                              tileConsumedDeferredBorderMasks, runningCanonicalSubstep,
-                                                             useCoupledRadiativeSkin, pendingDeferredOuterRecords);
+                                                             useCoupledRadiativeSkin, deferredOuterSeamBatch);
         }
 
+        const auto substepIndex = static_cast<std::size_t>(substep);
         for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
-            perTileSubstepLedgers[tileIndex].push_back(currentTileLedgers[tileIndex]);
+            perTileSubstepLedgersFlat[tileIndex * substepCountUnsigned + substepIndex] = currentTileLedgers[tileIndex];
         }
         domainSubstepLedgers.push_back(
             aggregateSpatialTileLedgers(currentTileLedgers, hydrodynamicLedger->linearSolverIterations));
@@ -163,26 +204,20 @@ namespace {
                         baseConfiguration.volumeConservationRelativeTolerance));
     }
 
-    // Validate and stage ALL coupled seam-history and deferred outer-seam appends BEFORE mutating any tile,
+    // Validate ALL coupled seam-history and deferred outer-seam appends BEFORE mutating any tile,
     // completedCanonicalSubsteps, physical apply watermark, or seam discharge (H06 atomic validate-before-mutate).
-    StagedSeamFluxHistoryBatch stagedSeamHistories;
-    if (auto stagedCoupled = stageCoupledSeamFluxRecords(store, layout, substepSeamRecords, stagedSeamHistories);
-        !stagedCoupled) {
-        return std::unexpected(std::move(stagedCoupled.error()));
+    if (auto validated = validateArenaStagedSeamFluxBatches(store, coupledSeamBatch, deferredOuterSeamBatch);
+        !validated) {
+        return std::unexpected(std::move(validated.error()));
     }
-    if (auto stagedOuter = stageDeferredOuterSeamFluxRecords(store, pendingDeferredOuterRecords, stagedSeamHistories);
-        !stagedOuter) {
-        return std::unexpected(std::move(stagedOuter.error()));
-    }
-
     if (cancellation.stop_requested()) {
         return std::unexpected("Surface-flow domain catch-up cancelled");
     }
 
     commitCoupledSurfaceFlowStepToStore(store, coupledTiles, layout, runningCanonicalSubstep, runningElapsedSeconds,
-                                        stepClock, tileReceivedExternalInputCumulative, perTileSubstepLedgers,
-                                        stagedPhysicalApplySubsteps, stagedSeamHistories, pendingDeferredOuterRecords,
-                                        workQueue);
+                                        stepClock, tileReceivedExternalInputCumulative, perTileSubstepLedgersFlat,
+                                        substepCountUnsigned, stagedPhysicalApplySubsteps, coupledSeamBatch,
+                                        deferredOuterSeamBatch, workQueue);
     return aggregatedDomainLedger;
 }
 
@@ -210,14 +245,23 @@ std::expected<simulation::surfaceFlow::SurfaceFlowLedger, std::string> stepCoupl
                                          &store.sharedWorkspace, workQueue, &store.sharedRollbackState, 0U, false,
                                          cancellation, astronomicalClockScale);
     }
-    const auto components = partitionPermeableConnectedComponents(coupledTiles);
-    if (components.size() == 1U) {
-        return stepConnectedCoupledDomainTiles(store, components.front(), canonicalStartClock, deltaSeconds, workQueue,
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    if (isSinglePermeableConnectedComponent(coupledTiles, scratchArena)) {
+        const frameArena::ScopedFrameArenaCheckpoint sortCheckpoint{scratchArena};
+        auto sortedTiles = frameArena::makeArenaVector<LocalSurfaceFlowPatch*>(scratchArena, coupledTiles.size());
+        sortedTiles.assign(coupledTiles.begin(), coupledTiles.end());
+        std::ranges::sort(sortedTiles,
+                          [](const LocalSurfaceFlowPatch* first, const LocalSurfaceFlowPatch* second) noexcept {
+                              return first->tileKey < second->tileKey;
+                          });
+        return stepConnectedCoupledDomainTiles(store, sortedTiles, canonicalStartClock, deltaSeconds, workQueue,
                                                cancellation, astronomicalClockScale);
     }
+    const auto components = partitionPermeableConnectedComponents(coupledTiles);
     store.coupledStateBufferResident = false;
-    std::vector<simulation::surfaceFlow::SurfaceFlowLedger> componentLedgers;
-    componentLedgers.reserve(components.size());
+    const frameArena::ScopedFrameArenaCheckpoint ledgerCheckpoint{scratchArena};
+    auto componentLedgers =
+        frameArena::makeArenaVector<simulation::surfaceFlow::SurfaceFlowLedger>(scratchArena, components.size());
     std::uint32_t totalIterations = 0U;
     for (const auto& component : components) {
         if (cancellation.stop_requested()) {

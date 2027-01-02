@@ -1,5 +1,8 @@
 #include "surface-flow-patch/fn/CoupledDomainSeamAndLedgerReduction.hpp"
 
+#include "frame-arena/fn/ArenaScratchContainers.hpp"
+#include "frame-arena/service/ScopedFrameArenaCheckpoint.hpp"
+#include "frame-arena/service/ThreadLocalFrameArena.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 
 #include <algorithm>
@@ -8,34 +11,43 @@
 
 namespace derivean::engine::surfaceFlowPatch {
 
+void reserveSeamFluxBatchForCoupledLayout(const CoupledSurfaceFlowDomainLayout& layout,
+                                          ArenaStagedSeamFluxBatch* seamFluxBatchOut) {
+    if (seamFluxBatchOut == nullptr || layout.seamBindings.empty()) {
+        return;
+    }
+    std::size_t totalSeamSlots = 0U;
+    for (const auto& binding : layout.seamBindings) {
+        totalSeamSlots += binding.edgeCount;
+    }
+    seamFluxBatchOut->reserveAdditionalCapacity(layout.seamBindings.size(), 4U * totalSeamSlots);
+}
+
 void collectCoupledDomainSeamFluxRecords(
     const CoupledSurfaceFlowDomainLayout& layout, const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
     const simulation::surfaceFlow::SurfaceFlowState& coupledState, const PreStepThermalSkinSnapshot& preStepSnapshot,
     const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace, std::size_t tileCount,
-    std::uint64_t canonicalSubstepIndex, bool useCoupledRadiativeSkin, std::vector<double>& tileSeamBoundaryVolumesOut,
-    std::vector<double>& tileSeamMaximumDischargesOut, std::vector<SurfaceFlowSeamFluxRecord>* seamRecordsOut) {
-    std::vector<world::CompensatedSum> tileSeamBoundaryFluxes(tileCount);
-    tileSeamMaximumDischargesOut.assign(tileCount, 0.0);
-    if (seamRecordsOut != nullptr) {
-        seamRecordsOut->resize(layout.seamBindings.size());
-    }
-    for (std::size_t bindingIndex = 0U; bindingIndex < layout.seamBindings.size(); ++bindingIndex) {
-        const auto& binding = layout.seamBindings[bindingIndex];
-        SurfaceFlowSeamFluxRecord* record = seamRecordsOut != nullptr ? &(*seamRecordsOut)[bindingIndex] : nullptr;
-        if (record != nullptr) {
-            record->canonicalSubstepIndex = canonicalSubstepIndex;
-            record->edgeSlotCount = static_cast<std::uint32_t>(binding.edgeCount);
-            record->isExplicitZero = true;
-            record->edgeVolumeFluxesCubicMeters.clear();
-            record->edgeMassFluxesKilograms.clear();
-            record->edgeBulkEnthalpyFluxesJoules.clear();
-            record->edgeSkinEnthalpyFluxesJoules.clear();
+    std::uint64_t canonicalSubstepIndex, bool useCoupledRadiativeSkin, std::span<double> tileSeamBoundaryVolumesOut,
+    std::span<double> tileSeamMaximumDischargesOut, ArenaStagedSeamFluxBatch* seamFluxBatchOut) {
+    reserveSeamFluxBatchForCoupledLayout(layout, seamFluxBatchOut);
+    frameArena::LinearBumpArena& scratchArena = frameArena::acquireCurrentThreadScratchArena();
+    const frameArena::ScopedFrameArenaCheckpoint scratchCheckpoint{scratchArena};
+    auto tileSeamBoundaryFluxes = frameArena::makeFilledArenaVector<world::CompensatedSum>(scratchArena, tileCount);
+    std::ranges::fill(tileSeamMaximumDischargesOut, 0.0);
+
+    for (const auto& binding : layout.seamBindings) {
+        ArenaStagedSeamFluxEntry stagedEntry{};
+        if (seamFluxBatchOut != nullptr) {
+            stagedEntry.seamKey = binding.descriptor.seamKey;
+            stagedEntry.canonicalSubstepIndex = canonicalSubstepIndex;
+            stagedEntry.edgeSlotCount = static_cast<std::uint32_t>(binding.edgeCount);
+            stagedEntry.isExplicitZero = true;
         }
 
         for (std::size_t slot = 0U; slot < binding.edgeCount; ++slot) {
             const std::size_t edgeIndex = binding.edgeOffset + slot;
             const double volumeFlux = workspace.edgeVolumeFluxesCubicMeters[edgeIndex];
-            if (record != nullptr) {
+            if (seamFluxBatchOut != nullptr) {
                 const auto& edge = coupledGraph.edges[edgeIndex];
                 const std::uint32_t donor = volumeFlux >= 0.0 ? edge.firstCellIndex : edge.secondCellIndex;
                 const double directionSign = volumeFlux >= 0.0 ? 1.0 : -1.0;
@@ -47,17 +59,17 @@ void collectCoupledDomainSeamFluxRecords(
                         ? preStepSnapshot.edgeTransferredSkinEnergiesJoules[edgeIndex]
                         : 0.0;
                 if (volumeFlux != 0.0 || massFlux != 0.0 || bulkEnthalpyFlux != 0.0 || skinEnthalpyFlux != 0.0) {
-                    if (record->isExplicitZero) {
-                        record->isExplicitZero = false;
-                        record->edgeVolumeFluxesCubicMeters.assign(binding.edgeCount, 0.0);
-                        record->edgeMassFluxesKilograms.assign(binding.edgeCount, 0.0);
-                        record->edgeBulkEnthalpyFluxesJoules.assign(binding.edgeCount, 0.0);
-                        record->edgeSkinEnthalpyFluxesJoules.assign(binding.edgeCount, 0.0);
+                    if (stagedEntry.isExplicitZero) {
+                        stagedEntry.isExplicitZero = false;
+                        stagedEntry.payloadDoubleOffset = seamFluxBatchOut->payloadDoubles.size();
+                        seamFluxBatchOut->payloadDoubles.resize(
+                            stagedEntry.payloadDoubleOffset + 4U * binding.edgeCount, 0.0);
                     }
-                    record->edgeVolumeFluxesCubicMeters[slot] = volumeFlux;
-                    record->edgeMassFluxesKilograms[slot] = massFlux;
-                    record->edgeBulkEnthalpyFluxesJoules[slot] = bulkEnthalpyFlux;
-                    record->edgeSkinEnthalpyFluxesJoules[slot] = skinEnthalpyFlux;
+                    double* payloadBase = seamFluxBatchOut->payloadDoubles.data() + stagedEntry.payloadDoubleOffset;
+                    payloadBase[slot] = volumeFlux;
+                    payloadBase[binding.edgeCount + slot] = massFlux;
+                    payloadBase[2U * binding.edgeCount + slot] = bulkEnthalpyFlux;
+                    payloadBase[3U * binding.edgeCount + slot] = skinEnthalpyFlux;
                 }
             }
 
@@ -70,9 +82,11 @@ void collectCoupledDomainSeamFluxRecords(
             tileSeamMaximumDischargesOut[binding.secondTileIndex] =
                 std::max(tileSeamMaximumDischargesOut[binding.secondTileIndex], dischargeMagnitude);
         }
+        if (seamFluxBatchOut != nullptr) {
+            seamFluxBatchOut->entries.push_back(stagedEntry);
+        }
     }
 
-    tileSeamBoundaryVolumesOut.resize(tileCount);
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
         tileSeamBoundaryVolumesOut[tileIndex] = world::combined(tileSeamBoundaryFluxes[tileIndex]);
     }
@@ -84,9 +98,8 @@ void reduceCoupledDomainTileLedgers(
     std::span<const double> tileDeferredBoundaryVolumesCubicMeters,
     std::span<const double> tileSeamBoundaryVolumesCubicMeters, std::span<const double> tileSeamMaximumDischarges,
     std::span<const StripThermalLedgerAccumulators> stripAccumulators, std::size_t stripsPerTile,
-    std::uint32_t linearSolverIterations, std::vector<simulation::surfaceFlow::SurfaceFlowLedger>& tileLedgersOut) {
-    const std::size_t tileCount = coupledTiles.size();
-    tileLedgersOut.resize(tileCount);
+    std::uint32_t linearSolverIterations, std::span<simulation::surfaceFlow::SurfaceFlowLedger> tileLedgersOut) {
+    const std::size_t tileCount = std::min(coupledTiles.size(), tileLedgersOut.size());
     for (std::size_t tileIndex = 0U; tileIndex < tileCount; ++tileIndex) {
         const auto& tile = *coupledTiles[tileIndex];
         const std::size_t edgeOffset = tileIndex * layout.internalEdgesPerTile;

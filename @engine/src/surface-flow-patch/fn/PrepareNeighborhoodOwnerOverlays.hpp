@@ -6,7 +6,7 @@
 #include "surface-relief/schema/SurfaceFlowFluidKind.hpp"
 
 #include <cstddef>
-#include <vector>
+#include <span>
 
 namespace derivean::core {
 class WorkQueue;
@@ -21,7 +21,7 @@ struct PreparedNeighborhoodOwnerOverlays {
     bool anyOwnerInitializedWithAmbientWaves = false;
     const LocalSurfaceFlowPatch* referenceWetPatch = nullptr;
     const ArchivedSurfaceFlowTileState* referenceArchivedOwner = nullptr;
-    std::vector<std::size_t> ownerOverlayOffsets;
+    std::span<const std::size_t> ownerOverlayOffsets{};
 };
 
 // Resolves all synchronized hot and archived neighbor tiles covering activePatch's neighborhood gather table,

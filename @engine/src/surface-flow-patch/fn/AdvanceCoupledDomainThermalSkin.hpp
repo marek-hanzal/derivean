@@ -1,6 +1,7 @@
 #pragma once
 
 #include "history/schema/HistoryConsumerCursor.hpp"
+#include "surface-flow-patch/schema/ArenaStagedSeamFluxBatch.hpp"
 #include "surface-flow-patch/schema/CoupledSurfaceFlowDomainLayout.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-flow-patch/schema/PreStepThermalSkinSnapshot.hpp"
@@ -47,12 +48,12 @@ void captureCoupledDomainThermalSkinSnapshot(const simulation::surfaceFlow::Surf
                                              const CoupledSurfaceFlowDomainLayout& layout,
                                              const simulation::surfaceFlow::SurfaceFlowConfiguration& configuration,
                                              PreStepThermalSkinSnapshot& snapshotOut,
-                                             std::vector<TileVolumeTotals>& initialTileTotalsOut,
+                                             std::span<TileVolumeTotals> initialTileTotalsOut,
                                              core::WorkQueue* workQueue = nullptr);
 
 // Conservatively advects radiative skin anomalies across all coupled internal and seam edges, advances the
 // coupled two-layer thermal/phase balance per cell, partitions exact per-tile SurfaceFlowLedgers (with exact
-// +-Q seam volume cancellation), and optionally extracts exact per-seam SurfaceFlowSeamFluxRecords.
+// +-Q seam volume cancellation), and optionally appends exact per-seam flux entries into an arena-staged batch.
 void advanceCoupledDomainRadiativeSkinAndLedgers(
     std::span<LocalSurfaceFlowPatch* const> coupledTiles, const CoupledSurfaceFlowDomainLayout& layout,
     const simulation::surfaceFlow::SurfaceFlowGraph& coupledGraph,
@@ -61,8 +62,8 @@ void advanceCoupledDomainRadiativeSkinAndLedgers(
     std::span<const double> tileDeferredBoundaryVolumesCubicMeters,
     const simulation::surfaceFlow::SurfaceFlowWorkspace& workspace, double substepSeconds, double runningElapsedSeconds,
     std::uint64_t canonicalSubstepIndex, bool useCoupledRadiativeSkin, std::uint32_t linearSolverIterations,
-    core::WorkQueue* workQueue, std::vector<simulation::surfaceFlow::SurfaceFlowLedger>& tileLedgersOut,
-    std::vector<SurfaceFlowSeamFluxRecord>* seamRecordsOut);
+    core::WorkQueue* workQueue, std::span<simulation::surfaceFlow::SurfaceFlowLedger> tileLedgersOut,
+    ArenaStagedSeamFluxBatch* seamFluxBatchOut);
 
 // Replays a recorded per-tick seam flux history with exact opposite sign (+Q for secondTile, -Q for firstTile)
 // onto a deferred neighbor tile, conserving volume, mass, bulk enthalpy, and radiative skin enthalpy.

@@ -125,6 +125,7 @@ SeamFluxHistoryPage& SurfaceFlowSeamFluxHistory::ensureWritableTailPage() {
     if (!activeTailPage_) {
         activeTailPage_ = std::make_unique<SeamFluxHistoryPage>();
         activeTailPage_->pageIdentity = allocateSeamFluxPageIdentity();
+        activeTailPage_->entries.reserve(surfaceFlowSeamHistoryRecordsPerPage);
     }
     return *activeTailPage_;
 }

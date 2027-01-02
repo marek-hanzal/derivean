@@ -57,9 +57,9 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
                                    std::int32_t targetOriginX, std::int32_t targetOriginZ,
                                    const PreviousChartFrameBasis& previousBasis,
                                    const engine::surfaceExplorer::SurfaceExplorer& explorer, double planetRadiusMeters,
-                                   std::vector<GpuColumnContextCell>& previousRingSnapshot,
-                                   std::vector<float>& previousUpwardMarginSnapshot,
-                                   std::vector<float>& previousDownwardMarginSnapshot,
+                                   std::span<GpuColumnContextCell> previousRingSnapshot,
+                                   std::span<float> previousUpwardMarginSnapshot,
+                                   std::span<float> previousDownwardMarginSnapshot,
                                    std::vector<DirtyClipmapBufferSpan>& dirtySpansOut) {
     ToroidalClipmapRingState& ring = clipmapState.rings[ringIndex];
     const std::uint32_t side = ring.gridSide;
@@ -67,13 +67,11 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
     const std::uint32_t ringCellCount = side * side;
     const std::uint32_t ringBase = ring.bufferBaseCellOffset;
     const auto baseOffset = static_cast<std::ptrdiff_t>(ringBase);
-    const auto countOffset = static_cast<std::ptrdiff_t>(ringCellCount);
-    previousRingSnapshot.assign(clipmapState.cpuCells.begin() + baseOffset,
-                                clipmapState.cpuCells.begin() + baseOffset + countOffset);
-    previousUpwardMarginSnapshot.assign(clipmapState.cpuUpwardMarginsMeters.begin() + baseOffset,
-                                        clipmapState.cpuUpwardMarginsMeters.begin() + baseOffset + countOffset);
-    previousDownwardMarginSnapshot.assign(clipmapState.cpuDownwardMarginsMeters.begin() + baseOffset,
-                                          clipmapState.cpuDownwardMarginsMeters.begin() + baseOffset + countOffset);
+    std::copy_n(clipmapState.cpuCells.begin() + baseOffset, ringCellCount, previousRingSnapshot.begin());
+    std::copy_n(clipmapState.cpuUpwardMarginsMeters.begin() + baseOffset, ringCellCount,
+                previousUpwardMarginSnapshot.begin());
+    std::copy_n(clipmapState.cpuDownwardMarginsMeters.begin() + baseOffset, ringCellCount,
+                previousDownwardMarginSnapshot.begin());
 
     const std::int32_t previousOriginX = ring.originCellX;
     const std::int32_t previousOriginZ = ring.originCellZ;

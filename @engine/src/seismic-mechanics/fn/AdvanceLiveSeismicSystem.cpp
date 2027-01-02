@@ -33,12 +33,37 @@ LiveSeismicStepOutcome advanceLiveSeismicSystem(LiveSeismicSystem& system,
     const bool wasWarmBefore = anyLiveSeismicFissureVisiblyIncandescent(system.seismicLedger.get(), previousTimestamp);
     const glm::dvec3 observerDirection = surfaceExplorer::surfaceGroundDirection(explorer, system.planetRadiusMeters);
 
-    detail::SeismicStepRollbackSnapshot rollbackSnapshot = detail::captureSeismicStepRollbackSnapshot(system);
-    detail::SeismicHistoryBatchContext batchContext{};
-
     const auto generatedEvents =
         generateTectonicSeismicEventsInInterval(system.planetSeed, previousTimestamp, targetTimestamp, snapshot,
                                                 &relief, observerDirection, system.planetRadiusMeters);
+    if (generatedEvents.empty() && system.activeWaves.empty() && system.rockfallBoulders.empty() &&
+        system.activePlumes.empty()) {
+        system.currentTimestamp = targetTimestamp;
+        system.latestObserverGroundMotion = {};
+        const std::int64_t nextThermalBucket = liveSurfaceTime::computeLiveSurfaceThermalBucketIndex(
+            system.currentTimestamp, fissureThermalCoolingBucketSeconds);
+        const LiveSeismicLedger* activeLedger = system.seismicLedger.get();
+        const bool isWarmNow = anyLiveSeismicFissureVisiblyIncandescent(activeLedger, system.currentTimestamp);
+        const bool cooledBelow = wasWarmBefore && !isWarmNow;
+        if (isWarmNow || cooledBelow) {
+            std::shared_ptr<LiveSeismicLedger> mutableLedger;
+            auto& ledger = detail::ensureMutableSeismicLedger(system, mutableLedger);
+            ledger.currentTimestamp = system.currentTimestamp;
+            if ((isWarmNow && nextThermalBucket > previousThermalBucket) || cooledBelow) {
+                ++ledger.thermalBucketRevision;
+                outcome.thermalCoolingBucketChanged = true;
+            }
+            system.seismicLedger = std::move(mutableLedger);
+            if (outcome.thermalCoolingBucketChanged) {
+                ++system.visualRevision;
+            }
+        }
+        return outcome;
+    }
+
+    detail::SeismicStepRollbackSnapshot rollbackSnapshot = detail::captureSeismicStepRollbackSnapshot(system);
+    detail::SeismicHistoryBatchContext batchContext{};
+
     for (SeismicWaveEvent wave : generatedEvents) {
         if (batchContext.failed) {
             break;
