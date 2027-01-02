@@ -11,7 +11,7 @@
 // Returns float4(score, downslopeUnitEast, downslopeUnitSouth, localSlopeMagnitude).
 float4 evaluateLandslideCandidateScore(Sampler2D elevationTexture, Sampler2D materialTexture, int2 candidateTexel,
                                        uint gridDimension, float cellSpacingMeters, float slopeThresholdTangent,
-                                       uint triggerSeed) {
+                                       float minimumFailureElevationMeters, int2 hashSeedCoordinate, uint triggerSeed) {
     const float centerElevation = sampleGridTexelNearest(elevationTexture, candidateTexel, gridDimension).x;
     const float eastElevation = sampleGridTexelNearest(elevationTexture, candidateTexel + int2(3, 0), gridDimension).x;
     const float westElevation = sampleGridTexelNearest(elevationTexture, candidateTexel + int2(-3, 0), gridDimension).x;
@@ -21,7 +21,7 @@ float4 evaluateLandslideCandidateScore(Sampler2D elevationTexture, Sampler2D mat
     const float2 gradientEastSouth =
         float2(eastElevation - westElevation, southElevation - northElevation) / max(6.0 * cellSpacingMeters, 1.0);
     const float localSlopeMagnitude = length(gradientEastSouth);
-    if (localSlopeMagnitude < slopeThresholdTangent * 0.58 || centerElevation < 180.0) {
+    if (localSlopeMagnitude < slopeThresholdTangent * 0.58 || centerElevation < minimumFailureElevationMeters) {
         return float4(0.0, 0.0, 1.0, localSlopeMagnitude);
     }
     const float2 downslopeUnit = -gradientEastSouth / max(localSlopeMagnitude, 1.0e-4);
@@ -33,7 +33,7 @@ float4 evaluateLandslideCandidateScore(Sampler2D elevationTexture, Sampler2D mat
     }
 
     const float bedrockHardness = sampleGridTexelNearest(materialTexture, candidateTexel, gridDimension).x;
-    const float seedBias = 0.85 + 0.30 * hashLatticeCellUnit(candidateTexel, triggerSeed ^ 0x5A7Du);
+    const float seedBias = 0.85 + 0.30 * hashLatticeCellUnit(hashSeedCoordinate, triggerSeed ^ 0x5A7Du);
     const float slopeExcess = max(localSlopeMagnitude - slopeThresholdTangent * 0.50, 0.0);
     const float susceptibilityScore =
         (slopeExcess * 2.8 + smoothstep(68.0, 260.0, reliefDropMeters) * 1.45) * (1.22 - 0.48 * bedrockHardness) *
@@ -67,7 +67,8 @@ float evaluateArcuateHeadscarpCarveMeters(float2 domainHorizontalMeters, float2 
 
     const float headscarpWall = smoothstep(crownAlongMeters - 58.0, crownAlongMeters + 92.0, alongDownslope);
     const float chuteExitFade = 1.0 - smoothstep(chuteEndMeters - 220.0, chuteEndMeters + 150.0, alongDownslope);
-    const float lateralBowl = pow(1.0 - smoothstep(0.20, 1.02, abs(normalizedAcross)), 0.68);
+    const float lateralBowl =
+        evaluateSafeMesoNonNegativePower(1.0 - smoothstep(0.20, 1.02, abs(normalizedAcross)), 0.68);
     const float slumpProgress =
         saturate((alongDownslope - crownAlongMeters) / max(chuteEndMeters - crownAlongMeters, 60.0));
     const float rotationalStep =

@@ -1,5 +1,5 @@
-// Cellular flow/debris commit helpers and sector nucleation candidate scoring helper for MesoExtendedOperators.comp.slang.
-// Strictly physical-geometric mechanisms, zero named geological entities, zero abbreviations, strictly <= 250 lines.
+// Cohesive cellular flow/debris commit and world-locked planetary landslide nucleation owner for
+// MesoExtendedOperators.comp.slang (263 lines; strictly physical-geometric mechanisms, zero abbreviations).
 #pragma once
 
 #include "meso-evolution/MesoExtendedOperatorStages.slang"
@@ -26,7 +26,8 @@ float evaluateCellularFlowWeight(uint directionIndex, float headDropMeters, floa
     if (excessDropOut <= 1.0e-4) {
         return 0.0;
     }
-    return extendedContourWeights[directionIndex] * pow(max(excessDropOut / neighborDistanceMeters, 1.0e-5), 1.55);
+    return extendedContourWeights[directionIndex] *
+           evaluateSafeMesoNonNegativePower(max(excessDropOut / neighborDistanceMeters, 1.0e-5), 1.55);
 }
 
 void executeKarstModeAndCommit(uint2 pixelCoordinate, float2 domainHorizontalMeters, float centerElevation,
@@ -72,10 +73,13 @@ void commitCellularEffusiveStep(WTexture2D<float> destinationElevationTexture,
     float injectedDepth = 0.0;
     float unusedRampart = 0.0;
     evaluateFissureSourceInjection(domainHorizontalMeters, uniforms, injectedDepth, unusedRampart);
-    const float nextMobileDepth = max(remainingDepth + incomingDepth, 0.0) * edgeBorderFade +
-                                  injectedDepth * operatorWeight * edgeBorderFade;
+    const float fadedRemainingDepth = max(remainingDepth, 0.0) * edgeBorderFade;
+    const float fadedIncomingDepth = max(incomingDepth, 0.0) * edgeBorderFade;
+    const float effectiveInjectedDepth = max(injectedDepth, 0.0) * operatorWeight * edgeBorderFade;
+    const float nextMobileDepth = fadedRemainingDepth + fadedIncomingDepth + effectiveInjectedDepth;
     const float advectedTemperature =
-        (remainingDepth * centerTemperature + incomingHeat + injectedDepth) / max(nextMobileDepth, 1.0e-4);
+        (fadedRemainingDepth * centerTemperature + incomingHeat * edgeBorderFade + effectiveInjectedDepth) /
+        max(nextMobileDepth, 1.0e-4);
     // Thick central effusive streams stay hot and mobile down 3..4.5 km valleys; thin margins cool faster into levees!
     const float coolingStep =
         uniforms.effusiveRheologyAndCooling.z * (0.08 + 0.95 / (1.0 + nextMobileDepth * 0.65));
@@ -165,6 +169,87 @@ void evaluateLandslideSectorExcavation(uint2 pixelCoordinate, uint gridDimension
         if (carvedMeters > totalExcavatedMeters) {
             totalExcavatedMeters = carvedMeters;
             selectedRunoutDirection = downslopeUnit;
+        }
+    }
+    const float clampedCarvedMeters =
+        min(totalExcavatedMeters * operatorWeight * edgeBorderFade, max(centerElevation - 24.0, 0.0));
+    destinationElevationTexture.Store(pixelCoordinate, max(centerElevation - clampedCarvedMeters, 16.0));
+    destinationSurfaceMaterialTexture.Store(pixelCoordinate, centerMaterial);
+    destinationExtendedStateTexture.Store(pixelCoordinate, centerExtended);
+    destinationTransientFlowTexture.Store(
+        pixelCoordinate,
+        float4(clampedCarvedMeters, clampedCarvedMeters, selectedRunoutDirection.x, selectedRunoutDirection.y));
+}
+
+// World-locked planetary landslide nucleation over a 2,800 m coarse cell lattice so adjacent 10 km tiles sharing a
+// 2,048 m overlap halo trigger identical arcuate headscarps without tile-local sector discontinuities.
+void evaluatePlanetaryWorldLockedLandslideExcavation(
+    Sampler2D sourceElevationTexture, Sampler2D sourceSurfaceMaterialTexture, uint2 pixelCoordinate, uint gridDimension,
+    float centerElevation, float4 centerMaterial, float4 centerExtended, MesoExtendedOperatorUniforms uniforms,
+    WTexture2D<float> destinationElevationTexture, WTexture2D<float4> destinationSurfaceMaterialTexture,
+    WTexture2D<float4> destinationExtendedStateTexture, WTexture2D<float4> destinationTransientFlowTexture) {
+    const float cellSpacingMeters = uniforms.cellSpacingDomainWeightAndFlags.x;
+    const float domainSpanMeters = uniforms.cellSpacingDomainWeightAndFlags.y;
+    const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
+    const float slopeThresholdTangent = uniforms.landslideThresholdsAndRunout.x;
+    const float headscarpDropMeters = uniforms.landslideThresholdsAndRunout.y;
+    const float minimumFailureElevationMeters = uniforms.worldOriginAndPlanetaryFlags.w + 180.0;
+    const uint triggerSeed = uniforms.passModeDimensionIterationAndSeed.w ^ uniforms.landslideSeedAndCounts.x;
+    const float2 worldOrigin = uniforms.worldOriginAndPlanetaryFlags.xy;
+    const float2 domainHorizontalMeters =
+        texelCoordinateToWorldHorizontal(pixelCoordinate, gridDimension, domainSpanMeters, worldOrigin);
+    const float edgeBorderFade = computeGridEdgeFade(pixelCoordinate, gridDimension, 0.46, 0.495);
+
+    static const float landslideWorldCellSpanMeters = 2800.0;
+    const int2 baseWorldCell = int2(floor(domainHorizontalMeters / landslideWorldCellSpanMeters));
+    const float headscarpExtentScale = clamp(headscarpDropMeters / 168.0, 0.56, 1.18);
+    const float scarLengthMeters = 1080.0 * headscarpExtentScale;
+    const float scarHalfWidthMeters = 600.0 * headscarpExtentScale;
+    const float maximumGridIndex = max(float(gridDimension - 1u), 1.0);
+    // Keep candidate margin minimal (2 texels; sampleGridTexelNearest clamps safely) so adjacent 10 km tiles sharing
+    // a 2,048 m overlap halo evaluate identical world-locked landslide sites right across tile borders.
+    const int borderMarginTexels = 2;
+    const int maximumValidTexel = int(gridDimension) - 1 - borderMarginTexels;
+
+    float totalExcavatedMeters = 0.0;
+    float2 selectedRunoutDirection = float2(0.0, 0.0);
+    [unroll]
+    for (int offsetSouth = -1; offsetSouth <= 1; ++offsetSouth) {
+        [unroll]
+        for (int offsetEast = -1; offsetEast <= 1; ++offsetEast) {
+            const int2 worldCell = baseWorldCell + int2(offsetEast, offsetSouth);
+            const float offsetFractionEast = 0.18 + 0.64 * hashLatticeCellUnit(worldCell, triggerSeed ^ 0x4C4E5831u);
+            const float offsetFractionSouth = 0.18 + 0.64 * hashLatticeCellUnit(worldCell, triggerSeed ^ 0x4C4E5932u);
+            const float2 candidateWorldMeters =
+                (float2(worldCell) + float2(offsetFractionEast, offsetFractionSouth)) * landslideWorldCellSpanMeters;
+            const float2 offsetToCandidate = domainHorizontalMeters - candidateWorldMeters;
+            const float maximumInfluenceRadius = scarLengthMeters + scarHalfWidthMeters;
+            if (dot(offsetToCandidate, offsetToCandidate) > maximumInfluenceRadius * maximumInfluenceRadius) {
+                continue;
+            }
+            const float2 normalizedInTile =
+                domainHorizontalToGridNormalized(candidateWorldMeters - worldOrigin, domainSpanMeters);
+            const int2 candidateTexel = int2(round(normalizedInTile * maximumGridIndex));
+            if (candidateTexel.x < borderMarginTexels || candidateTexel.x > maximumValidTexel ||
+                candidateTexel.y < borderMarginTexels || candidateTexel.y > maximumValidTexel) {
+                continue;
+            }
+            const float4 evaluated = evaluateLandslideCandidateScore(
+                sourceElevationTexture, sourceSurfaceMaterialTexture, candidateTexel, gridDimension, cellSpacingMeters,
+                slopeThresholdTangent, minimumFailureElevationMeters, worldCell, triggerSeed);
+            if (evaluated.x <= 0.25) {
+                continue;
+            }
+            const float2 downslopeUnit = evaluated.yz;
+            const uint cellScarSeed =
+                triggerSeed ^ (uint(worldCell.x) * 73856093u) ^ (uint(worldCell.y) * 19349663u);
+            const float carvedMeters = evaluateArcuateHeadscarpCarveMeters(
+                domainHorizontalMeters, candidateWorldMeters, downslopeUnit, headscarpDropMeters, scarLengthMeters,
+                scarHalfWidthMeters, cellScarSeed);
+            if (carvedMeters > totalExcavatedMeters) {
+                totalExcavatedMeters = carvedMeters;
+                selectedRunoutDirection = downslopeUnit;
+            }
         }
     }
     const float clampedCarvedMeters =

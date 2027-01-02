@@ -1,4 +1,4 @@
-// Cohesive planetary Meso seed grid sampler (459 lines): evaluates a 128x128 world-locked haloed seed grid
+// Cohesive planetary Meso seed grid sampler (437 lines): evaluates a 128x128 world-locked haloed seed grid
 // deterministically on core::WorkQueue (bitwise 1T == NT), consuming authoritative planetary relief, #661 Regional/Meso
 // multiscale fields, and #687 prevailing wind + preserved impact basin fields while matching ColumnContextClipmap
 // macro elevation silhouette.
@@ -28,27 +28,6 @@ namespace {
 
 [[nodiscard]] double smoothstepDouble(double edgeLow, double edgeHigh, double value) noexcept {
     return engine::branchlessMath::evaluateHermiteSmoothStepBranchless(edgeLow, edgeHigh, value);
-}
-
-// Smooth complex-crater bowl, raised rim, and central uplift profile (Pike 1977; Melosh 1989) driven by #687
-// preservedImpactBasinWeight / Radius / RadialNormalized. Smoothly reaches 0.0 at radialNormalized == 1.0.
-[[nodiscard]] double evaluatePreservedImpactBasinElevationDeltaMeters(double weight, double radiusMeters,
-                                                                      double radialNormalized) noexcept {
-    if (weight <= 1.0e-4 || radiusMeters < 500.0 || radialNormalized >= 1.0) {
-        return 0.0;
-    }
-    const double clampedRadius = std::clamp(radiusMeters, 1500.0, 20000.0);
-    const double bowlDepthMeters = std::min(190.0, 0.036 * clampedRadius);
-    const double rimCrestFraction = 0.62;
-    const double bowlShape = 1.0 - smoothstepDouble(0.0, rimCrestFraction, radialNormalized) *
-                                       smoothstepDouble(0.18, rimCrestFraction, radialNormalized);
-    const double rimInnerRise = smoothstepDouble(0.42, rimCrestFraction, radialNormalized);
-    const double rimOuterDecay = 1.0 - smoothstepDouble(rimCrestFraction, 0.98, radialNormalized);
-    const double rimLiftMeters = bowlDepthMeters * 0.28 * rimInnerRise * rimOuterDecay;
-    const double centralPeakGate = smoothstepDouble(6500.0, 14000.0, clampedRadius);
-    const double centralPeakMeters =
-        bowlDepthMeters * 0.24 * centralPeakGate * (1.0 - smoothstepDouble(0.0, 0.22, radialNormalized));
-    return weight * (-bowlDepthMeters * bowlShape + rimLiftMeters + centralPeakMeters);
 }
 
 struct SeedRowAccumulators {
@@ -164,10 +143,13 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
 
                 double solidElevationMeters = context.solidSeabedElevationMeters;
                 engine::multiscaleField::MultiscaleFieldContext multiscaleContext{};
-                const bool isDeepSubmergedOceanCell =
+                // Match ColumnContextClipmapCell continuously across coastlines (never step-cut at -80 m where coastal
+                // land archetype weights can still be active; only fast-skip deep abyssal floor well below 220 m depth
+                // where LiquidWaterOcean weight is 1.0 and seabed micro-relief has smoothly faded to exact 0.0).
+                const bool isDeepAbyssalOceanCell =
                     hasValidPlanetary && context.hasWater &&
-                    (context.solidSeabedElevationMeters < context.seaLevelReferenceMeters - 80.0);
-                const bool evaluatedMultiscaleContext = hasValidPlanetary && !isDeepSubmergedOceanCell;
+                    (context.solidSeabedElevationMeters < context.seaLevelReferenceMeters - 220.0);
+                const bool evaluatedMultiscaleContext = hasValidPlanetary && !isDeepAbyssalOceanCell;
                 if (evaluatedMultiscaleContext) {
                     multiscaleContext = evaluateWorldArchetypeMultiscaleField(context);
                     const RegionalArchetypeWeights weights =
@@ -181,10 +163,6 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
                     if (elevationSample.valid) {
                         solidElevationMeters = elevationSample.solidBedElevationMeters;
                     }
-                    const auto& regionalField = multiscaleContext.regional;
-                    solidElevationMeters += evaluatePreservedImpactBasinElevationDeltaMeters(
-                        regionalField.preservedImpactBasinWeight, regionalField.preservedImpactBasinRadiusMeters,
-                        regionalField.preservedImpactBasinRadialNormalized);
                 }
 
                 const std::size_t cellIndex = rowIndex * static_cast<std::size_t>(dimension) + columnIndex;

@@ -1,4 +1,4 @@
-// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (418 lines; single owner for
+// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (419 lines; single owner for
 // LiveMesoSurfaceTilePool GPU command encoding and generation-checked SDL_QueryGPUFence harvest): 128x128 seed upload,
 // GPU Catmull-Rom upsample, 11-operator MesoSurfaceEvolutionPipeline bake, 2048x2048 / 1024x1024 / 64x64 slot
 // finalization, clipmap apply, and 3-slot non-blocking DMA ring harvest (0.00 ms main-thread fence wait).
@@ -150,7 +150,7 @@ bool LiveMesoSurfaceTilePool::uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* co
             .elevationBiasAndFlags = {planetaryMesoElevationBiasMeters, standingWaterFlag, 0.0F, 0.0F},
         };
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-        const std::uint32_t groupCount = (destinationDimension + 7U) / 8U;
+        const std::uint32_t groupCount = (passMode == 2U) ? destinationDimension : ((destinationDimension + 7U) / 8U);
         SDL_DispatchGPUCompute(finalizePass, groupCount, groupCount, 1U);
         SDL_EndGPUComputePass(finalizePass);
         return true;
@@ -213,7 +213,7 @@ bool LiveMesoSurfaceTilePool::recordApplyToClipmap(SDL_GPUCommandBuffer* command
     SDL_BindGPUComputePipeline(applyPass, applyToClipmapPipeline_);
     const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
         {.texture = elevationDeltaMetersArray_, .sampler = linearClampSampler_},
-        {.texture = waterSurfaceElevationArray_, .sampler = linearClampSampler_},
+        {.texture = waterSurfaceElevationArray_, .sampler = nearestClampSampler_},
         {.texture = primaryPhysicalMasksArray_, .sampler = linearClampSampler_},
         {.texture = secondaryPhysicalMasksArray_, .sampler = linearClampSampler_},
         {.texture = tertiaryPhysicalMasksArray_, .sampler = linearClampSampler_},
@@ -397,6 +397,7 @@ void LiveMesoSurfaceTilePool::harvestReadbackRingSlot(AsyncReadbackRingSlot& rin
                         slot.cpuElevationEnvelope64x64);
                     slot.hasCpuElevation = true;
                     slot.hasGpuReadback = true;
+                    harvestedReadbackSlotMaskSinceUpdate_ |= (1U << entry.tileSlotIndex);
                 } else {
                     ++readbackTelemetry_.discardedStaleReadbackCount;
                 }

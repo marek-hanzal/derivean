@@ -35,6 +35,13 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
         const SurfaceMaterialSample sample = sampleSurfaceReliefWithHint(
             *relief, unitDirection, hintTriangleIndexInOut, &continuousElevationMeters, nullptr, nullptr, true);
         const auto& ocean = sample.oceanSurfaceDecomposition;
+        if (relief->liveMesoElevation != nullptr) {
+            double liveMesoDeltaMeters = 0.0;
+            if (relief->liveMesoElevation->sampleElevationDeltaAtDirectionMeters(unitDirection, liveMesoDeltaMeters) &&
+                std::isfinite(liveMesoDeltaMeters)) {
+                continuousElevationMeters += liveMesoDeltaMeters;
+            }
+        }
         column.solidElevationMeters = continuousElevationMeters;
         if (ocean.hasWater && std::isfinite(ocean.waterSurfaceReferenceElevationMeters)) {
             column.hasFluidSurface = true;
@@ -71,6 +78,13 @@ inline constexpr double farFieldAimSeaIceFreeboardThreshold = 0.05;
                 &multiscaleContext);
         if (landSample.valid && std::isfinite(landSample.solidBedElevationMeters)) {
             solidElevationMeters = landSample.solidBedElevationMeters;
+        }
+    }
+    if (relief->liveMesoElevation != nullptr && !archetypeContext.hasLiveDepositedMaterialOverride) {
+        double liveMesoDeltaMeters = 0.0;
+        if (relief->liveMesoElevation->sampleElevationDeltaAtDirectionMeters(unitDirection, liveMesoDeltaMeters) &&
+            std::isfinite(liveMesoDeltaMeters)) {
+            solidElevationMeters += liveMesoDeltaMeters;
         }
     }
     column.solidElevationMeters = solidElevationMeters;

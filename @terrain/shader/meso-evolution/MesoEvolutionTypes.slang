@@ -168,6 +168,10 @@ float sampleCoarseElevationDeltaCubic(Sampler2D evolvedCoarseTexture, Sampler2D 
            sampleGridFp32Cubic(baselineCoarseTexture, normalizedCoordinates, mesoEvolutionCoarseDimension);
 }
 
+float evaluateSafeMesoNonNegativePower(float nonNegativeBase, float positiveExponent) {
+    return nonNegativeBase <= 1.0e-7 ? 0.0 : pow(max(nonNegativeBase, 1.0e-7), positiveExponent);
+}
+
 float computeGridEdgeFade(uint2 pixelCoordinate, uint gridDimension, float startFraction, float endFraction) {
     const float halfDimension = float(gridDimension) * 0.5;
     const float edgeDistance = max(abs(float(pixelCoordinate.x) - halfDimension),

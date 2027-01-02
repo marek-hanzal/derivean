@@ -63,7 +63,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
         cliffDistanceStencil = sampleColumnCliffDistanceStencil(
             gridUniforms, columnContextClipmap, float2(eastMeters, southMeters), columnContext.elevationAndWater.x,
             max(columnContext.elevationAndWater.w, 0.0));
-        const uint columnFlags = (packedMetadata >> 24u) & 0xFFu;
+        const uint columnFlags = (packedMetadata >> 24u) & sparseSdfColumnFlagsBitMask;
         const bool isSolidifiedFluidSurface =
             ((columnFlags & (sparseSdfColumnFlagConsolidatedSeaIce | sparseSdfColumnFlagMoltenPlate)) != 0u);
         const float solidSlopeGradient = max(columnContext.elevationAndWater.w, 0.0);

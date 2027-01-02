@@ -43,6 +43,13 @@ double sampleContinuousSurfaceCornerMeters(
     double elevationMeters = 0.0;
     static_cast<void>(sampleSurfaceReliefWithHint(relief, direction, triangleHintInOut, &elevationMeters,
                                                   cascadeOptions, nullptr, true));
+    if (relief.liveMesoElevation != nullptr) {
+        double liveMesoDeltaMeters = 0.0;
+        if (relief.liveMesoElevation->sampleElevationDeltaAtDirectionMeters(direction, liveMesoDeltaMeters) &&
+            std::isfinite(liveMesoDeltaMeters)) {
+            elevationMeters += liveMesoDeltaMeters;
+        }
+    }
     return static_cast<double>(static_cast<float>(elevationMeters));
 }
 
@@ -54,9 +61,18 @@ double evaluateContinuousSurfaceElevationMeters(
     }
     if (!hasValidSurfaceChartInputs(radiusMeters, chartPositionMeters)) {
         std::uint32_t triangleHint = invalidDelaunayTriangleHint;
+        const glm::dvec3 fallbackDirection = glm::normalize(explorer.up);
         double elevationMeters = 0.0;
-        static_cast<void>(sampleSurfaceReliefWithHint(relief, glm::normalize(explorer.up), triangleHint,
-                                                      &elevationMeters, cascadeOptions, nullptr, true));
+        static_cast<void>(sampleSurfaceReliefWithHint(relief, fallbackDirection, triangleHint, &elevationMeters,
+                                                      cascadeOptions, nullptr, true));
+        if (relief.liveMesoElevation != nullptr) {
+            double liveMesoDeltaMeters = 0.0;
+            if (relief.liveMesoElevation->sampleElevationDeltaAtDirectionMeters(fallbackDirection,
+                                                                                liveMesoDeltaMeters) &&
+                std::isfinite(liveMesoDeltaMeters)) {
+                elevationMeters += liveMesoDeltaMeters;
+            }
+        }
         return static_cast<double>(static_cast<float>(elevationMeters));
     }
 
@@ -134,6 +150,13 @@ std::optional<double> evaluatePlanetaryArchetypeGroundElevationMeters(const Surf
         return std::nullopt;
     }
     double topElevationMeters = elevationSample.solidBedElevationMeters;
+    if (relief.liveMesoElevation != nullptr && !context.hasLiveDepositedMaterialOverride) {
+        double liveMesoDeltaMeters = 0.0;
+        if (relief.liveMesoElevation->sampleElevationDeltaAtDirectionMeters(worldDirection, liveMesoDeltaMeters) &&
+            std::isfinite(liveMesoDeltaMeters)) {
+            topElevationMeters += liveMesoDeltaMeters;
+        }
+    }
     if (context.hasWater && context.waterDepthMeters > 0.0 &&
         std::isfinite(context.waterSurfaceReferenceElevationMeters)) {
         topElevationMeters = std::max(topElevationMeters, context.waterSurfaceReferenceElevationMeters);

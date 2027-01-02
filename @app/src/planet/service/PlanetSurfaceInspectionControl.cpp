@@ -72,7 +72,25 @@ buildBaseSurfaceInspectionQuery(const PlanetControl& planet, const PlanetSurface
 
 void PlanetControl::setLiveMesoInspectionSamplerProvider(
     std::function<engine::surfaceInspection::LiveMesoInspectionSampler()> provider) noexcept {
-    surfaceSession_.liveMesoSamplerProvider = std::move(provider);
+    try {
+        surfaceSession_.liveMesoSamplerProvider = provider;
+        if (!surfaceSession_.liveMesoElevationChannel) {
+            surfaceSession_.liveMesoElevationChannel =
+                std::make_shared<engine::surfaceExplorer::LiveMesoElevationChannel>();
+        }
+        surfaceSession_.liveMesoElevationChannel->setSamplerProvider(std::move(provider));
+        if (surfaceSession_.surface.relief &&
+            surfaceSession_.surface.relief->liveMesoElevation != surfaceSession_.liveMesoElevationChannel) {
+            auto updatedRelief =
+                std::make_shared<engine::surfaceExplorer::SurfaceRelief>(*surfaceSession_.surface.relief);
+            updatedRelief->liveMesoElevation = surfaceSession_.liveMesoElevationChannel;
+            surfaceSession_.surface.relief = std::move(updatedRelief);
+        }
+    } catch (...) {
+        if (surfaceSession_.liveMesoElevationChannel) {
+            surfaceSession_.liveMesoElevationChannel->setSamplerProvider({});
+        }
+    }
 }
 
 std::expected<engine::surfaceInspection::SurfacePointInspectionReport, std::string> PlanetControl::

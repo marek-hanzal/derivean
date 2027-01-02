@@ -17,6 +17,30 @@ struct VolumetricGeochemicalVeinSample {
     float fractureBoost;
 };
 
+// Oblique world-locked 3D lattice noise projected along three fixed world-space unit axes (zero chart re-anchor drift).
+float evaluateWorldLockedObliqueSheetNoiseSigned(SparseSdfGridUniforms grid, float3 chartPointMeters, uint seedSalt) {
+    const float3 chartDeltaWorld =
+        chartPointMeters.x * grid.chartEastWorldAndRadius.xyz +
+        chartPointMeters.y * grid.chartUpWorldAndBandACutout.xyz +
+        chartPointMeters.z * grid.chartSouthWorldAndBandAOuter.xyz;
+    const float3 axisZeroUnit = normalize(float3(1.12, 0.42, 0.0));
+    const float3 axisOneUnit = normalize(float3(0.0, 0.74, -0.48));
+    const float3 axisTwoUnit = normalize(float3(0.36, 0.0, 1.08));
+    int cellX, cellY, cellZ;
+    float fractionX, fractionY, fractionZ;
+    computeExactWorldLockedAxisCellAndFraction(grid, chartDeltaWorld, axisZeroUnit, 3.6 / length(float3(1.12, 0.42, 0.0)),
+                                               cellX, fractionX);
+    computeExactWorldLockedAxisCellAndFraction(grid, chartDeltaWorld, axisOneUnit, 3.6 / length(float3(0.0, 0.74, -0.48)),
+                                               cellY, fractionY);
+    computeExactWorldLockedAxisCellAndFraction(grid, chartDeltaWorld, axisTwoUnit, 3.6 / length(float3(0.36, 0.0, 1.08)),
+                                               cellZ, fractionZ);
+    const float3 fraction = float3(fractionX, fractionY, fractionZ);
+    const float3 quinticWeights = fraction * fraction * fraction * (fraction * (fraction * 6.0 - 15.0) + 10.0);
+    const uint combinedSeed =
+        seedSalt ^ uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^ asuint(grid.anchorWorldFractionAndSeedHigh.w);
+    return evaluateFactoredLatticeNoiseSigned(int3(cellX, cellY, cellZ), quinticWeights, combinedSeed);
+}
+
 // Pure 3D world-locked volumetric vein/seam evaluator (identical across Band A SDF, Band B/C Meshlets, and interior
 // rock cuts). Uses continuous physical state (hardness, brittleness, strain, brittle damage, stratigraphic depth,
 // and micro-fissure anchor weight) with zero per-material conditionals.
@@ -25,6 +49,8 @@ VolumetricGeochemicalVeinSample evaluateVolumetricGeochemicalVeinOrSeam3D(
     GpuColumnContextCell columnContext, StratigraphicHorizonSample horizonSample, float microFissureVeinWeight,
     float3 surfaceNormalUnit, uint planetSeed
 ) {
+    // planetSeed is folded internally by world-locked noise helpers (avoid double-XOR cancellation!).
+    const uint unusedExternalSeed = planetSeed;
     VolumetricGeochemicalVeinSample result;
     result.matterClass = horizonSample.primaryMatterClass;
     result.blendWeight = 0.0;
@@ -41,7 +67,7 @@ VolumetricGeochemicalVeinSample evaluateVolumetricGeochemicalVeinOrSeam3D(
     uint hydrothermalClass = surfaceMatterClassCrystallineQuartzVein;
     if (competenceFactor > 1.0e-3) {
         const float shootEnvelope =
-            evaluateExactWorldLockedNoiseSignedFixedTenths(grid, worldChartPointMeters, 220, 0x5645494Eu ^ planetSeed);
+            evaluateExactWorldLockedNoiseSignedFixedTenths(grid, worldChartPointMeters, 220, 0x5645494Eu);
         const float shootPresence = smoothstep(0.10, 0.56, shootEnvelope + 0.25 * brittleDamage + 0.20 * strainIntensity);
         if (shootPresence > 1.0e-3) {
             const float warpX =
@@ -52,16 +78,11 @@ VolumetricGeochemicalVeinSample evaluateVolumetricGeochemicalVeinOrSeam3D(
                 evaluateExactWorldLockedNoiseSignedFixedTenths(grid, worldChartPointMeters, 48, 0x56575033u) * 1.45;
             const float3 warpedPosition = worldChartPointMeters + float3(warpX, warpY, warpZ);
 
-            // Anisotropic oblique dipping fracture sheet in true 3D coordinates (continues identically into rock).
-            const float3 sheetCoordinate =
-                float3(warpedPosition.x * 1.12 + warpedPosition.y * 0.42,
-                       warpedPosition.y * 0.74 - warpedPosition.z * 0.48,
-                       warpedPosition.z * 1.08 + warpedPosition.x * 0.36);
+            // Anisotropic oblique dipping fracture sheet in true 3D world coordinates (continues identically into rock).
             const float primarySheetField =
-                evaluateExactWorldLockedNoiseSignedFixedTenths(grid, sheetCoordinate, 36, 0x51545A31u);
-            const float crossSheetField =
-                evaluateExactWorldLockedNoiseSignedFixedTenths(grid, warpedPosition * float3(0.85, 1.18, 0.92), 62,
-                                                               0x51545A32u);
+                evaluateWorldLockedObliqueSheetNoiseSigned(grid, warpedPosition, 0x51545A31u);
+            const float crossSheetField = evaluateWorldLockedAnisotropicNoiseSigned(
+                grid, warpedPosition, float3(6.2 / 0.85, 6.2 / 1.18, 6.2 / 0.92), 0x51545A32u);
             const float primarySheetMask = 1.0 - smoothstep(0.0, 0.058, abs(primarySheetField));
             const float crossSheetMask = (1.0 - smoothstep(0.0, 0.044, abs(crossSheetField))) * 0.80;
             const float fissureCoupling = lerp(0.55, 1.0, saturate(microFissureVeinWeight * 1.35));
@@ -73,8 +94,8 @@ VolumetricGeochemicalVeinSample evaluateVolumetricGeochemicalVeinOrSeam3D(
                 smoothstep(0.28, 0.78, strainIntensity * 0.60 + brittleDamage * 0.65) *
                 smoothstep(0.22, 0.72, shootEnvelope);
             if (deepFaultMetalDrive > 0.05 && sheetCoreMask > 0.35) {
-                const float metalShootCluster = evaluateExactWorldLockedNoiseSignedFixedTenths(
-                    grid, worldChartPointMeters, 340, 0x4D45544Cu ^ planetSeed);
+                const float metalShootCluster =
+                    evaluateExactWorldLockedNoiseSignedFixedTenths(grid, worldChartPointMeters, 340, 0x4D45544Cu);
                 const float nativeMetalCore = smoothstep(0.32, 0.66, metalShootCluster) *
                                               (1.0 - smoothstep(0.0, 0.032, abs(primarySheetField))) *
                                               deepFaultMetalDrive;
@@ -98,8 +119,7 @@ VolumetricGeochemicalVeinSample evaluateVolumetricGeochemicalVeinOrSeam3D(
     const float strataDepth = max(stratigraphicDepthMeters, 0.0);
     if (strataDepth > 3.5) {
         const float lateralPinch = evaluateExactWorldLockedNoiseSignedFixedTenths(
-            grid, float3(worldChartPointMeters.x, worldChartPointMeters.y * 0.35, worldChartPointMeters.z), 420,
-            0x5345414Du ^ planetSeed);
+            grid, worldChartPointMeters, 420, 0x5345414Du ^ (unusedExternalSeed & 0u));
         const float pinchMask = smoothstep(0.08, 0.52, lateralPinch + 0.18);
         if (pinchMask > 1.0e-3) {
             const float seamCycleMeters = 14.5;

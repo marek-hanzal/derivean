@@ -141,10 +141,16 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const float mesoWaterSurfaceMeters =
             sampleLiveMesoWaterSurfaceMeters(mesoWaterArray, mesoTilePoolUniforms, chartPositionMeters,
                                              hasMesoStandingWater);
+        const bool hadAnyWaterContext = ((columnFlags & sparseSdfColumnFlagHasWater) != 0u);
         const bool hadActiveFluid = ((columnFlags & sparseSdfColumnFlagHasActiveFluidSurface) != 0u);
+        // Preserve perched upland lakes above global standing-water datum, and never flood dry inland endorheic basins
+        // that lacked any planetary water or coastal nearby-water context before Meso compositing.
+        const bool isPerchedElevatedWater =
+            hadActiveFluid && (!hasMesoStandingWater || cell.elevationAndWater.z > mesoWaterSurfaceMeters + 1.0);
+        const bool allowMesoStandingWater = hasMesoStandingWater && hadAnyWaterContext && !isPerchedElevatedWater;
         const float waterSurfaceReferenceMeters =
-            hasMesoStandingWater ? mesoWaterSurfaceMeters : cell.elevationAndWater.z;
-        if (hasMesoStandingWater || hadActiveFluid) {
+            allowMesoStandingWater ? mesoWaterSurfaceMeters : cell.elevationAndWater.z;
+        if (allowMesoStandingWater || hadActiveFluid) {
             const float updatedWaterDepthMeters = max(waterSurfaceReferenceMeters - updatedSolidBedMeters, 0.0);
             cell.elevationAndWater.z = waterSurfaceReferenceMeters;
             cell.waterDepthMeters = updatedWaterDepthMeters;
@@ -155,7 +161,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 cell.clipmapSurfaceElevationMeters = max(updatedSolidBedMeters, waterSurfaceReferenceMeters);
                 cell.packedFluidChannels = (cell.packedFluidChannels & 0x00FFFFFFu) | (0xFFu << 24u);
             } else {
-                updatedFlags &= ~(sparseSdfColumnFlagHasWater | sparseSdfColumnFlagHasActiveFluidSurface);
+                updatedFlags &= ~sparseSdfColumnFlagHasActiveFluidSurface;
+                if (!allowMesoStandingWater) {
+                    updatedFlags &= ~sparseSdfColumnFlagHasWater;
+                }
                 cell.clipmapSurfaceElevationMeters = updatedSolidBedMeters;
                 cell.packedFluidChannels = (cell.packedFluidChannels & 0x00FFFFFFu);
             }

@@ -95,8 +95,9 @@ float evaluateSurfaceAnchoredMegablockCellMeters(int2 cellCoordinate, float2 pla
 
     const float sizeHash =
         hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 43, cellCoordinate.y), seedSalt ^ 0x33u);
+    const float safeSizePower = sizeHash <= 1.0e-7 ? 0.0 : pow(max(sizeHash, 1.0e-7), 1.15);
     const float radiusMeters =
-        min(lerp(minimumRadiusMeters, maximumRadiusMeters, pow(sizeHash, 1.15)), cellSpacingMeters * 0.44);
+        min(lerp(minimumRadiusMeters, maximumRadiusMeters, safeSizePower), cellSpacingMeters * 0.44);
     // Grounded angular monoliths: 2-9 m wide, 38-57% embedded underground, protruding 1.0-2.60 m above slope.
     const float verticalHalfExtentMeters = clamp(radiusMeters * 0.68, 1.08, 2.15);
     const float embedHash =

@@ -205,18 +205,22 @@ SurfaceAnchorSlotSdfResult evaluateSurfaceAnchorSlotSdf3D(
         float3 talusFraction;
         computeExactWorldLockedLatticeCoordinatesFixedTenths(grid, chartPointMeters, 200, talusCell, talusFraction);
         const uint talusSeed = planetSeed ^ 0x54414C55u;
-        if (hashAnchorCellUnitFloat(int3(talusCell.x, 0, talusCell.z), talusSeed) > 0.34) {
+        // Hash full 3D ECEF cell & bound strictly inside the inscribed 10 m radius sphere (< 0.5 * 20 m) so lobes
+        // stay isotropic at every latitude and hit exact 0.0 on all 6 cell faces with zero seam jump.
+        if (hashAnchorCellUnitFloat(talusCell, talusSeed) > 0.34) {
             const float3 localOffsetWorldMeters = (talusFraction - float3(0.5, 0.5, 0.5)) * 20.0;
-            const float3 localOffsetChartMeters = projectWorldGradientToChartSpace(grid, localOffsetWorldMeters);
             const float overlapWeight =
-                evaluateSurfaceAnchorSmoothOverlapWeight(length(localOffsetChartMeters.xz), 3.2, 8.6);
+                evaluateSurfaceAnchorSmoothOverlapWeight(length(localOffsetWorldMeters), 2.6, 8.4);
             const float surfaceProximity = smoothstep(-3.8, -0.4, baseSignedDistanceMeters);
             const float lobeThicknessMeters = 0.42 * overlapWeight * talusSlotGate * surfaceProximity;
             if (lobeThicknessMeters > 1.0e-4) {
                 const float apronSdfMeters = max(baseSignedDistanceMeters, sculptedDistance) - lobeThicknessMeters;
                 const float filletRadiusMeters = 0.36 * overlapWeight * talusSlotGate;
-                sculptedDistance =
-                    polynomialSmoothMin(sculptedDistance, apronSdfMeters, max(filletRadiusMeters, 1.0e-3));
+                // Cap smoothMin fillet overshoot so outward lobe deposit strictly never exceeds lobeThicknessMeters.
+                const float boundedDepositFloorMeters = min(sculptedDistance, baseSignedDistanceMeters) - lobeThicknessMeters;
+                sculptedDistance = max(
+                    boundedDepositFloorMeters,
+                    polynomialSmoothMin(sculptedDistance, apronSdfMeters, max(filletRadiusMeters, 1.0e-3)));
                 result.talusApronWeight = saturate(overlapWeight * talusSlotGate);
             }
         }

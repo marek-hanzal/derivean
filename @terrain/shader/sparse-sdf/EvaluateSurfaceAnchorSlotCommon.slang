@@ -78,10 +78,9 @@ float evaluateMicroFissureVeinAnchorWeight(SparseSdfGridUniforms grid, float3 ch
         return 0.0;
     }
 
-    // Dual-scale micro joint network at 0.5 m and 1.4 m (strictly inside 0.1..2.0 m Micro scale band).
-    const float3 stretchedPrimary = float3(chartPointMeters.x, chartPointMeters.y * 0.65, chartPointMeters.z);
-    const float fineFissureSignal =
-        evaluateExactWorldLockedNoiseSignedFixedTenths(grid, stretchedPrimary, 5, 0x46495331u);
+    // Dual-scale world-locked micro joint network at 0.5 m (anisotropic) and 1.4 m (zero chart re-anchor drift).
+    const float fineFissureSignal = evaluateWorldLockedAnisotropicNoiseSigned(
+        grid, chartPointMeters, float3(0.5, 0.5 / 0.65, 0.5), 0x46495331u);
     const float coarseFissureSignal =
         evaluateExactWorldLockedNoiseSignedFixedTenths(grid, chartPointMeters, 14, 0x46495332u);
     const float warpedSignal = fineFissureSignal + 0.42 * coarseFissureSignal;

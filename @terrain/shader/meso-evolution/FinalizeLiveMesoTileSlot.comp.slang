@@ -43,18 +43,89 @@ RWStructuredBuffer<float4> destinationReadbackElevationBuffer;
 
 static const float liveMesoDryWaterSurfaceSentinelMeters = -1.0e5;
 
+groupshared float tileReadbackMinimumDelta[64];
+groupshared float tileReadbackMaximumDelta[64];
+
 [numthreads(8, 8, 1)]
 [shader("compute")]
-void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
+void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThreadIdentifier : SV_GroupThreadID,
+                 uint3 groupIdentifier : SV_GroupID) {
     const uint passMode = finalizeSlotUniforms.modeAndDimensions.x;
     const uint destinationDimension = finalizeSlotUniforms.modeAndDimensions.y;
     const uint sourceDimension = finalizeSlotUniforms.modeAndDimensions.z;
-    if (threadIdentifier.x >= destinationDimension || threadIdentifier.y >= destinationDimension) {
+    const float elevationBiasMeters = finalizeSlotUniforms.elevationBiasAndFlags.x;
+    const bool hasStandingWater = (finalizeSlotUniforms.elevationBiasAndFlags.y > 0.5);
+
+    // Mode 2: 64x64 exact 100%-coverage conservative delta & signed elevation envelope (float4: minDelta, centerDelta,
+    // maxDelta, centerSignedElevation; 64 KiB/tile). Dispatched as (64, 64, 1) workgroups of 8x8 threads so every
+    // 32x32 = 1,024 source texel block is reduced exhaustively (zero strided sample skipping!).
+    if (passMode == 2u) {
+        if (groupIdentifier.x >= destinationDimension || groupIdentifier.y >= destinationDimension) {
+            return;
+        }
+        const uint blockSize = max(sourceDimension / max(destinationDimension, 1u), 1u);
+        const uint subSpan = max((blockSize + 7u) / 8u, 1u);
+        const int2 blockOrigin = int2(groupIdentifier.xy * blockSize);
+        const int2 blockEnd = min(blockOrigin + int2(int(blockSize), int(blockSize)),
+                                  int2(int(sourceDimension), int(sourceDimension)));
+        const int2 threadOrigin = blockOrigin + int2(groupThreadIdentifier.xy * subSpan);
+        float threadMinimumDelta = 1.0e30;
+        float threadMaximumDelta = -1.0e30;
+        for (uint offsetY = 0u; offsetY < subSpan; ++offsetY) {
+            const int sampleY = threadOrigin.y + int(offsetY);
+            if (sampleY >= blockEnd.y) {
+                continue;
+            }
+            for (uint offsetX = 0u; offsetX < subSpan; ++offsetX) {
+                const int sampleX = threadOrigin.x + int(offsetX);
+                if (sampleX >= blockEnd.x) {
+                    continue;
+                }
+                const int2 probeTexel = int2(sampleX, sampleY);
+                const float sampleBiased = sampleGridTexelNearest(sourceElevationTexture, probeTexel, sourceDimension).x;
+                const float sampleSeed =
+                    sampleGridTexelNearest(sourceUpsampledSeedElevationTexture, probeTexel, sourceDimension).x;
+                const float sampleDelta = sampleBiased - sampleSeed;
+                threadMinimumDelta = min(threadMinimumDelta, sampleDelta);
+                threadMaximumDelta = max(threadMaximumDelta, sampleDelta);
+            }
+        }
+        const uint linearLocalIndex = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
+        tileReadbackMinimumDelta[linearLocalIndex] = threadMinimumDelta;
+        tileReadbackMaximumDelta[linearLocalIndex] = threadMaximumDelta;
+        GroupMemoryBarrierWithGroupSync();
+
+        [unroll]
+        for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+            if (linearLocalIndex < stride) {
+                tileReadbackMinimumDelta[linearLocalIndex] =
+                    min(tileReadbackMinimumDelta[linearLocalIndex], tileReadbackMinimumDelta[linearLocalIndex + stride]);
+                tileReadbackMaximumDelta[linearLocalIndex] =
+                    max(tileReadbackMaximumDelta[linearLocalIndex], tileReadbackMaximumDelta[linearLocalIndex + stride]);
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }
+        if (linearLocalIndex == 0u) {
+            const float coordinateScale = float(sourceDimension - 1u) / max(float(destinationDimension - 1u), 1.0);
+            const int2 centerSourceTexel = int2(round(float2(groupIdentifier.xy) * coordinateScale));
+            const float centerBiased =
+                sampleGridTexelNearest(sourceElevationTexture, centerSourceTexel, sourceDimension).x;
+            const float centerSeed =
+                sampleGridTexelNearest(sourceUpsampledSeedElevationTexture, centerSourceTexel, sourceDimension).x;
+            const float centerSignedElevation = centerBiased - elevationBiasMeters;
+            const float centerDeltaMeters = centerBiased - centerSeed;
+            const float reducedMinimumDelta = min(tileReadbackMinimumDelta[0], centerDeltaMeters);
+            const float reducedMaximumDelta = max(tileReadbackMaximumDelta[0], centerDeltaMeters);
+            const uint linearIndex = groupIdentifier.y * destinationDimension + groupIdentifier.x;
+            destinationReadbackElevationBuffer[linearIndex] =
+                float4(reducedMinimumDelta, centerDeltaMeters, reducedMaximumDelta, centerSignedElevation);
+        }
         return;
     }
 
-    const float elevationBiasMeters = finalizeSlotUniforms.elevationBiasAndFlags.x;
-    const bool hasStandingWater = (finalizeSlotUniforms.elevationBiasAndFlags.y > 0.5);
+    if (threadIdentifier.x >= destinationDimension || threadIdentifier.y >= destinationDimension) {
+        return;
+    }
 
     // Mode 0: Copy full-resolution 2048x2048 signed elevation & pure Meso delta (evolved - upsampledSeed) into slot.
     if (passMode == 0u) {
@@ -68,68 +139,35 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     // Mode 1: 2x2 box-filter 2048x2048 water surface & 3 physical mask textures into 1024x1024 slot layer.
-    if (passMode == 1u) {
-        const int2 baseTexel = int2(threadIdentifier.xy) * 2;
-        float waterSum = 0.0;
-        float validWaterCount = 0.0;
-        float4 primarySum = float4(0.0, 0.0, 0.0, 0.0);
-        float4 secondarySum = float4(0.0, 0.0, 0.0, 0.0);
-        float4 tertiarySum = float4(0.0, 0.0, 0.0, 0.0);
+    const int2 baseTexel = int2(threadIdentifier.xy) * 2;
+    float waterSum = 0.0;
+    float validWaterCount = 0.0;
+    float4 primarySum = float4(0.0, 0.0, 0.0, 0.0);
+    float4 secondarySum = float4(0.0, 0.0, 0.0, 0.0);
+    float4 tertiarySum = float4(0.0, 0.0, 0.0, 0.0);
 
-        [unroll]
-        for (int offsetY = 0; offsetY < 2; ++offsetY) {
-            [unroll]
-            for (int offsetX = 0; offsetX < 2; ++offsetX) {
-                const int2 probe = baseTexel + int2(offsetX, offsetY);
-                if (hasStandingWater) {
-                    const float biasedWater = sampleGridTexelNearest(sourceWaterSurfaceTexture, probe, sourceDimension).x;
-                    if (biasedWater > 0.5) {
-                        waterSum += (biasedWater - elevationBiasMeters);
-                        validWaterCount += 1.0;
-                    }
-                }
-                primarySum += sampleGridTexelNearest(sourcePrimaryMasksTexture, probe, sourceDimension);
-                secondarySum += sampleGridTexelNearest(sourceSecondaryMasksTexture, probe, sourceDimension);
-                tertiarySum += sampleGridTexelNearest(sourceTertiaryMasksTexture, probe, sourceDimension);
-            }
-        }
-
-        const float signedWaterElevation =
-            (validWaterCount > 0.5) ? (waterSum / validWaterCount) : liveMesoDryWaterSurfaceSentinelMeters;
-        destinationWaterArray[uint3(threadIdentifier.xy, 0u)] = signedWaterElevation;
-        destinationPrimaryMasksArray[uint3(threadIdentifier.xy, 0u)] = saturate(primarySum * 0.25);
-        destinationSecondaryMasksArray[uint3(threadIdentifier.xy, 0u)] = max(secondarySum * 0.25, float4(0.0, 0.0, 0.0, 0.0));
-        destinationTertiaryMasksArray[uint3(threadIdentifier.xy, 0u)] = saturate(tertiarySum * 0.25);
-        return;
-    }
-
-    // Mode 2: 64x64 conservative delta & signed elevation envelope (float4: minDelta, centerDelta, maxDelta,
-    // centerSignedElevation; 64 KiB/tile) so Band A SDF bricks strictly enclose every Meso-carved gully & ridge!
-    const float coordinateScale = float(sourceDimension - 1u) / max(float(destinationDimension - 1u), 1.0);
-    const int2 centerSourceTexel = int2(round(float2(threadIdentifier.xy) * coordinateScale));
-    const float centerBiased = sampleGridTexelNearest(sourceElevationTexture, centerSourceTexel, sourceDimension).x;
-    const float centerSeed =
-        sampleGridTexelNearest(sourceUpsampledSeedElevationTexture, centerSourceTexel, sourceDimension).x;
-    const float centerSignedElevation = centerBiased - elevationBiasMeters;
-    const float centerDeltaMeters = centerBiased - centerSeed;
-    const int blockHalfSpan = int(max(sourceDimension / max(destinationDimension, 1u), 1u) / 2u);
-    const int sampleStep = max(blockHalfSpan / 2, 1);
-    float minimumDeltaMeters = centerDeltaMeters;
-    float maximumDeltaMeters = centerDeltaMeters;
     [unroll]
-    for (int offsetY = -2; offsetY <= 2; ++offsetY) {
+    for (int offsetY = 0; offsetY < 2; ++offsetY) {
         [unroll]
-        for (int offsetX = -2; offsetX <= 2; ++offsetX) {
-            const int2 probeTexel = centerSourceTexel + int2(offsetX * sampleStep, offsetY * sampleStep);
-            const float sampleBiased = sampleGridTexelNearest(sourceElevationTexture, probeTexel, sourceDimension).x;
-            const float sampleSeed =
-                sampleGridTexelNearest(sourceUpsampledSeedElevationTexture, probeTexel, sourceDimension).x;
-            const float sampleDelta = sampleBiased - sampleSeed;
-            minimumDeltaMeters = min(minimumDeltaMeters, sampleDelta);
-            maximumDeltaMeters = max(maximumDeltaMeters, sampleDelta);
+        for (int offsetX = 0; offsetX < 2; ++offsetX) {
+            const int2 probe = baseTexel + int2(offsetX, offsetY);
+            if (hasStandingWater) {
+                const float biasedWater = sampleGridTexelNearest(sourceWaterSurfaceTexture, probe, sourceDimension).x;
+                if (biasedWater > 0.5) {
+                    waterSum += (biasedWater - elevationBiasMeters);
+                    validWaterCount += 1.0;
+                }
+            }
+            primarySum += sampleGridTexelNearest(sourcePrimaryMasksTexture, probe, sourceDimension);
+            secondarySum += sampleGridTexelNearest(sourceSecondaryMasksTexture, probe, sourceDimension);
+            tertiarySum += sampleGridTexelNearest(sourceTertiaryMasksTexture, probe, sourceDimension);
         }
     }
-    const uint linearIndex = threadIdentifier.y * destinationDimension + threadIdentifier.x;
-    destinationReadbackElevationBuffer[linearIndex] =
-        float4(minimumDeltaMeters, centerDeltaMeters, maximumDeltaMeters, centerSignedElevation);
+
+    const float signedWaterElevation =
+        (validWaterCount > 0.5) ? (waterSum / validWaterCount) : liveMesoDryWaterSurfaceSentinelMeters;
+    destinationWaterArray[uint3(threadIdentifier.xy, 0u)] = signedWaterElevation;
+    destinationPrimaryMasksArray[uint3(threadIdentifier.xy, 0u)] = saturate(primarySum * 0.25);
+    destinationSecondaryMasksArray[uint3(threadIdentifier.xy, 0u)] = max(secondarySum * 0.25, float4(0.0, 0.0, 0.0, 0.0));
+    destinationTertiaryMasksArray[uint3(threadIdentifier.xy, 0u)] = saturate(tertiarySum * 0.25);
 }

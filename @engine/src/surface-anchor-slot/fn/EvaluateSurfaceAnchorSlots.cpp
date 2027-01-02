@@ -106,12 +106,12 @@ namespace {
 
 float evaluateSurfaceAnchorNaturalRestWeight(const core::Vector3Double& surfacePointMeters,
                                              std::uint64_t planetSeed) noexcept {
-    const double primaryWave =
-        detail::evaluateQuinticLatticeNoiseSigned(surfacePointMeters, surfaceAnchorNaturalRestPrimaryWavelengthMeters,
-                                                  planetSeed, surfaceAnchorNaturalRestPrimarySalt);
-    const double secondaryWave =
-        detail::evaluateQuinticLatticeNoiseSigned(surfacePointMeters, surfaceAnchorNaturalRestSecondaryWavelengthMeters,
-                                                  planetSeed, surfaceAnchorNaturalRestSecondarySalt);
+    const double primaryWave = detail::evaluateGpuMatchedQuinticLatticeNoiseSigned(
+        surfacePointMeters, surfaceAnchorNaturalRestPrimaryWavelengthMeters, planetSeed,
+        surfaceAnchorNaturalRestPrimarySalt32);
+    const double secondaryWave = detail::evaluateGpuMatchedQuinticLatticeNoiseSigned(
+        surfacePointMeters, surfaceAnchorNaturalRestSecondaryWavelengthMeters, planetSeed,
+        surfaceAnchorNaturalRestSecondarySalt32);
     const double combinedField = 0.5 + 0.85 * (0.72 * primaryWave + 0.28 * secondaryWave);
     return static_cast<float>(detail::evaluateSmoothStep(0.26, 0.80, combinedField));
 }

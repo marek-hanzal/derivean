@@ -55,7 +55,9 @@ float evaluateCollapseBasinWithBlindValleyMeters(float2 domainHorizontalMeters, 
         const float lateralDistance = abs(dot(fromSource, valleyNormal) - meanderMeters);
         const float localHalfWidth = valleyWidthMeters * lerp(0.62, 1.38, saturate(alongFraction));
         const float crossSection =
-            pow(1.0 - smoothstep(localHalfWidth * 0.16, localHalfWidth * 1.40, lateralDistance), 1.25);
+            evaluateSafeMesoNonNegativePower(1.0 - smoothstep(localHalfWidth * 0.16, localHalfWidth * 1.40,
+                                                              lateralDistance),
+                                             1.25);
         const float headwaterFade =
             smoothstep(-0.10, 0.20, alongFraction) * (1.0 - smoothstep(0.92, 1.08, alongFraction));
         const float longitudinalDeepening = lerp(0.42, 1.0, saturate(alongFraction));

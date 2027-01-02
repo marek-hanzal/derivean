@@ -146,6 +146,10 @@ float evaluateSimplexFractalNoise2D(float2 coordinates, uint octaveCount, uint s
     return accumulator / max(totalAmplitude, 1.0e-5);
 }
 
+float evaluateSafeLandformNonNegativePower(float nonNegativeBase, float positiveExponent) {
+    return nonNegativeBase <= 1.0e-7 ? 0.0 : pow(max(nonNegativeBase, 1.0e-7), positiveExponent);
+}
+
 // Non-folding gradient-damped band-limited eroded Simplex multifractal (zero Voronoi, zero swirls, zero spikes).
 float3 evaluateErodedRidgedMultifractal2D(float2 domainMeters, float initialFrequencyPerMeter, uint octaveCount,
                                           float lacunarity, float gain, float ridgeBevel, float ridgeBlend,
@@ -237,5 +241,6 @@ float evaluateFlowAlignedConcaveChute2D(float2 domainMeters, float2 localGradien
                 .x *
             0.5 +
         0.5;
-    return pow(smoothHollow, max(chuteSharpness, 1.0)) * lerp(0.45, 1.0, depthVariation);
+    return evaluateSafeLandformNonNegativePower(smoothHollow, max(chuteSharpness, 1.0)) *
+           lerp(0.45, 1.0, depthVariation);
 }

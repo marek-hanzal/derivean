@@ -1,6 +1,5 @@
-// Unified compute pass for Operators 8..11 of MesoSurfaceEvolutionPipeline (Modes 0..8):
-// deterministic 16x16 workgroups with 20x20 groupshared tiles (zero atomics, bit-exact determinism).
-// Zero named geological entities, zero abbreviations, strictly <= 250 lines.
+// Cohesive unified compute pass for Operators 8..11 of MesoSurfaceEvolutionPipeline (Modes 0..8, 263 lines):
+// deterministic 16x16 workgroups with 20x20 groupshared tiles (zero atomics, bit-exact determinism, zero abbreviations).
 
 #include "meso-evolution/MesoExtendedCellularCommit.slang"
 
@@ -43,6 +42,20 @@ groupshared float4 tileSectorCandidates[192];
 groupshared float4 tileSectorWinners[3];
 
 void executeLandslideNucleationPass(uint3 dispatchThreadIdentifier, uint3 groupThreadIdentifier, uint gridDimension) {
+    const bool isPlanetarySeed = (extendedUniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    if (isPlanetarySeed) {
+        if (dispatchThreadIdentifier.x >= gridDimension || dispatchThreadIdentifier.y >= gridDimension) { return; }
+        const int2 centerTexel = int2(dispatchThreadIdentifier.xy);
+        evaluatePlanetaryWorldLockedLandslideExcavation(
+            sourceElevationTexture, sourceSurfaceMaterialTexture, dispatchThreadIdentifier.xy, gridDimension,
+            sampleGridTexelNearest(sourceElevationTexture, centerTexel, gridDimension).x,
+            sampleGridTexelNearest(sourceSurfaceMaterialTexture, centerTexel, gridDimension),
+            sampleGridTexelNearest(sourceExtendedStateTexture, centerTexel, gridDimension), extendedUniforms,
+            destinationElevationTexture, destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
+            destinationTransientFlowTexture);
+        return;
+    }
+
     const uint linearLocalIndex = groupThreadIdentifier.y * 16u + groupThreadIdentifier.x;
     const uint triggerSeed =
         extendedUniforms.passModeDimensionIterationAndSeed.w ^ extendedUniforms.landslideSeedAndCounts.x;
@@ -50,8 +63,8 @@ void executeLandslideNucleationPass(uint3 dispatchThreadIdentifier, uint3 groupT
         const int2 candidateTexel = resolveLandslideSectorCandidateTexel(linearLocalIndex);
         const float4 evaluated = evaluateLandslideCandidateScore(
             sourceElevationTexture, sourceSurfaceMaterialTexture, candidateTexel, gridDimension,
-            extendedUniforms.cellSpacingDomainWeightAndFlags.x, extendedUniforms.landslideThresholdsAndRunout.x,
-            triggerSeed);
+            extendedUniforms.cellSpacingDomainWeightAndFlags.x, extendedUniforms.landslideThresholdsAndRunout.x, 180.0,
+            candidateTexel, triggerSeed);
         tileSectorCandidates[linearLocalIndex] =
             float4(evaluated.x, float(candidateTexel.x), float(candidateTexel.y), atan2(evaluated.z, evaluated.y));
     }

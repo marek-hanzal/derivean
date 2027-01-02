@@ -1,4 +1,4 @@
-// Cohesive analytical Nyquist-bandlimited distant bedrock relief library (290 lines) shared across Band B/C GPU
+// Cohesive analytical Nyquist-bandlimited distant bedrock relief library (287 lines) shared across Band B/C GPU
 // Terrain Meshlets (weight 1.0) and Band A Sparse SDF outer crossfade (weight 1.0 - bandACarvingEnvelope over
 // 100..130 m): evaluates organically warped non-periodic rock fracture planes, strike-modulated stratigraphic bedding
 // ledges, and multi-scale vertical folded crag-rib buttresses purely from VolumeStack recipe & clipmap state.
@@ -39,8 +39,10 @@ void accumulateOrganicCleavageFractureScale(
         axisOne.anchorCycles + dot(localWorldPoint, axisOne.worldNormalUnit) * axisOne.inverseSpacingMeters,
         axisTwo.anchorCycles + dot(localWorldPoint, axisTwo.worldNormalUnit) * axisTwo.inverseSpacingMeters);
 
-    const int3 blockCell = int3(floor(cleavageCoordinate));
-    const float3 localFraction = cleavageCoordinate - float3(blockCell);
+    const int3 localBlockCell = int3(floor(cleavageCoordinate));
+    const int3 blockCell =
+        int3(axisZero.anchorCellIndex, axisOne.anchorCellIndex, axisTwo.anchorCellIndex) + localBlockCell;
+    const float3 localFraction = cleavageCoordinate - float3(localBlockCell);
     const float3 edgeSignedUnit = localFraction - float3(0.5, 0.5, 0.5);
     const float3 distanceToPlaneMeters = (float3(0.5, 0.5, 0.5) - abs(edgeSignedUnit)) * spacingMeters;
     const float3 edgeSign = float3(edgeSignedUnit.x >= 0.0 ? 1.0 : -1.0, edgeSignedUnit.y >= 0.0 ? 1.0 : -1.0,

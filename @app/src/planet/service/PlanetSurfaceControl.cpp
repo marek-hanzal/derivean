@@ -122,6 +122,12 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     surface.localSurfacePhysicsElapsedSeconds =
         preserveFlowPhysicsClock ? std::max(0.0, surfaceFlow_.store->sessionElapsedSeconds) : 0.0;
     surface.flashlightMode = render::world::SurfaceFlashlightMode::Off;
+    if (relief && surfaceSession_.liveMesoElevationChannel &&
+        relief->liveMesoElevation != surfaceSession_.liveMesoElevationChannel) {
+        auto attachedRelief = std::make_shared<engine::surfaceExplorer::SurfaceRelief>(*relief);
+        attachedRelief->liveMesoElevation = surfaceSession_.liveMesoElevationChannel;
+        relief = std::move(attachedRelief);
+    }
     surface.relief = std::move(relief);
     surface.explorer = placeSurfaceExplorer(landingDirection);
     if (yawRadians && std::isfinite(*yawRadians)) {

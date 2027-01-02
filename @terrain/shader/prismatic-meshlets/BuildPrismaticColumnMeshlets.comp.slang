@@ -37,12 +37,19 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         buildUniforms.cellGridOriginAndDimensions.xy + int2(int(threadIdentifier.x), int(threadIdentifier.y));
     const uint planetSeed = buildUniforms.capacityAndPassFlags.z;
     const float referenceSpacingMeters = max(buildUniforms.referenceSpacingAndInnerRadiusMeters.x, 0.40);
-    const float2 originCoolingUnits =
-        computeWorldLockedCoolingPlaneUnits(gridUniforms, float2(0.0, 0.0), referenceSpacingMeters);
-    const float2 centerCoolingUnits = computeHexagonalSeedCenterUnits(cellCoordinate, planetSeed);
-    const float2 unwarpedChartXZ = (centerCoolingUnits - originCoolingUnits) * referenceSpacingMeters;
-
     const float2 observerHorizontalMeters = buildUniforms.observerChartAndMaximumRadiusMeters.xz;
+    const WorldLockedCoolingPlaneFrame referenceFrame =
+        buildWorldLockedCoolingPlaneFrame(gridUniforms, referenceSpacingMeters);
+    const float2 observerCoolingUnits =
+        projectChartXZToCoolingPlaneUnits(referenceFrame, gridUniforms, observerHorizontalMeters);
+    const float2 centerCoolingUnits =
+        computeHexagonalSeedCenterUnitsWorld(cellCoordinate, referenceFrame.anchorCellOrigin, planetSeed);
+    float2 unwarpedChartXZ = observerHorizontalMeters +
+                             mapCoolingPlaneDeltaToChartXZ(referenceFrame, centerCoolingUnits - observerCoolingUnits);
+    unwarpedChartXZ += mapCoolingPlaneDeltaToChartXZ(
+        referenceFrame,
+        centerCoolingUnits - projectChartXZToCoolingPlaneUnits(referenceFrame, gridUniforms, unwarpedChartXZ));
+
     const float horizontalDistanceToObserver = length(unwarpedChartXZ - observerHorizontalMeters);
     const float maximumRadiusMeters = buildUniforms.observerChartAndMaximumRadiusMeters.w;
     const float innerRadiusMeters = buildUniforms.referenceSpacingAndInnerRadiusMeters.y;
@@ -73,11 +80,21 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     // Recompute exact cooling-plane coordinate at the recipe's exact cellSpacingMeters (matches referenceSpacingMeters
     // on uniform outcrops and adapts cleanly when local edifice thickness varies).
-    const float2 localOriginCoolingUnits =
-        computeWorldLockedCoolingPlaneUnits(gridUniforms, float2(0.0, 0.0), cellSpacingMeters);
-    const float2 exactUnwarpedChartXZ = (centerCoolingUnits - localOriginCoolingUnits) * cellSpacingMeters;
+    const WorldLockedCoolingPlaneFrame localFrame = buildWorldLockedCoolingPlaneFrame(gridUniforms, cellSpacingMeters);
+    const int2 worldCellCoordinate = cellCoordinate + localFrame.anchorCellOrigin;
+    const float2 exactCenterCoolingUnits =
+        computeHexagonalSeedCenterUnitsWorld(cellCoordinate, localFrame.anchorCellOrigin, planetSeed);
+    const float2 localObserverCoolingUnits =
+        projectChartXZToCoolingPlaneUnits(localFrame, gridUniforms, observerHorizontalMeters);
+    float2 exactUnwarpedChartXZ =
+        observerHorizontalMeters +
+        mapCoolingPlaneDeltaToChartXZ(localFrame, exactCenterCoolingUnits - localObserverCoolingUnits);
+    exactUnwarpedChartXZ += mapCoolingPlaneDeltaToChartXZ(
+        localFrame,
+        exactCenterCoolingUnits - projectChartXZToCoolingPlaneUnits(localFrame, gridUniforms, exactUnwarpedChartXZ));
 
-    const float rawTierOffsetMeters = computePrismaticColumnTierOffsetMeters(cellCoordinate, stepSpacingMeters, planetSeed);
+    const float rawTierOffsetMeters =
+        computePrismaticColumnTierOffsetMeters(worldCellCoordinate, stepSpacingMeters, planetSeed);
 
     // Four-step fixed-point inversion of the smooth 64 m 3D cooling-fan warp evaluated at the exact crown elevation so
     // tall and short neighboring columns stay locked strictly parallel along every 2-4 cm cooling joint bisector and
@@ -139,24 +156,26 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     InterlockedMax(indirectDrawCommandWords[1], columnSlot + 1u);
 
     PrismaticColumnGeometryInputs geometryInputs = initializePrismaticColumnGeometryInputs(
-        cellCoordinate, planetSeed, cellRadiusMeters, stepSpacingMeters, recipe.pass4And5Talus.y, centerCoolingUnits,
-        columnCrownChartXZ, crownElevationMeters, solidBedElevationMeters, fanWarpCache, solidBedElevationMeters - 4.2,
-        activeColumnarWeight, unpackColumnFallbackMatterClass(columnContext.packedMetadata),
-        columnContext.fallbackOptics.xyz,
-        columnContext.fallbackOptics.w);
+        worldCellCoordinate, planetSeed, cellRadiusMeters, stepSpacingMeters, recipe.pass4And5Talus.y,
+        exactCenterCoolingUnits, columnCrownChartXZ, crownElevationMeters, solidBedElevationMeters, fanWarpCache,
+        solidBedElevationMeters - 4.2, activeColumnarWeight, unpackColumnFallbackMatterClass(columnContext.packedMetadata),
+        columnContext.fallbackOptics.xyz, columnContext.fallbackOptics.w, localFrame.inverseJacobianRowEast,
+        localFrame.inverseJacobianRowSouth);
 
     [loop]
     for (uint neighborIndex = 0u; neighborIndex < 12u; ++neighborIndex) {
         const int2 neighborCell =
             cellCoordinate + computeStaggeredHexagonalVoronoiNeighborOffset(cellCoordinate, neighborIndex);
-        const float2 neighborCenterUnits = computeHexagonalSeedCenterUnits(neighborCell, planetSeed);
+        const int2 neighborWorldCell = neighborCell + localFrame.anchorCellOrigin;
+        const float2 neighborCenterUnits =
+            computeHexagonalSeedCenterUnitsWorld(neighborCell, localFrame.anchorCellOrigin, planetSeed);
         geometryInputs.neighborCenterCoolingUnits[neighborIndex] = neighborCenterUnits;
         const float2 deltaChartMeters =
-            mapLocalCoolingUnitsToChartOffsetMeters(geometryInputs, neighborCenterUnits - centerCoolingUnits);
+            mapLocalCoolingUnitsToChartOffsetMeters(geometryInputs, neighborCenterUnits - exactCenterCoolingUnits);
         const float neighborBedMeters =
             solidBedElevationMeters + clamp(dot(deltaChartMeters, terrainGradientXZ), -4.0, 4.0);
         const float neighborTierOffset =
-            computePrismaticColumnTierOffsetMeters(neighborCell, stepSpacingMeters, planetSeed);
+            computePrismaticColumnTierOffsetMeters(neighborWorldCell, stepSpacingMeters, planetSeed);
         geometryInputs.neighborCrownElevationsMeters[neighborIndex] =
             neighborBedMeters + neighborTierOffset * activeColumnarWeight;
     }

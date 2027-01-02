@@ -31,6 +31,8 @@ struct LiveMesoTilePoolFrameResult {
     bool active = false;
     bool poolChangedThisFrame = false;
     bool localObserverTileBakedThisFrame = false;
+    bool anyReadbackHarvestedThisFrame = false;
+    bool localObserverReadbackHarvestedThisFrame = false;
     std::uint32_t bakedTileCountThisFrame = 0U;
 };
 
@@ -103,6 +105,8 @@ class LiveMesoSurfaceTilePool final {
                                                    double& elevationMetersOut) const noexcept;
     [[nodiscard]] bool sampleGroundElevationDeltaMeters(double chartEastMeters, double chartSouthMeters,
                                                         double& elevationDeltaMetersOut) const noexcept;
+    [[nodiscard]] bool sampleGroundElevationDeltaAtDirectionMeters(const glm::dvec3& unitDirection,
+                                                                   double& elevationDeltaMetersOut) const noexcept;
     [[nodiscard]] bool queryGroundElevationDeltaEnvelopeMeters(double minimumEastMeters, double maximumEastMeters,
                                                                double minimumSouthMeters, double maximumSouthMeters,
                                                                double& minimumDeltaMetersOut,
@@ -205,11 +209,17 @@ class LiveMesoSurfaceTilePool final {
     std::size_t allocatedGpuBytes_ = 0U;
     std::uint32_t pendingTileCount_ = 0U;
     std::uint32_t bakedTileCountThisFrame_ = 0U;
+    std::uint32_t harvestedReadbackSlotMaskSinceUpdate_ = 0U;
     double lastBakeMilliseconds_ = 0.0;
+    glm::dvec3 activeChartUp_{0.0, 1.0, 0.0};
+    glm::dvec3 activeChartEast_{1.0, 0.0, 0.0};
+    glm::dvec3 activeChartSouth_{0.0, 0.0, 1.0};
+    double activePlanetRadiusMeters_ = 0.0;
     MesoTilePoolUniforms cachedUniforms_{};
     bool initialized_ = false;
     bool planetaryResourcesAllocated_ = false;
     bool active_ = false;
+    bool hasActiveChartFrame_ = false;
 };
 
 } // namespace derivean::terrain::meso_evolution

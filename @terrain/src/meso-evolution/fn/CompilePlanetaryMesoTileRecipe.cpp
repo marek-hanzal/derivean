@@ -1,4 +1,4 @@
-// Cohesive 100% data-driven 11-operator planetary-to-Meso recipe compiler (335 lines; single mapping table owner
+// Cohesive 100% data-driven 11-operator planetary-to-Meso recipe compiler (338 lines; single mapping table owner
 // sharing derived subaerial, hydrological, climatic, and tectonic drivers across all 11 MesoEvolutionRecipe parameter
 // structs with bounded live GPU iteration budgets and zero-work skip when inactive).
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
@@ -97,13 +97,15 @@ MesoEvolutionRecipe compilePlanetaryMesoTileRecipe(const PlanetaryTilePhysicalSu
         .dipEastTangent = dipPerpendicularEast * dipMagnitude,
         .dipSouthTangent = dipPerpendicularSouth * dipMagnitude,
         .lateralVariationAmplitude = std::clamp(0.18F + 0.24F * summary.meanLithosphereFabricStrength, 0.14F, 0.46F),
-        .caprockThresholdElevationMeters = summary.meanElevationMeters + 0.35F * summary.elevationReliefMeters,
+        .caprockThresholdElevationMeters =
+            summary.meanElevationMeters + 0.35F * summary.elevationReliefMeters + planetaryMesoElevationBiasMeters,
         .lateralBandWaveNumber = 0.00058F,
         .basinFloorSofteningWeight = smoothstepFloat(0.35F, 0.85F, summary.meanWatershedConvergence) * 0.38F,
     };
 
     // Pure submerged abyssal tile fast path: skip all subaerial sculpting operators (zero extra GPU work!).
     if (subaerialActivity <= 1.0e-3F) {
+        recipe.tectonicUpliftAndFault.weight = 0.0F;
         recipe.hydraulicErosionAndAlluvial.weight = 0.0F;
         recipe.hydraulicErosionAndAlluvial.coarseIterationCount = 0U;
         recipe.hydraulicErosionAndAlluvial.fineIterationCount = 0U;
@@ -254,8 +256,9 @@ MesoEvolutionRecipe compilePlanetaryMesoTileRecipe(const PlanetaryTilePhysicalSu
         recipe.effusiveFlowAndTephra = {
             .weight = std::clamp(magmaticDrive * 0.75F, 0.0F, 0.75F),
             .iterationCount = static_cast<std::uint32_t>(std::lround(lerpFloat(6.0F, 12.0F, magmaticDrive))),
-            .primarySourceEastMeters = summary.tileCenterEastMeters,
-            .primarySourceSouthMeters = summary.tileCenterSouthMeters,
+            // Planetary mode resolves world-locked 8 km fissure centers directly in world space (tile-independent).
+            .primarySourceEastMeters = 0.0F,
+            .primarySourceSouthMeters = 0.0F,
             .fissureLengthMeters = lerpFloat(850.0F, 1450.0F, magmaticDrive),
             .fissureAzimuthRadians = strikeAzimuthRadians,
             .effusionVolumeRate = lerpFloat(1.4F, 2.8F, magmaticDrive),

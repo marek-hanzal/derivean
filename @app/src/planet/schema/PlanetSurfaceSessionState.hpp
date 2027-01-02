@@ -4,6 +4,7 @@
 #include "surface-inspection/schema/LiveMesoInspectionSampler.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
+#include "surface-relief/schema/LiveMesoElevationChannel.hpp"
 #include "surface-session/schema/SurfaceTimeTransitionState.hpp"
 #include "temporal-super-resolution/schema/TemporalSuperResolutionTelemetry.hpp"
 
@@ -48,6 +49,8 @@ struct PlanetSurfaceSessionState {
     engine::surfaceSession::SurfaceTimeTransitionRequest pendingTimeTransition{};
     std::optional<std::string> pendingTimeTransitionError{};
     std::function<engine::surfaceInspection::LiveMesoInspectionSampler()> liveMesoSamplerProvider;
+    std::shared_ptr<engine::surfaceExplorer::LiveMesoElevationChannel> liveMesoElevationChannel =
+        std::make_shared<engine::surfaceExplorer::LiveMesoElevationChannel>();
     std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> latestBandASignedDistanceField;
 };
 

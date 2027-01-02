@@ -110,8 +110,9 @@ float evaluateSteepWallJointArticulationMeters(float2 domainMeters, float elevat
         evaluateSimplexNoiseWithGradient2D(float2(elevationMeters * 0.0082, jointAxisA.x * 0.0012), seedSalt ^ 0x9E37u)
             .x;
 
+    const float clusteredBase = saturate(max(broadCleftA, broadCleftB * 0.92));
     const float clusteredChuteRecess =
-        -pow(saturate(max(broadCleftA, broadCleftB * 0.92)), 2.0) * 44.0 * lerp(0.15, 1.0, clusterWeight);
+        -(clusteredBase * clusteredBase) * 44.0 * lerp(0.15, 1.0, clusterWeight);
     const float rawSlabArticulation = angularFacetBlock * 18.0 + beddingLedgeStep * 9.0;
     return (clusteredChuteRecess + rawSlabArticulation) * saturate(wallGate);
 }
@@ -148,7 +149,7 @@ float3 evaluateObliqueBedrockFabricSignals(float2 domainHorizontalMeters, float 
     const float shearTraceSecond = 1.0 - evaluateBeveledAbsolute(
         evaluateSimplexNoiseWithGradient2D(shearAxisSecond * float2(0.00168, 0.00066) + float2(-3.2, 2.1), 47303u).x,
         shearBevelWidth);
-    const float conjugateShearCorridor =
-        pow(saturate(max(shearTraceFirst, shearTraceSecond * 0.92)), shearPowerExponent);
+    const float conjugateShearCorridor = evaluateSafeLandformNonNegativePower(
+        saturate(max(shearTraceFirst, shearTraceSecond * 0.92)), shearPowerExponent);
     return float3(primaryStratum, secondaryStratum, conjugateShearCorridor);
 }

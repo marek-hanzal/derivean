@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4 (269 lines): conjugate 3D brittle joint sets, block facet breakup, and sharp V-slot
+// Cohesive VolumeStack Pass 4 (270 lines): conjugate 3D brittle joint sets, block facet breakup, and sharp V-slot
 // crevice carving, with precomputed world-space joint plane basis & segment-break caching for Band A normal taps.
 #pragma once
 
@@ -46,8 +46,9 @@ PrecomputedJointPlaneAxis buildPrecomputedJointPlaneAxis(SparseSdfGridUniforms g
         chartNormalUnit.z * grid.chartSouthWorldAndBandAOuter.xyz);
     axis.worldNormalUnit = worldAxisUnit;
     axis.inverseSpacingMeters = 1.0 / jointSpacingMeters;
-    axis.anchorWholeCycles = frac(dot(float3(grid.anchorWorldWholeMetersAndSeedLow.xyz), worldAxisUnit) *
-                                  axis.inverseSpacingMeters);
+    int unusedAnchorCellIndex;
+    computeExactWorldLockedAxisCellAndFraction(grid, -grid.anchorWorldFractionAndSeedHigh.xyz, worldAxisUnit,
+                                               jointSpacingMeters, unusedAnchorCellIndex, axis.anchorWholeCycles);
     return axis;
 }
 

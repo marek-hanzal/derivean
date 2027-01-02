@@ -107,7 +107,8 @@ float evaluateDendriticMacroSkeletonMeters(float2 domainHorizontalMeters, out fl
     const float mainTroughDistance = evaluateCurvedPathDistanceMeters(
         warpedMeters, float2(780.0, -1680.0), float2(1420.0, 4680.0), -540.0, 240.0, mainTroughProgress);
     const float mainTroughHalfWidth = lerp(460.0, 1280.0, smoothstep(0.0, 1.0, mainTroughProgress));
-    const float passKeepWeight = exp(-pow(mainTroughProgress / 0.18, 2.0)) * 0.52;
+    const float passRatio = mainTroughProgress / 0.18;
+    const float passKeepWeight = exp(-(passRatio * passRatio)) * 0.52;
     const float mainTroughCarve =
         (1.0 - smoothstep(mainTroughHalfWidth * 0.20, mainTroughHalfWidth * 1.48, mainTroughDistance)) *
         (1.0 - passKeepWeight);
@@ -141,7 +142,8 @@ float evaluateDendriticStructuralFieldMeters(float2 domainHorizontalMeters, floa
 
     // Strictly monotonic concave pediment lift feathers massif bases smoothly into the plain (zero cliff-foot crease).
     const float monotonicPedimentMeters =
-        72.0 * pow(smoothstep(0.0, 740.0, troughOpenedSkeletonMeters), 1.52) * (1.0 - 0.44 * troughCorridorMask) *
+        72.0 * evaluateSafeLandformNonNegativePower(smoothstep(0.0, 740.0, troughOpenedSkeletonMeters), 1.52) *
+        (1.0 - 0.44 * troughCorridorMask) *
         outerSafetyMask;
 
     const float sculptedSkeletonMeters =

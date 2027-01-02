@@ -46,7 +46,8 @@ float evaluateIncisedBranchingTrenchCut(float2 trenchSampleMeters, float widthIr
     float mainProgress = 0.0;
     const float mainDistance = evaluateCurvedPathDistanceMeters(
         trenchSampleMeters, mainStartMeters, mainEndMeters, mainArcsMeters.x, mainArcsMeters.y, mainProgress);
-    const float mainWidth = lerp(218.0, 545.0, pow(mainProgress, 1.04)) * widthIrregularity;
+    const float mainWidth =
+        lerp(218.0, 545.0, evaluateSafeLandformNonNegativePower(mainProgress, 1.04)) * widthIrregularity;
     const float mainCut =
         (1.0 - smoothstep(mainWidth * 0.22, mainWidth * 1.82, mainDistance)) *
         smoothstep(0.0, 0.20, mainProgress) * maximumCutStrength;
@@ -54,7 +55,8 @@ float evaluateIncisedBranchingTrenchCut(float2 trenchSampleMeters, float widthIr
     float branchProgress = 0.0;
     const float branchDistance = evaluateCurvedPathDistanceMeters(
         trenchSampleMeters, branchStartMeters, branchEndMeters, branchArcsMeters.x, branchArcsMeters.y, branchProgress);
-    const float branchWidth = lerp(188.0, 390.0, pow(branchProgress, 1.04)) * widthIrregularity;
+    const float branchWidth =
+        lerp(188.0, 390.0, evaluateSafeLandformNonNegativePower(branchProgress, 1.04)) * widthIrregularity;
     const float branchDepthScale = lerp(0.95, 1.0, smoothstep(0.12, 0.64, branchProgress));
     const float branchCut =
         (1.0 - smoothstep(branchWidth * 0.22, branchWidth * 1.80, branchDistance)) *
@@ -81,7 +83,8 @@ float evaluateMonotonicStratifiedWallRise(float normalizedPotential, float strat
     const float steppedBandFraction = smoothstep(0.0, 1.0, smoothstep(0.0, 1.0, bandFraction));
     const float steppedRise = saturate((bandIndex + steppedBandFraction - strataPhaseShift * 0.12) / primaryCycles);
 
-    const float wallInteriorEnvelope = pow(saturate(sin(baseRise * 3.14159265)), 0.65);
+    const float wallInteriorEnvelope =
+        evaluateSafeLandformNonNegativePower(saturate(sin(baseRise * 3.14159265)), 0.65);
     const float ledgeBlend = clamp(strataProminence * 0.72, 0.0, 0.68) * wallInteriorEnvelope;
     const float fineHarmonicPhase = baseRise * (primaryCycles * 2.0) * 6.28318530 - strataPhaseShift;
     const float fineNotch = -0.18 * clamp(strataProminence, 0.0, 1.0) * sin(fineHarmonicPhase) /
@@ -103,7 +106,8 @@ float evaluateBankedEscarpmentTierMeters(float tierPotential, float edgeLow, flo
     const float apronStart = max(edgeLow - cliffWidth * 1.95, 0.008);
     const float apronSpan = max(edgeLow + cliffWidth * 0.85 - apronStart, 0.045);
     const float apronNormalized = saturate((tierPotential - apronStart) / apronSpan);
-    const float apronConcave = pow(apronNormalized * apronNormalized * (3.0 - 2.0 * apronNormalized), 1.62);
+    const float apronConcave =
+        evaluateSafeLandformNonNegativePower(apronNormalized * apronNormalized * (3.0 - 2.0 * apronNormalized), 1.62);
     const float concaveApronMeters = tierHeightMeters * apronFraction * apronConcave;
 
     const float sheerWallMeters = tierHeightMeters * stratifiedWallRise;

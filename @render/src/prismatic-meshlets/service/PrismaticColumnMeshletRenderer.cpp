@@ -1,4 +1,4 @@
-// Cohesive PrismaticColumnMeshletRenderer RAII service (262 lines): lazily allocates and dispatches the GPU
+// Cohesive PrismaticColumnMeshletRenderer RAII service (295 lines): lazily allocates and dispatches the GPU
 // 5-7-sided procedural cooling column pool, Reverse-Z Visibility Channel 2 rasterization, and analytical visibility
 // compute resolve for Band A outcrops (zero GPU memory allocated on non-columnar worlds).
 #include "prismatic-meshlets/service/PrismaticColumnMeshletRenderer.hpp"
@@ -24,44 +24,77 @@ namespace {
 
 using namespace terrain::prismaticMeshlets;
 
-[[nodiscard]] float positiveFraction(float value) noexcept {
-    return value - std::floor(value);
+[[nodiscard]] float reduceScalarAnchorFractionOnHost(std::int32_t wholeMeters, float fractionMeters,
+                                                     float periodMeters) noexcept {
+    const float safePeriod = std::max(periodMeters, 1.0e-3f);
+    const float periodHigh = std::round(safePeriod * 64.0f) * (1.0f / 64.0f);
+    const float periodLow = safePeriod - periodHigh;
+    const auto baseQuotient = static_cast<std::int32_t>(std::floor(static_cast<float>(wholeMeters) / safePeriod));
+    const std::int32_t quotientHigh = (baseQuotient / 4096) * 4096;
+    const std::int32_t quotientLow = baseQuotient - quotientHigh;
+    const float remainderMeters = ((static_cast<float>(wholeMeters) - static_cast<float>(quotientHigh) * periodHigh) -
+                                   static_cast<float>(quotientLow) * periodHigh) -
+                                  static_cast<float>(baseQuotient) * periodLow + fractionMeters;
+    const float normalizedPosition = remainderMeters / safePeriod;
+    return normalizedPosition - std::floor(normalizedPosition);
 }
 
 // Matches Slang computeWorldLockedCoolingPlaneUnits(grid, shearedChartXZ, cellSpacingMeters) for CPU grid centering.
 [[nodiscard]] glm::vec2 computeWorldLockedCoolingPlaneUnitsOnHost(const terrain::sparseSdf::SparseSdfGridUniforms& grid,
                                                                   glm::vec2 shearedChartXZ,
                                                                   float cellSpacingMeters) noexcept {
-    const float inverseSpacing = 1.0f / std::max(cellSpacingMeters, 0.20f);
+    const float safeSpacing = std::max(cellSpacingMeters, 0.20f);
+    const float inverseSpacing = 1.0f / safeSpacing;
+    const glm::vec3 upAxis{grid.chartUpWorldAndBandACutout};
     const glm::ivec3 anchorWhole{grid.anchorWorldWholeMetersAndSeedLow.x, grid.anchorWorldWholeMetersAndSeedLow.y,
                                  grid.anchorWorldWholeMetersAndSeedLow.z};
-    const auto splitHighBlock = [](std::int32_t value) noexcept -> std::int32_t {
-        return (value / 1024) * 1024;
-    };
-    const glm::ivec3 anchorHigh{splitHighBlock(anchorWhole.x), splitHighBlock(anchorWhole.y),
-                                splitHighBlock(anchorWhole.z)};
-    const glm::ivec3 anchorLow = anchorWhole - anchorHigh;
-
-    const glm::vec3 eastAxis{grid.chartEastWorldAndRadius};
-    const glm::vec3 southAxis{grid.chartSouthWorldAndBandAOuter};
-    const glm::vec3 eastHigh = glm::round(eastAxis * 1024.0f) * (1.0f / 1024.0f);
-    const glm::vec3 eastLow = eastAxis - eastHigh;
-    const glm::vec3 southHigh = glm::round(southAxis * 1024.0f) * (1.0f / 1024.0f);
-    const glm::vec3 southLow = southAxis - southHigh;
-
-    const float anchorEastCycles =
-        positiveFraction(glm::dot(glm::vec3(anchorHigh), eastHigh) * inverseSpacing) +
-        positiveFraction((glm::dot(glm::vec3(anchorHigh), eastLow) + glm::dot(glm::vec3(anchorLow), eastAxis)) *
-                         inverseSpacing);
-    const float anchorSouthCycles =
-        positiveFraction(glm::dot(glm::vec3(anchorHigh), southHigh) * inverseSpacing) +
-        positiveFraction((glm::dot(glm::vec3(anchorHigh), southLow) + glm::dot(glm::vec3(anchorLow), southAxis)) *
-                         inverseSpacing);
-
     const glm::vec3 anchorFraction{grid.anchorWorldFractionAndSeedHigh};
-    const float localEastMeters = glm::dot(anchorFraction, eastAxis) + shearedChartXZ.x;
-    const float localSouthMeters = glm::dot(anchorFraction, southAxis) + shearedChartXZ.y;
-    return {anchorEastCycles + localEastMeters * inverseSpacing, anchorSouthCycles + localSouthMeters * inverseSpacing};
+
+    glm::vec3 faceAxisU{1.0f, 0.0f, 0.0f};
+    glm::vec3 faceAxisV{0.0f, 0.0f, 1.0f};
+    std::int32_t anchorWholeU = 0;
+    std::int32_t anchorWholeV = 0;
+    float anchorFractionU = 0.0f;
+    float anchorFractionV = 0.0f;
+    if (std::abs(upAxis.y) >= std::abs(upAxis.x) && std::abs(upAxis.y) >= std::abs(upAxis.z)) {
+        const float signV = upAxis.y >= 0.0f ? 1.0f : -1.0f;
+        faceAxisV.z = signV;
+        anchorWholeU = anchorWhole.x;
+        anchorWholeV = upAxis.y >= 0.0f ? anchorWhole.z : -anchorWhole.z;
+        anchorFractionU = anchorFraction.x;
+        anchorFractionV = anchorFraction.z * signV;
+    } else if (std::abs(upAxis.x) >= std::abs(upAxis.z)) {
+        const float signU = upAxis.x >= 0.0f ? -1.0f : 1.0f;
+        faceAxisU = {0.0f, 0.0f, signU};
+        faceAxisV = {0.0f, -1.0f, 0.0f};
+        anchorWholeU = upAxis.x >= 0.0f ? -anchorWhole.z : anchorWhole.z;
+        anchorWholeV = -anchorWhole.y;
+        anchorFractionU = anchorFraction.z * signU;
+        anchorFractionV = -anchorFraction.y;
+    } else {
+        const float signU = upAxis.z >= 0.0f ? 1.0f : -1.0f;
+        faceAxisU = {signU, 0.0f, 0.0f};
+        faceAxisV = {0.0f, -1.0f, 0.0f};
+        anchorWholeU = upAxis.z >= 0.0f ? anchorWhole.x : -anchorWhole.x;
+        anchorWholeV = -anchorWhole.y;
+        anchorFractionU = anchorFraction.x * signU;
+        anchorFractionV = -anchorFraction.y;
+    }
+
+    constexpr float doubleHexagonalRowHeight = 1.73205080757f;
+    const float anchorColumnFraction = reduceScalarAnchorFractionOnHost(anchorWholeU, anchorFractionU, safeSpacing);
+    const float anchorDoubleRowFraction =
+        reduceScalarAnchorFractionOnHost(anchorWholeV, anchorFractionV, safeSpacing * doubleHexagonalRowHeight);
+    const glm::vec2 anchorFractionUnits{anchorColumnFraction, anchorDoubleRowFraction * doubleHexagonalRowHeight};
+
+    const float planetRadiusMeters = grid.chartEastWorldAndRadius.w;
+    const float sagittaMeters =
+        planetRadiusMeters > 1000.0f ? (glm::dot(shearedChartXZ, shearedChartXZ) / (2.0f * planetRadiusMeters)) : 0.0f;
+    const glm::vec3 worldDelta = shearedChartXZ.x * glm::vec3{grid.chartEastWorldAndRadius} +
+                                 shearedChartXZ.y * glm::vec3{grid.chartSouthWorldAndBandAOuter} -
+                                 sagittaMeters * upAxis;
+    const glm::vec2 projectedMeters{glm::dot(worldDelta, faceAxisU), glm::dot(worldDelta, faceAxisV)};
+    return anchorFractionUnits + projectedMeters * inverseSpacing;
 }
 
 [[nodiscard]] bool findActiveColumnarSpacingMeters(const terrain::sparseSdf::ColumnContextClipmapState& clipmapState,

@@ -1,22 +1,15 @@
-// Physical-geometric helpers for Operator 8 (EffusiveFlowAndTephraPass):
-// Bingham-plastic cellular flow routing with temperature-dependent static yield barrier, crisp bold convex 40..76 m
-// viscous flow tongues, smooth beveled snouts, clean lateral levees, ONE jagged staggered eruptive rift fracture with
-// 4 varied breached spatter ramparts, and downwind elliptical exponential tephra drape (Hulme 1974; Ishihara et al.
-// 1990; Pyle 1989; Bonadonna & Houghton 2005). ZERO fingerprint aliasing, zero abbreviations, <= 250 lines.
+// Cohesive Operator 8 (EffusiveFlowAndTephraPass) physical-geometric owner (272 lines; single owner for world-locked
+// planetary fissure lattice, Bingham-plastic cellular routing, ramparts, and exponential tephra drape; Hulme 1974;
+// Ishihara et al. 1990; Pyle 1989; Bonadonna & Houghton 2005; zero fingerprint aliasing, zero abbreviations).
 #pragma once
 
 #include "landform-sculpture/FoldedSlabNoiseCommon.slang"
 #include "meso-evolution/MesoEvolutionTypes.slang"
 
-void evaluateFissureSourceInjection(float2 domainHorizontalMeters, MesoExtendedOperatorUniforms uniforms,
-                                    out float injectedDepthMetersOut, out float rampartElevationMetersOut) {
-    const float2 sourceCenterMeters = uniforms.effusiveSourceAndFissure.xy;
-    const float fissureLengthMeters = uniforms.effusiveSourceAndFissure.z;
-    const float fissureAzimuthRadians = uniforms.effusiveSourceAndFissure.w;
-    const float effusionVolumeRate = uniforms.effusiveRheologyAndCooling.x;
-    const float iterationProgress = uniforms.effusiveRheologyAndCooling.w;
-    const uint seedSalt = uniforms.passModeDimensionIterationAndSeed.w;
-
+void evaluateSingleFissureSourceContribution(float2 domainHorizontalMeters, float2 sourceCenterMeters,
+                                             float fissureLengthMeters, float fissureAzimuthRadians,
+                                             float effusionVolumeRate, float iterationProgress, uint seedSalt,
+                                             out float injectedDepthMetersOut, out float rampartElevationMetersOut) {
     const float2 fissureTangentUnit = float2(cos(fissureAzimuthRadians), sin(fissureAzimuthRadians));
     const float2 fissureNormalUnit = float2(-fissureTangentUnit.y, fissureTangentUnit.x);
     const float2 relativeMeters = domainHorizontalMeters - sourceCenterMeters;
@@ -73,7 +66,8 @@ void evaluateFissureSourceInjection(float2 domainHorizontalMeters, MesoExtendedO
         maximumVentFlux = max(maximumVentFlux, ventFlux);
 
         const float outerFlank =
-            pow(1.0 - smoothstep(coneRadius * 0.16, coneRadius * 1.32, warpedDistance), 1.18);
+            evaluateSafeMesoNonNegativePower(1.0 - smoothstep(coneRadius * 0.16, coneRadius * 1.32, warpedDistance),
+                                             1.18);
         const float innerVentBowl = 1.0 - smoothstep(coneRadius * 0.12, coneRadius * 0.54, warpedDistance);
         const float downslopeBreach =
             smoothstep(coneRadius * 0.02, coneRadius * 0.42, rotatedAcross) *
@@ -88,6 +82,76 @@ void evaluateFissureSourceInjection(float2 domainHorizontalMeters, MesoExtendedO
     rampartElevationMetersOut = max(maximumRampartMeters - riftCleftCarveMeters, 0.0);
 }
 
+void resolvePlanetaryWorldLockedEffusiveCell(int2 worldCell, float baseAzimuthRadians, uint seedSalt,
+                                             out bool cellActiveOut, out float2 sourceCenterMetersOut,
+                                             out float fissureAzimuthOut) {
+    static const float effusiveWorldCellSpanMeters = 8000.0;
+    const float activeRoll = hashLatticeCellUnit(worldCell, seedSalt ^ 0x45464143u);
+    const bool parityGuaranteed = (((worldCell.x + worldCell.y) & 1) == 0);
+    cellActiveOut = parityGuaranteed || (activeRoll > 0.35);
+    const float offsetEastFraction = 0.22 + 0.56 * hashLatticeCellUnit(worldCell, seedSalt ^ 0x45465831u);
+    const float offsetSouthFraction = 0.22 + 0.56 * hashLatticeCellUnit(worldCell, seedSalt ^ 0x45465932u);
+    const float azimuthJitter = (hashLatticeCellUnit(worldCell, seedSalt ^ 0x4546415Au) - 0.5) * 0.50;
+    sourceCenterMetersOut =
+        (float2(worldCell) + float2(offsetEastFraction, offsetSouthFraction)) * effusiveWorldCellSpanMeters;
+    fissureAzimuthOut = baseAzimuthRadians + azimuthJitter;
+}
+
+void evaluateFissureSourceInjection(float2 domainHorizontalMeters, MesoExtendedOperatorUniforms uniforms,
+                                    out float injectedDepthMetersOut, out float rampartElevationMetersOut) {
+    const float fissureLengthMeters = uniforms.effusiveSourceAndFissure.z;
+    const float fissureAzimuthRadians = uniforms.effusiveSourceAndFissure.w;
+    const float effusionVolumeRate = uniforms.effusiveRheologyAndCooling.x;
+    const float iterationProgress = uniforms.effusiveRheologyAndCooling.w;
+    const uint seedSalt = uniforms.passModeDimensionIterationAndSeed.w;
+    const bool isPlanetarySeed = (uniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+
+    if (!isPlanetarySeed) {
+        evaluateSingleFissureSourceContribution(domainHorizontalMeters, uniforms.effusiveSourceAndFissure.xy,
+                                                fissureLengthMeters, fissureAzimuthRadians, effusionVolumeRate,
+                                                iterationProgress, seedSalt, injectedDepthMetersOut,
+                                                rampartElevationMetersOut);
+        return;
+    }
+
+    // World-locked 8 km lattice so adjacent 10 km tiles sharing a 2,048 m halo evaluate identical effusive fissures.
+    static const float effusiveWorldCellSpanMeters = 8000.0;
+    const int2 baseWorldCell = int2(floor(domainHorizontalMeters / effusiveWorldCellSpanMeters));
+    float maximumInjectedDepth = 0.0;
+    float maximumRampartMeters = 0.0;
+    [unroll]
+    for (int offsetSouth = -1; offsetSouth <= 1; ++offsetSouth) {
+        [unroll]
+        for (int offsetEast = -1; offsetEast <= 1; ++offsetEast) {
+            const int2 candidateCell = baseWorldCell + int2(offsetEast, offsetSouth);
+            bool cellActive = false;
+            float2 cellSourceCenter = float2(0.0, 0.0);
+            float cellAzimuth = 0.0;
+            resolvePlanetaryWorldLockedEffusiveCell(candidateCell, fissureAzimuthRadians, seedSalt, cellActive,
+                                                    cellSourceCenter, cellAzimuth);
+            if (!cellActive) {
+                continue;
+            }
+            const float2 centerDelta = domainHorizontalMeters - cellSourceCenter;
+            const float cullingRadius = max(fissureLengthMeters * 0.5, 220.0) + 650.0;
+            if (dot(centerDelta, centerDelta) > cullingRadius * cullingRadius) {
+                continue;
+            }
+            float cellInjected = 0.0;
+            float cellRampart = 0.0;
+            const uint cellSeedSalt =
+                seedSalt ^ (uint(candidateCell.x) * 73856093u) ^ (uint(candidateCell.y) * 19349663u);
+            evaluateSingleFissureSourceContribution(domainHorizontalMeters, cellSourceCenter, fissureLengthMeters,
+                                                    cellAzimuth, effusionVolumeRate, iterationProgress, cellSeedSalt,
+                                                    cellInjected, cellRampart);
+            maximumInjectedDepth = max(maximumInjectedDepth, cellInjected);
+            maximumRampartMeters = max(maximumRampartMeters, cellRampart);
+        }
+    }
+    injectedDepthMetersOut = maximumInjectedDepth;
+    rampartElevationMetersOut = maximumRampartMeters;
+}
+
 float evaluateBinghamYieldBarrierMeters(float flowTemperature, float yieldStrengthMeters, float neighborDistanceMeters,
                                         float cellSpacingMeters) {
     const float safeTemperature = saturate(flowTemperature);
@@ -95,18 +159,9 @@ float evaluateBinghamYieldBarrierMeters(float flowTemperature, float yieldStreng
     return effectiveYieldMeters * (neighborDistanceMeters / max(cellSpacingMeters * 6.8, 1.0));
 }
 
-float evaluateTephraFalloutBlanketMeters(float2 domainHorizontalMeters, MesoExtendedOperatorUniforms uniforms) {
-    const float tephraFalloutDepthMeters = uniforms.tephraDepthWindAndDispersion.x;
-    if (tephraFalloutDepthMeters <= 0.01) {
-        return 0.0;
-    }
-    const float2 sourceCenterMeters = uniforms.effusiveSourceAndFissure.xy;
-    const float2 rawWindDirection = uniforms.tephraDepthWindAndDispersion.yz;
-    const float2 windUnit = rawWindDirection / max(length(rawWindDirection), 1.0e-4);
-    const float2 crossWindUnit = float2(-windUnit.y, windUnit.x);
-    const float dispersionLengthMeters = max(uniforms.tephraDepthWindAndDispersion.w, 120.0);
-    const uint seedSalt = uniforms.passModeDimensionIterationAndSeed.w;
-
+float evaluateSingleSourceTephraBlanketMeters(float2 domainHorizontalMeters, float2 sourceCenterMeters,
+                                              float2 windUnit, float2 crossWindUnit, float tephraFalloutDepthMeters,
+                                              float dispersionLengthMeters, float naturalIrregularity) {
     const float2 offsetMeters = domainHorizontalMeters - sourceCenterMeters;
     const float alongWindMeters = dot(offsetMeters, windUnit);
     const float crossWindMeters = dot(offsetMeters, crossWindUnit);
@@ -117,10 +172,53 @@ float evaluateTephraFalloutBlanketMeters(float2 domainHorizontalMeters, MesoExte
         (0.42 + 0.24 * smoothstep(0.0, dispersionLengthMeters * 1.5, max(alongWindMeters, 0.0)));
     const float ellipticRadius =
         length(float2(alongWindMeters / max(alongScaleMeters, 40.0), crossWindMeters / max(crossScaleMeters, 40.0)));
+    return tephraFalloutDepthMeters * exp(-ellipticRadius * 1.32) * naturalIrregularity;
+}
+
+float evaluateTephraFalloutBlanketMeters(float2 domainHorizontalMeters, MesoExtendedOperatorUniforms uniforms) {
+    const float tephraFalloutDepthMeters = uniforms.tephraDepthWindAndDispersion.x;
+    if (tephraFalloutDepthMeters <= 0.01) {
+        return 0.0;
+    }
+    const float2 rawWindDirection = uniforms.tephraDepthWindAndDispersion.yz;
+    const float2 windUnit = rawWindDirection / max(length(rawWindDirection), 1.0e-4);
+    const float2 crossWindUnit = float2(-windUnit.y, windUnit.x);
+    const float dispersionLengthMeters = max(uniforms.tephraDepthWindAndDispersion.w, 120.0);
+    const uint seedSalt = uniforms.passModeDimensionIterationAndSeed.w;
     const float naturalIrregularity =
         0.92 + 0.08 * evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00045 + float2(2.1, -1.3), 2u,
                                                     seedSalt ^ 0x6A19u);
-    return tephraFalloutDepthMeters * exp(-ellipticRadius * 1.32) * naturalIrregularity;
+    const bool isPlanetarySeed = (uniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    if (!isPlanetarySeed) {
+        return evaluateSingleSourceTephraBlanketMeters(domainHorizontalMeters, uniforms.effusiveSourceAndFissure.xy,
+                                                       windUnit, crossWindUnit, tephraFalloutDepthMeters,
+                                                       dispersionLengthMeters, naturalIrregularity);
+    }
+
+    static const float effusiveWorldCellSpanMeters = 8000.0;
+    const int2 baseWorldCell = int2(floor(domainHorizontalMeters / effusiveWorldCellSpanMeters));
+    float maximumTephraMeters = 0.0;
+    [unroll]
+    for (int offsetSouth = -1; offsetSouth <= 1; ++offsetSouth) {
+        [unroll]
+        for (int offsetEast = -1; offsetEast <= 1; ++offsetEast) {
+            bool cellActive = false;
+            float2 cellSourceCenter = float2(0.0, 0.0);
+            float unusedAzimuth = 0.0;
+            resolvePlanetaryWorldLockedEffusiveCell(baseWorldCell + int2(offsetEast, offsetSouth),
+                                                    uniforms.effusiveSourceAndFissure.w, seedSalt, cellActive,
+                                                    cellSourceCenter, unusedAzimuth);
+            if (!cellActive) {
+                continue;
+            }
+            maximumTephraMeters = max(
+                maximumTephraMeters,
+                evaluateSingleSourceTephraBlanketMeters(domainHorizontalMeters, cellSourceCenter, windUnit,
+                                                        crossWindUnit, tephraFalloutDepthMeters,
+                                                        dispersionLengthMeters, naturalIrregularity));
+        }
+    }
+    return maximumTephraMeters;
 }
 
 void evaluateFineEffusiveAndTephraProjection(float2 domainHorizontalMeters, float baseFineElevationMeters,
@@ -140,7 +238,7 @@ void evaluateFineEffusiveAndTephraProjection(float2 domainHorizontalMeters, floa
     //    flow core, and broad 130..240 m smooth macro swells (100% ZERO fingerprint aliasing!).
     const float safeSolidified = max(solidifiedDepthMeters, 0.0);
     const float smoothMarginRamp = smoothstep(1.5, 16.0, safeSolidified);
-    const float rawConvexMeters = pow(safeSolidified / 22.0, 0.72) * 44.0;
+    const float rawConvexMeters = evaluateSafeMesoNonNegativePower(safeSolidified / 22.0, 0.72) * 44.0;
     const float bodyThicknessMeters = 88.0 * (1.0 - exp(-rawConvexMeters / 88.0)) * smoothMarginRamp;
 
     const float broadMarginBand =

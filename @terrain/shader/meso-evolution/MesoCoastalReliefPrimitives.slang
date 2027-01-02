@@ -45,7 +45,7 @@ float evaluateAngularRockSpireMeters(float2 domainHorizontalMeters, float2 spire
 
     // Steep cleaved rock walls rising sharply to a craggy pointed/tilted knife-edge spire crest (NOT flat mushroom top!).
     const float wallRise = 1.0 - smoothstep(0.18, 1.08, facetNorm);
-    const float pointedPeak = pow(saturate(1.0 - facetNorm * 0.92), 0.72);
+    const float pointedPeak = evaluateSafeMesoNonNegativePower(saturate(1.0 - facetNorm * 0.92), 0.72);
     const float tiltedRidgeCrown =
         saturate(0.76 + 0.28 * scaled.x - 0.16 * abs(scaled.y) +
                  0.22 * evaluateSimplexNoiseWithGradient2D(domainHorizontalMeters * 0.014, seedSalt ^ 0x73D1u).x);
@@ -65,7 +65,7 @@ float evaluateStratifiedCliffRise(float landProgress, float headlandCompetence, 
     const float bandFraction = scaledPhase - bandIndex;
     const float steppedRise =
         saturate((bandIndex + smoothstep(0.0, 1.0, smoothstep(0.0, 1.0, bandFraction)) - strataPhaseShift * 0.10) / 3.0);
-    const float interior = pow(saturate(sin(baseRise * 3.14159265)), 0.72);
+    const float interior = evaluateSafeMesoNonNegativePower(saturate(sin(baseRise * 3.14159265)), 0.72);
     return saturate(lerp(baseRise, steppedRise, 0.56 * interior * headlandCompetence));
 }
 
@@ -87,17 +87,23 @@ void evaluateTiltedCoastalMarginSurface(float2 domainHorizontalMeters, MesoTecto
     const float angularCliffNotch =
         evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00175 + float2(2.4, -3.1), 3u, seedSalt ^ 0x892Fu) *
         295.0;
-    const float geoCleftPrimary = exp(-pow((domainHorizontalMeters.x + 1480.0) / 165.0, 2.0)) * 590.0;
-    const float geoCleftSecondary = exp(-pow((domainHorizontalMeters.x + 2360.0) / 120.0, 2.0)) * 340.0;
+    const float geoCleftPrimaryRatio = (domainHorizontalMeters.x + 1480.0) / 165.0;
+    const float geoCleftSecondaryRatio = (domainHorizontalMeters.x + 2360.0) / 120.0;
+    const float geoCleftPrimary = exp(-(geoCleftPrimaryRatio * geoCleftPrimaryRatio)) * 590.0;
+    const float geoCleftSecondary = exp(-(geoCleftSecondaryRatio * geoCleftSecondaryRatio)) * 340.0;
 
+    const float mainHeadlandRatio = (domainHorizontalMeters.x + 1850.0) / 1360.0;
+    const float eastPointRatio = (domainHorizontalMeters.x - 3650.0) / 1060.0;
     const float mainHeadland =
-        exp(-pow((domainHorizontalMeters.x + 1850.0) / 1360.0, 2.0)) * 2340.0 - geoCleftPrimary - geoCleftSecondary;
-    const float eastPointHeadland = exp(-pow((domainHorizontalMeters.x - 3650.0) / 1060.0, 2.0)) * 1680.0;
+        exp(-(mainHeadlandRatio * mainHeadlandRatio)) * 2340.0 - geoCleftPrimary - geoCleftSecondary;
+    const float eastPointHeadland = exp(-(eastPointRatio * eastPointRatio)) * 1680.0;
     const float promontoryMeters = max(mainHeadland, eastPointHeadland);
     const float headlandCompetence = smoothstep(240.0, 1180.0, promontoryMeters);
 
-    const float mainBayRecess = exp(-pow((domainHorizontalMeters.x - 980.0) / 1450.0, 2.0)) * 1180.0;
-    const float westCoveRecess = exp(-pow((domainHorizontalMeters.x + 4150.0) / 920.0, 2.0)) * 680.0;
+    const float mainBayRatio = (domainHorizontalMeters.x - 980.0) / 1450.0;
+    const float westCoveRatio = (domainHorizontalMeters.x + 4150.0) / 920.0;
+    const float mainBayRecess = exp(-(mainBayRatio * mainBayRatio)) * 1180.0;
+    const float westCoveRecess = exp(-(westCoveRatio * westCoveRatio)) * 680.0;
     const float bayEmbaymentMask = saturate((mainBayRecess + westCoveRecess * 0.72) / 820.0);
 
     const float coastLineSouthMeters = shelfTransitionSouth + promontoryMeters - mainBayRecess - westCoveRecess +
@@ -143,8 +149,11 @@ void evaluateTiltedCoastalMarginSurface(float2 domainHorizontalMeters, MesoTecto
     const float cliffRimGullyBand =
         headlandCompetence * smoothstep(-980.0, -90.0, signedSeawardMeters) *
         (1.0 - smoothstep(10.0, 120.0, signedSeawardMeters));
+    const float clampedGullyFirst = saturate(gullyFieldFirst);
     const float cliffRimGulliesMeters =
-        (pow(saturate(gullyFieldFirst), 3.0) * 56.0 + pow(saturate(gullyFieldSecond), 3.2) * 32.0) * cliffRimGullyBand;
+        (clampedGullyFirst * clampedGullyFirst * clampedGullyFirst * 56.0 +
+         evaluateSafeMesoNonNegativePower(saturate(gullyFieldSecond), 3.2) * 32.0) *
+        cliffRimGullyBand;
 
     // Crisp incised coastal creek valley draining inland tableland cleanly into the wide central sandy bay.
     const float mainCreekAxisEast =
@@ -199,7 +208,7 @@ void evaluateTiltedCoastalMarginSurface(float2 domainHorizontalMeters, MesoTecto
     float spitProgress = 0.0;
     const float spitDistanceMeters = evaluateCurvedPathDistanceMeters(
         domainHorizontalMeters, float2(-760.0, 540.0), float2(1620.0, -60.0), -405.0, 130.0, spitProgress);
-    const float spitHalfWidthMeters = lerp(240.0, 64.0, pow(spitProgress, 0.82));
+    const float spitHalfWidthMeters = lerp(240.0, 64.0, evaluateSafeMesoNonNegativePower(spitProgress, 0.82));
     const float spitCrossRatio = spitDistanceMeters / max(spitHalfWidthMeters, 34.0);
     const float spitTipTaper = 1.0 - smoothstep(0.78, 1.02, spitProgress);
     const float spitProfile = (1.0 - smoothstep(0.0, 1.48, spitCrossRatio)) * (0.20 + 0.80 * spitTipTaper);

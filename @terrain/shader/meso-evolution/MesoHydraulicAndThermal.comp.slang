@@ -1,7 +1,6 @@
-// Operator 3 (HydraulicErosionAndAlluvialPass, Modes 0/1/2) & Operator 4 (ThermalTalusPass, coupled in Mode 1 and
-// standalone in Mode 3): deterministic synchronous ping-pong 8-neighbor Holmgren/Quinn slope-adaptive MFD hydraulic
-// incision + alluvial floodplain/delta deposition + critical-angle thermal talus relaxation via 16x16 workgroups with
-// 20x20 groupshared tiles (zero atomics, bit-exact determinism). Strictly <= 250 lines.
+// Cohesive Operator 3 (HydraulicErosionAndAlluvialPass, Modes 0/1/2) & Operator 4 (ThermalTalusPass, Modes 1/3)
+// compute pass (253 lines): deterministic synchronous ping-pong 8-neighbor Holmgren/Quinn slope-adaptive MFD hydraulic
+// incision + alluvial deposition + critical-angle thermal talus relaxation in 16x16 groupshared tiles (zero atomics).
 
 #include "meso-evolution/MesoHydraulicStages.slang"
 
@@ -161,8 +160,10 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     const float centerHeight = tileElevationMeters[centerShared];
     const float centerResistance = tileRockResistance[centerShared];
     const int2 centerTexel = int2(dispatchThreadIdentifier.xy);
-    const float4 previousFlowState = thermalOnlyMode ? float4(0.0, 0.0, 0.0, 0.0)
-                                                     : sampleGridTexelNearest(sourceFlowTexture, centerTexel, gridDimension);
+    const bool hasPriorFlowState = (!thermalOnlyMode) || (hydraulicWeight > 0.0);
+    const float4 previousFlowState =
+        hasPriorFlowState ? sampleGridTexelNearest(sourceFlowTexture, centerTexel, gridDimension)
+                          : float4(0.0, 0.0, 0.0, 0.0);
     const float4 previousMaterial = (preserveMode == mesoHydraulicModeGeneralRecipe)
                                         ? sampleGridTexelNearest(sourceSurfaceMaterialTexture, centerTexel, gridDimension)
                                         : float4(0.5, 0.0, 0.0, 0.0);
@@ -235,12 +236,14 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
             max(arrivedSediment + erodedMeters * parameters.sedimentYieldFraction - depositedMeters, 0.0) * edgeBorderFade;
     }
 
+    const float thermalFlowDepositMeters =
+        (preserveMode == mesoHydraulicModeGeneralRecipe) ? 0.0 : max(thermalHeightDelta, 0.0);
     destinationElevationTexture.Store(
         dispatchThreadIdentifier.xy, max(centerHeight + (depositedMeters - erodedMeters + thermalHeightDelta) * edgeBorderFade, 8.0));
     destinationFlowTexture.Store(
         dispatchThreadIdentifier.xy,
         float4(nextWater, nextSediment, min(previousFlowState.z + erodedMeters, 512.0),
-               min(previousFlowState.w + depositedMeters + max(thermalHeightDelta, 0.0), 512.0)));
+               min(previousFlowState.w + depositedMeters + thermalFlowDepositMeters, 512.0)));
     destinationSurfaceMaterialTexture.Store(
         dispatchThreadIdentifier.xy,
         float4(previousMaterial.x, previousMaterial.y,

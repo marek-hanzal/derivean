@@ -80,15 +80,18 @@ namespace derivean::engine::test::detail {
         return false;
     }
 
-    // 2. Stratified canyon vertical joint flutes, rim alcoves, coalescing talus fans, and Nyquist/boundary bounds.
+    // 2. Stratified canyon macro rock-buttress spurs, rim alcoves (460/185/86 m), coalescing talus fans, and
+    //    Nyquist/boundary bounds (sub-50 m vertical flutes are delegated to world-locked 5.88 m Live Meso per #816).
     const auto& canyonFrames =
         terrainArchetypes::detail::buildGlobalIcosahedralAxisFrames(alpineContext.planetSeed ^ 0x5354524154494632ULL);
     double peakVerticalFlute = 0.0;
+    double peakAlcoveReEntrant = 0.0;
+    double peakWallCoordinateDelta = 0.0;
     double peakTalusDepositMeters = 0.0;
     double peakTalusWeight = 0.0;
     double plateauRimLeakMeters = 0.0;
     double gorgeFloorLeakMeters = 0.0;
-    double horizonFluteLeak = 0.0;
+    double horizonWallDeltaLeak = 0.0;
     for (int sampleStep = 0; sampleStep < 48; ++sampleStep) {
         const core::Vector3Double direction = core::normalizeVector(core::addVectors(
             alpineContext.unitDirection,
@@ -105,19 +108,23 @@ namespace derivean::engine::test::detail {
         const auto horizonSample = terrainArchetypes::detail::evaluateStratifiedIncisionWallSculpting(
             surfaceMeters, 0.42, 1.0, 4'096.0, canyonFrames, alpineContext.planetSeed);
         peakVerticalFlute = std::max(peakVerticalFlute, cliffSample.verticalFluteMask);
+        peakAlcoveReEntrant = std::max(peakAlcoveReEntrant, cliffSample.alcoveReEntrantMask);
+        peakWallCoordinateDelta = std::max(peakWallCoordinateDelta, std::abs(cliffSample.wallCoordinateDelta));
         peakTalusDepositMeters = std::max(peakTalusDepositMeters, benchSample.talusFanDepositMeters);
         peakTalusWeight = std::max(peakTalusWeight, benchSample.talusFanWeight);
         plateauRimLeakMeters = std::max(plateauRimLeakMeters, std::abs(rimSample.talusFanDepositMeters));
         gorgeFloorLeakMeters = std::max(gorgeFloorLeakMeters, std::abs(floorSample.talusFanDepositMeters));
-        horizonFluteLeak = std::max(horizonFluteLeak, horizonSample.verticalFluteMask);
+        horizonWallDeltaLeak = std::max(horizonWallDeltaLeak, std::abs(horizonSample.wallCoordinateDelta));
     }
-    if (!(peakVerticalFlute > 0.35 && peakTalusDepositMeters > 10.0 && peakTalusWeight > 0.35 &&
-          plateauRimLeakMeters < 1.0e-6 && gorgeFloorLeakMeters < 1.0e-6 && horizonFluteLeak < 1.0e-6)) {
+    if (!(peakAlcoveReEntrant > 0.35 && peakWallCoordinateDelta > 0.02 && peakVerticalFlute == 0.0 &&
+          peakTalusDepositMeters > 10.0 && peakTalusWeight > 0.35 && plateauRimLeakMeters < 1.0e-6 &&
+          gorgeFloorLeakMeters < 1.0e-6 && horizonWallDeltaLeak < 1.0e-6)) {
         std::fprintf(stderr,
-                     "[FAIL] TerrainArchetypeTests: canyon flutes/talus check failed "
-                     "(flute=%.2f talusM=%.1f talusW=%.2f rim=%.4f floor=%.4f horizon=%.4f)\n",
-                     peakVerticalFlute, peakTalusDepositMeters, peakTalusWeight, plateauRimLeakMeters,
-                     gorgeFloorLeakMeters, horizonFluteLeak);
+                     "[FAIL] TerrainArchetypeTests: canyon buttress/alcove/talus check failed "
+                     "(alcove=%.2f wallDelta=%.3f flute=%.2f talusM=%.1f talusW=%.2f rim=%.4f floor=%.4f "
+                     "horizon=%.4f)\n",
+                     peakAlcoveReEntrant, peakWallCoordinateDelta, peakVerticalFlute, peakTalusDepositMeters,
+                     peakTalusWeight, plateauRimLeakMeters, gorgeFloorLeakMeters, horizonWallDeltaLeak);
         return false;
     }
 

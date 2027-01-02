@@ -56,13 +56,16 @@ namespace derivean::engine::test::detail {
     if (!maficRecipe.active || maficRecipe.recipe.columnarCoolingJointWeight < 0.90 ||
         maficRecipe.recipe.columnarCoolingCellRadiusMeters < 0.28 ||
         maficRecipe.recipe.columnarCoolingCellRadiusMeters > 1.10 ||
-        maficRecipe.recipe.facetedPolyhedralBlockWeight < 0.70 || maficRecipe.recipe.embeddedMegablockWeight < 0.70 ||
+        maficRecipe.recipe.columnarStepFractureSpacingMeters <= 0.0 ||
+        maficRecipe.recipe.facetedPolyhedralBlockWeight < 0.70 || maficRecipe.recipe.embeddedMegablockWeight != 0.0 ||
         buriedRecipe.recipe.columnarCoolingJointWeight > 1.0e-6 ||
         moltenCoolingCheck.recipe.columnarCoolingJointWeight > 1.0e-6) {
         std::fprintf(stderr,
                      "[FAIL] PrismaticChecks: Pass 4b data-driven modulation failed "
-                     "(mafic=%.2f radius=%.2f buried=%.2f molten=%.2f)\n",
+                     "(mafic=%.2f radius=%.2f step=%.2f faceted=%.2f megablock=%.2f buried=%.2f molten=%.2f)\n",
                      maficRecipe.recipe.columnarCoolingJointWeight, maficRecipe.recipe.columnarCoolingCellRadiusMeters,
+                     maficRecipe.recipe.columnarStepFractureSpacingMeters,
+                     maficRecipe.recipe.facetedPolyhedralBlockWeight, maficRecipe.recipe.embeddedMegablockWeight,
                      buriedRecipe.recipe.columnarCoolingJointWeight,
                      moltenCoolingCheck.recipe.columnarCoolingJointWeight);
         return false;

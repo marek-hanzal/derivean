@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (443 lines): coordinates toroidal ColumnContextClipmap updates via
+// Cohesive GPU Sparse 3D SDF renderer service (445 lines): coordinates toroidal ColumnContextClipmap updates via
 // coalesced UnifiedMemoryUploadRing batches, identical-state upload elision, 4-ring brick atlas baking, raymarch
 // visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
@@ -254,7 +254,7 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
             const std::uint32_t spanEnd = std::min(span.firstCellIndex + span.cellCount, affectedCellLimit);
             detail::markMesoDirtyBitmaskRange(scratchMesoDirtyBitmask_, span.firstCellIndex, spanEnd);
         }
-        if (mesoPoolResult.localObserverTileBakedThisFrame) {
+        if (mesoPoolResult.localObserverTileBakedThisFrame || mesoPoolResult.localObserverReadbackHarvestedThisFrame) {
             collisionBubbleController_.invalidate(true);
         }
     }
@@ -336,7 +336,9 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
             terrain::sparseSdf::detail::planCollisionBubbleRefreshRequest(
                 explorer, relief, observerChartMeters, planetRadiusMeters, nextIdentity.sourceMatterRevision,
                 nextIdentity.liveOverlayRevision, allowProgressiveStreaming,
-                identityChanged || mesoPoolResult.localObserverTileBakedThisFrame, latestField.get());
+                identityChanged || mesoPoolResult.localObserverTileBakedThisFrame ||
+                    mesoPoolResult.localObserverReadbackHarvestedThisFrame,
+                latestField.get());
         if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
             double mesoDeltaMeters = 0.0;
             if (liveMesoSurfaceTilePool->sampleGroundElevationDeltaMeters(explorer.chartMeters.x,

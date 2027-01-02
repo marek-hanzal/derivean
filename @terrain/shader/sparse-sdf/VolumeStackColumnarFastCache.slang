@@ -1,4 +1,4 @@
-// Cohesive Pass 4b fast columnar sharp-feature cache (585 lines): captures 7-cell staggered-hexagonal Voronoi star
+// Cohesive Pass 4b fast columnar sharp-feature cache (591 lines): captures 7-cell staggered-hexagonal Voronoi star
 // neighbors with CCW flanking planes, tilted V-notch transverse cross-fractures, recessed interlocking joint floor,
 // and zero-hash collapsed-segment descriptors ONCE at the hit point so Pass 1c-A and catalog Pass 3b taps evaluate
 // with zero Voronoi search loops, zero hashes, and zero world-anchor operations.
@@ -246,8 +246,10 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
         -float2(fanWarpCache.displacementGradientEast.y, fanWarpCache.displacementGradientSouth.y),
         float2(-0.55, -0.55), float2(0.55, 0.55));
     const float cosineTilt = rsqrt(1.0 + dot(columnAxisTiltXZ, columnAxisTiltXZ));
-    const float2 coolingCoordinate = computeWorldLockedCoolingPlaneUnits(
-        grid, chartPointMeters.xz + fanDisplacementXZ, cellSpacingMeters);
+    const WorldLockedCoolingPlaneFrame coolingFrame = buildWorldLockedCoolingPlaneFrame(grid, cellSpacingMeters);
+    const int2 anchorCellOrigin = coolingFrame.anchorCellOrigin;
+    const float2 coolingCoordinate =
+        projectChartXZToCoolingPlaneUnits(coolingFrame, grid, chartPointMeters.xz + fanDisplacementXZ);
 
     const float hexagonalRowHeight = 0.8660254;
     const int baseRow = int(floor(coolingCoordinate.y / hexagonalRowHeight));
@@ -259,7 +261,7 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
     // 7-cell counter-clockwise staggered-hexagonal star: caches all 6 base neighbors so ~85% of pixels skip Loop 2
     // re-hashing while directly pairing each neighbor with its (index - 1) and (index + 1) flanking wall planes.
     const int2 baseCell = int2(baseColumn, baseRow);
-    const float2 baseCenterUnits = computeHexagonalSeedCenterUnits(baseCell, planetSeed);
+    const float2 baseCenterUnits = computeHexagonalSeedCenterUnitsWorld(baseCell, anchorCellOrigin, planetSeed);
     int2 winningCell = baseCell;
     float2 winningCenterUnits = baseCenterUnits;
     float2 winningDeltaUnits = baseCenterUnits - coolingCoordinate;
@@ -268,7 +270,7 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
     [loop]
     for (uint starIndex = 0u; starIndex < 6u; ++starIndex) {
         const int2 candidateCell = baseCell + computeCounterClockwiseHexagonalNeighborOffset(baseCell, starIndex);
-        const float2 centerUnits = computeHexagonalSeedCenterUnits(candidateCell, planetSeed);
+        const float2 centerUnits = computeHexagonalSeedCenterUnitsWorld(candidateCell, anchorCellOrigin, planetSeed);
         cachedBaseNeighborCenters[starIndex] = centerUnits;
         const float2 deltaUnits = centerUnits - coolingCoordinate;
         const float distanceSquared = dot(deltaUnits, deltaUnits);
@@ -295,15 +297,17 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
         neighborCells[neighborIndex] =
             winningCell + computeCounterClockwiseHexagonalNeighborOffset(winningCell, neighborIndex);
         neighborCentersUnits[neighborIndex] =
-            winningIsBaseCell ? cachedBaseNeighborCenters[neighborIndex]
-                              : computeHexagonalSeedCenterUnits(neighborCells[neighborIndex], planetSeed);
+            winningIsBaseCell
+                ? cachedBaseNeighborCenters[neighborIndex]
+                : computeHexagonalSeedCenterUnitsWorld(neighborCells[neighborIndex], anchorCellOrigin, planetSeed);
     }
 
+    const int2 winningWorldCell = winningCell + anchorCellOrigin;
     const float winningTierHash =
-        hashPrismaticCellUnitFloat(int3(winningCell.x, 37, winningCell.y), planetSeed ^ 0x53544550u);
+        hashPrismaticCellUnitFloat(int3(winningWorldCell.x, 37, winningWorldCell.y), planetSeed ^ 0x53544550u);
     const float winningTierOffsetMeters = (floor(winningTierHash * 6.0) * 0.20 - 0.24) * stepSpacingMeters * 1.85;
     float winningAxialDepthMeters = 0.0;
-    const float2 winningDeltaMeters = winningDeltaUnits * cellSpacingMeters;
+    const float2 winningDeltaMeters = mapCoolingPlaneDeltaToChartXZ(coolingFrame, winningDeltaUnits);
     const float winningCapMeters = evaluateCachedPerpendicularCrownMeters(
         winningTierOffsetMeters, winningDeltaMeters, chartPointMeters, solidBedElevationMeters, terrainGradientXZ,
         columnAxisTiltXZ, cosineTilt, winningAxialDepthMeters);
@@ -348,8 +352,9 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
             evaluateColumnarBisectorScaleMeters(nextNormalUnit, cellSpacingMeters, fanWarpCache);
         const float2 nextMidpointUnits = 0.5 * (neighborCenterUnits + neighborCentersUnits[nextIndex]);
 
-        const float neighborTierHash = hashPrismaticCellUnitFloat(
-            int3(neighborCells[neighborIndex].x, 37, neighborCells[neighborIndex].y), planetSeed ^ 0x53544550u);
+        const int2 neighborWorldCell = neighborCells[neighborIndex] + anchorCellOrigin;
+        const float neighborTierHash =
+            hashPrismaticCellUnitFloat(int3(neighborWorldCell.x, 37, neighborWorldCell.y), planetSeed ^ 0x53544550u);
 
         CachedColumnarNeighborPlanes candidatePlane;
         candidatePlane.active = true;
@@ -391,7 +396,8 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
             prismBest = candidatePlane;
             prismBestIndex = neighborIndex;
             closestNeighborCell = neighborCells[neighborIndex];
-            closestNeighborDeltaMeters = (neighborCenterUnits - coolingCoordinate) * cellSpacingMeters;
+            closestNeighborDeltaMeters =
+                mapCoolingPlaneDeltaToChartXZ(coolingFrame, neighborCenterUnits - coolingCoordinate);
             closestNeighborWallMeters = neighborWallMeters;
             closestNeighborCapMeters = neighborCapMeters;
             closestNeighborAxialDepthMeters = neighborAxialDepthMeters;
@@ -413,7 +419,7 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
 
     int winningDrumSegmentIndex = 0;
     const CachedColumnarTransverseCrack winningCrack = captureCachedColumnarTransverseCrack(
-        winningCell, winningDeltaMeters, winningAxialDepthMeters, stepSpacingMeters, slopeGradient, planetSeed,
+        winningWorldCell, winningDeltaMeters, winningAxialDepthMeters, stepSpacingMeters, slopeGradient, planetSeed,
         winningDrumSegmentIndex);
     float winningCrossFractureMask = 0.0;
     winningPrismMeters += evaluateCachedColumnarTransverseCrackOffsetMeters(
@@ -425,21 +431,21 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
     float neighborCrossFractureMask = 0.0;
     if (minimumNeighborPrismMeters < winningPrismMeters + 0.12) {
         neighborCrack = captureCachedColumnarTransverseCrack(
-            closestNeighborCell, closestNeighborDeltaMeters, closestNeighborAxialDepthMeters, stepSpacingMeters,
-            slopeGradient, planetSeed, neighborDrumSegmentIndex);
+            closestNeighborCell + anchorCellOrigin, closestNeighborDeltaMeters, closestNeighborAxialDepthMeters,
+            stepSpacingMeters, slopeGradient, planetSeed, neighborDrumSegmentIndex);
         minimumNeighborPrismMeters += evaluateCachedColumnarTransverseCrackOffsetMeters(
             neighborCrack, closestNeighborDeltaMeters, closestNeighborAxialDepthMeters, closestNeighborWallMeters,
             closestNeighborCapMeters, slopeGradient, neighborCrossFractureMask);
     }
 
     float shrunkenColonnadeMeters = winningPrismMeters;
-    int2 visualCell = winningCell;
+    int2 visualCell = winningWorldCell;
     int visualDrumSegmentIndex = winningDrumSegmentIndex;
     float visualCapMinusWall = winningCapMeters - winningWallMeters;
     float visualCrossFractureMask = winningCrossFractureMask;
     if (minimumNeighborPrismMeters < winningPrismMeters) {
         shrunkenColonnadeMeters = minimumNeighborPrismMeters;
-        visualCell = closestNeighborCell;
+        visualCell = closestNeighborCell + anchorCellOrigin;
         visualDrumSegmentIndex = neighborDrumSegmentIndex;
         visualCapMinusWall = closestNeighborCapMeters - closestNeighborWallMeters;
         visualCrossFractureMask = neighborCrossFractureMask;
@@ -450,7 +456,7 @@ float captureColumnarCoolingTetrahedronCacheWithFanOffset(
                                                 : min(winningCapMeters, minimumUnshrunkenNeighborMeters);
     const float jointCoreMeters = unshrunkenColonnadeMeters + jointRecessDepthMeters;
     const float colonnadeMeters = min(shrunkenColonnadeMeters, jointCoreMeters);
-    const float jointFloorMask = smoothstep(0.012, -0.004, jointCoreMeters - shrunkenColonnadeMeters);
+    const float jointFloorMask = 1.0 - smoothstep(-0.004, 0.012, jointCoreMeters - shrunkenColonnadeMeters);
 
     tetrahedronCacheOut.active = true;
     tetrahedronCacheOut.cellSpacingMeters = cellSpacingMeters;

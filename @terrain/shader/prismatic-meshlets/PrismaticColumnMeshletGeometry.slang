@@ -1,4 +1,4 @@
-// Cohesive shared pure-geometry procedural 5-7-sided prismatic cooling column meshlet builder (543 lines):
+// Cohesive shared pure-geometry procedural 5-7-sided prismatic cooling column meshlet builder (551 lines):
 // executes exact 2D counter-clockwise Sutherland-Hodgman Voronoi half-plane clipping on the staggered hexagonal
 // cooling lattice with exact 2-4 cm cooling-joint inset, vertical corner bevels, beveled top rims, tilted polygonal
 // cleavage caps, 3 irregular tilted V-notch transverse cross-fracture bands with subtle per-drum lateral offsets,
@@ -46,7 +46,8 @@ PrismaticColumnGeometryInputs initializePrismaticColumnGeometryInputs(
     int2 cellCoordinate, uint planetSeed, float cellRadiusMeters, float stepSpacingMeters, float sharpEdgeBevelMeters,
     float2 centerCoolingUnits, float2 columnCrownChartXZ, float crownElevationMeters, float solidBedElevationMeters,
     ColumnarCoolingFanWarpCache fanWarpCache, float minimumBaseElevationMeters, float activeWeight, uint matterClass,
-    float3 baseLinearAlbedoRgb, float baseRoughness) {
+    float3 baseLinearAlbedoRgb, float baseRoughness,
+    float2 coolingToChartRowEast = float2(1.0, 0.0), float2 coolingToChartRowSouth = float2(0.0, 1.0)) {
     const float jacobianEastEast = 1.0 + fanWarpCache.displacementGradientEast.x;
     const float jacobianEastSouth = fanWarpCache.displacementGradientEast.z;
     const float jacobianSouthEast = fanWarpCache.displacementGradientSouth.x;
@@ -54,13 +55,20 @@ PrismaticColumnGeometryInputs initializePrismaticColumnGeometryInputs(
     const float determinant = jacobianEastEast * jacobianSouthSouth - jacobianEastSouth * jacobianSouthEast;
     const float safeInverseDeterminant = abs(determinant) > 0.15 ? (1.0 / determinant) : 1.0;
 
-    const float2 inverseJacobianRowEast = float2(jacobianSouthSouth, -jacobianEastSouth) * safeInverseDeterminant;
-    const float2 inverseJacobianRowSouth = float2(-jacobianSouthEast, jacobianEastEast) * safeInverseDeterminant;
+    const float2 fanInverseRowEast = float2(jacobianSouthSouth, -jacobianEastSouth) * safeInverseDeterminant;
+    const float2 fanInverseRowSouth = float2(-jacobianSouthEast, jacobianEastEast) * safeInverseDeterminant;
+    // Compose inverseFanJacobian * inverseCoolingPlaneJacobian so deltaCoolingUnits map directly to chartXZ meters.
+    const float2 inverseJacobianRowEast = float2(
+        fanInverseRowEast.x * coolingToChartRowEast.x + fanInverseRowEast.y * coolingToChartRowSouth.x,
+        fanInverseRowEast.x * coolingToChartRowEast.y + fanInverseRowEast.y * coolingToChartRowSouth.y);
+    const float2 inverseJacobianRowSouth = float2(
+        fanInverseRowSouth.x * coolingToChartRowEast.x + fanInverseRowSouth.y * coolingToChartRowSouth.x,
+        fanInverseRowSouth.x * coolingToChartRowEast.y + fanInverseRowSouth.y * coolingToChartRowSouth.y);
     const float2 verticalWarpGradient =
         float2(fanWarpCache.displacementGradientEast.y, fanWarpCache.displacementGradientSouth.y);
     const float2 exactColumnAxisTiltXZ = -float2(
-        dot(inverseJacobianRowEast, verticalWarpGradient),
-        dot(inverseJacobianRowSouth, verticalWarpGradient));
+        dot(fanInverseRowEast, verticalWarpGradient),
+        dot(fanInverseRowSouth, verticalWarpGradient));
 
     PrismaticColumnGeometryInputs inputs;
     inputs.cellCoordinate = cellCoordinate;

@@ -13,7 +13,8 @@ float evaluateSingleBarrancoTroughMeters(float2 sampleMeters, float2 startMeters
     float pathFraction = 0.0;
     const float pathDistanceMeters = evaluateCurvedPathDistanceMeters(
         sampleMeters, startMeters, endMeters, primaryArcMeters, secondaryArcMeters, pathFraction);
-    const float activeHalfWidthMeters = lerp(headHalfWidthMeters, mouthHalfWidthMeters, pow(pathFraction, 0.88));
+    const float activeHalfWidthMeters =
+        lerp(headHalfWidthMeters, mouthHalfWidthMeters, evaluateSafeLandformNonNegativePower(pathFraction, 0.88));
     const float lateralRatio = pathDistanceMeters / max(activeHalfWidthMeters, 55.0);
     // Crisp V-shaped radial trough profile carving deep barrancos and leaving sharp triangular planeze interfluves.
     const float beveledLateral = evaluateBeveledAbsolute(lateralRatio, 0.22);
@@ -22,7 +23,7 @@ float evaluateSingleBarrancoTroughMeters(float2 sampleMeters, float2 startMeters
     const float apronFade = 1.0 - smoothstep(0.76, 1.0, pathFraction);
     const float weight = troughCrossProfile * headRamp * apronFade;
     weightOut = weight;
-    return depthMeters * weight * lerp(1.0, 0.30, pow(pathFraction, 0.80));
+    return depthMeters * weight * lerp(1.0, 0.30, evaluateSafeLandformNonNegativePower(pathFraction, 0.80));
 }
 
 // Thirteen irregularly spaced non-periodic curved radial barrancos plus seven Y-branching tributaries (zero periodic
@@ -125,7 +126,8 @@ float evaluateParasiticFlankVentMeters(float2 domainHorizontalMeters, float2 ven
     const float rimCragVariation =
         1.0 + 0.065 * evaluateSimplexNoiseWithGradient2D(domainHorizontalMeters * 0.0062 + float2(3.4, -2.1), seedSalt ^ 0x8A27u).x *
                   smoothstep(0.45, 0.85, radialRemainder);
-    const float rawProminenceMeters = prominenceMeters * pow(radialRemainder, 1.54) * skirtRibbing * rimCragVariation;
+    const float rawProminenceMeters =
+        prominenceMeters * evaluateSafeLandformNonNegativePower(radialRemainder, 1.54) * skirtRibbing * rimCragVariation;
 
     const float normalizedPit = length((deltaMeters + warpMeters * 0.42) / max(pitRadiusMeters, 35.0));
     const float pitFloorMeters = max(prominenceMeters - pitDepthMeters, 0.0);
@@ -173,7 +175,7 @@ float evaluateHummockyFlowApronFanMeters(float2 domainHorizontalMeters, float2 s
         primaryArcMeters * sin(alongFraction * 3.14159265) + secondaryArcMeters * sin(alongFraction * 6.28318530);
     const float signedLateralMeters = dot(relativeMeters, normalUnit) - lateralCurveMeters;
 
-    const float fanSpread = pow(smoothstep(0.06, 0.96, alongFraction), 0.85);
+    const float fanSpread = evaluateSafeLandformNonNegativePower(smoothstep(0.06, 0.96, alongFraction), 0.85);
     const float irregularWidthScale =
         1.0 + 0.30 * evaluateSimplexNoiseWithGradient2D(float2(alongFraction * 3.8, signedLateralMeters * 0.0014),
                                                         seedSalt ^ 0x2F11u).x;

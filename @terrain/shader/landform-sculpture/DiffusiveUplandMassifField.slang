@@ -17,7 +17,7 @@ float evaluateBroadUplandDomeMeters(float2 warpedMeters, float2 centerMeters, fl
                                         -deltaMeters.x * sineAngle + deltaMeters.y * cosineAngle);
     const float2 normalizedOffset = rotatedMeters / max(radiiMeters, float2(200.0, 200.0));
     const float radialSquared = dot(normalizedOffset, normalizedOffset);
-    return peakHeightMeters * pow(saturate(1.0 - radialSquared), domeExponent);
+    return peakHeightMeters * evaluateSafeLandformNonNegativePower(saturate(1.0 - radialSquared), domeExponent);
 }
 
 float evaluateSmoothConcaveHeadwaterCutMeters(float2 warpedMeters, float2 headStartMeters, float2 mouthEndMeters,
@@ -44,7 +44,8 @@ float evaluateSmoothConcaveHeadwaterCutMeters(float2 warpedMeters, float2 headSt
     const float mouthFade = 1.0 - smoothstep(0.80, 1.08, alongMeters / troughLengthMeters);
     const float incisionWeight = concaveCrossProfile * headOnset * mouthFade;
     incisionStrengthOut = incisionWeight;
-    return maximumIncisionDepthMeters * incisionWeight * lerp(1.0, 0.52, pow(clampedFraction, 0.72));
+    return maximumIncisionDepthMeters * incisionWeight *
+           lerp(1.0, 0.52, evaluateSafeLandformNonNegativePower(clampedFraction, 0.72));
 }
 
 // Stocky coalesced upland body + sinuous broad-crowned primary divide + staggered non-parallel wide shoulders.

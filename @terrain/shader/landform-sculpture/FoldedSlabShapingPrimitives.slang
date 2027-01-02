@@ -48,8 +48,9 @@ float evaluateBranchingRidgeArmMeters(float2 sampleMeters, float2 startMeters, f
         evaluateSmoothRamp(-shoulderWidthRatio, rimBevelFraction);
     const float normalizedFlank = saturate(excessFlank / max(1.0 - shoulderWidthRatio, 0.18));
 
-    const float flankProfile = pow(1.0 - normalizedFlank, flankConcavityExponent);
-    const float spineRetention = pow(1.0 - smoothAlongFraction, max(heightTaperExponent, 1.08));
+    const float flankProfile = evaluateSafeLandformNonNegativePower(1.0 - normalizedFlank, flankConcavityExponent);
+    const float spineRetention =
+        evaluateSafeLandformNonNegativePower(1.0 - smoothAlongFraction, max(heightTaperExponent, 1.08));
     const float spineHeightMeters = lerp(endHeightMeters, startHeightMeters, spineRetention);
     return spineHeightMeters * flankProfile;
 }

@@ -89,6 +89,14 @@ double sampleSurfaceCollisionCornerElevationMeters(
                 nullptr, stratigraphyState, false, &multiscaleContext);
             if (elevationSample.valid && std::isfinite(elevationSample.solidBedElevationMeters)) {
                 double elevationMeters = elevationSample.solidBedElevationMeters;
+                if (relief.liveMesoElevation != nullptr && !context.hasLiveDepositedMaterialOverride) {
+                    double liveMesoDeltaMeters = 0.0;
+                    if (relief.liveMesoElevation->sampleElevationDeltaAtDirectionMeters(direction,
+                                                                                        liveMesoDeltaMeters) &&
+                        std::isfinite(liveMesoDeltaMeters)) {
+                        elevationMeters += liveMesoDeltaMeters;
+                    }
+                }
                 if (context.hasWater && context.waterDepthMeters > 0.0 &&
                     std::isfinite(context.waterSurfaceReferenceElevationMeters)) {
                     const double waterOrIceElevationMeters =
@@ -120,6 +128,13 @@ double sampleSurfaceCollisionCornerElevationMeters(
     } else {
         static_cast<void>(samplePlanetarySurfaceWithHint(planetary, direction, triangleHintInOut, &elevationMeters,
                                                          nullptr, regionalImpactCraters, true, singleTriangle));
+    }
+    if (relief.liveMesoElevation != nullptr) {
+        double liveMesoDeltaMeters = 0.0;
+        if (relief.liveMesoElevation->sampleElevationDeltaAtDirectionMeters(direction, liveMesoDeltaMeters) &&
+            std::isfinite(liveMesoDeltaMeters)) {
+            elevationMeters += liveMesoDeltaMeters;
+        }
     }
     return elevationMeters;
 }

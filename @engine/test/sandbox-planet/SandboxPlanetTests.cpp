@@ -172,7 +172,8 @@ bool checkSandboxPlanet() {
     }
 
     // Verify the dedicated prismatic cooling outcrop island (#11) receives an [A] archetype pin and activates
-    // data-driven prismatic cooling joints and embedded 3D megablocks.
+    // data-driven prismatic cooling joints and faceted polyhedral cliff blocks (embedded megablock clutter disabled
+    // #815).
     const double prismaticLatitudeDegrees =
         prismaticCoolingOutcropShowcaseIsland.centerLatitudeRadians * (180.0 / std::numbers::pi);
     const double prismaticLongitudeDegrees =
@@ -196,12 +197,15 @@ bool checkSandboxPlanet() {
         }
     }
     if (!foundPrismaticPin || !prismaticRecipe.active || prismaticRecipe.recipe.columnarCoolingJointWeight < 0.85 ||
-        prismaticRecipe.recipe.embeddedMegablockWeight < 0.70) {
+        prismaticRecipe.recipe.facetedPolyhedralBlockWeight < 0.70 ||
+        prismaticRecipe.recipe.embeddedMegablockWeight != 0.0) {
         std::fprintf(stderr,
                      "[FAIL] SandboxPlanetTests: prismatic outcrop pin/recipe invariant failed (pin=%d active=%d "
-                     "columnar=%.2f megablock=%.2f)\n",
+                     "columnar=%.2f faceted=%.2f megablock=%.2f)\n",
                      foundPrismaticPin ? 1 : 0, prismaticRecipe.active ? 1 : 0,
-                     prismaticRecipe.recipe.columnarCoolingJointWeight, prismaticRecipe.recipe.embeddedMegablockWeight);
+                     prismaticRecipe.recipe.columnarCoolingJointWeight,
+                     prismaticRecipe.recipe.facetedPolyhedralBlockWeight,
+                     prismaticRecipe.recipe.embeddedMegablockWeight);
         return false;
     }
 

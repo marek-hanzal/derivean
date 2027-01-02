@@ -1,4 +1,4 @@
-// Cohesive 1-Lipschitz 3D Euclidean heightfield-cliff distance envelope (348 lines): evaluated ONCE per (east, south)
+// Cohesive 1-Lipschitz 3D Euclidean heightfield-cliff distance envelope (359 lines): evaluated ONCE per (east, south)
 // column with uniform 0.5 m inner cardinal rings (0.5..2.5 m) + 3.5/6.5 m outer guards and uniform 0.707 m diagonal
 // rings (0.707..3.536 m) with continuous R_max = 6.5 m cap so |grad baseSignedDistance| <= 1.08 everywhere near the
 // surface without radial staircases or outer-radius cliff-cutoff jumps, plus a 48-point local-slope gate profile.
@@ -324,25 +324,36 @@ void sampleLightweightCliffDistanceAndSlopeProfile(SparseSdfGridUniforms grid,
     smoothedSlopeGateProfileOut.w = 1.0;
 
     const float verticalDeltaMeters = chartPointMeters.y - centerElevationMeters;
-    const float4 outerDelta = abs(ringTwo - float4(centerElevationMeters, centerElevationMeters,
-                                                   centerElevationMeters, centerElevationMeters));
-    if (slopeGradient < 0.42 && max(max(outerDelta.x, outerDelta.y), max(outerDelta.z, outerDelta.w)) < 1.2) {
-        baseSignedDistanceMetersOut = verticalDeltaMeters * rsqrt(1.0 + slopeGradient * slopeGradient);
+    const float4 centerVector = float4(centerElevationMeters, centerElevationMeters, centerElevationMeters,
+                                       centerElevationMeters);
+    const float4 outerDeltaTwo = abs(ringTwo - centerVector);
+    const float4 outerDeltaThree = abs(ringThree - centerVector);
+    const float maximumOuterDelta = max(max(max(outerDeltaTwo.x, outerDeltaTwo.y), max(outerDeltaTwo.z, outerDeltaTwo.w)),
+                                        max(max(outerDeltaThree.x, outerDeltaThree.y),
+                                            max(outerDeltaThree.z, outerDeltaThree.w)) *
+                                            0.5);
+    if (slopeGradient < 0.42 && maximumOuterDelta < 1.2) {
+        baseSignedDistanceMetersOut =
+            clamp(verticalDeltaMeters * rsqrt(1.0 + slopeGradient * slopeGradient), -16.0, 16.0);
         return;
     }
     const float signFactor = verticalDeltaMeters >= 0.0 ? 1.0 : -1.0;
     float minimumSquared = verticalDeltaMeters * verticalDeltaMeters;
     minimumSquared = min(minimumSquared, min(
         computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 0.0, centerElevationMeters, 1.0, ringOne.x),
-        computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 1.0, ringOne.x, 2.5, ringTwo.x)));
+        min(computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 1.0, ringOne.x, 2.5, ringTwo.x),
+            computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 2.5, ringTwo.x, 5.5, ringThree.x))));
     minimumSquared = min(minimumSquared, min(
         computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 0.0, centerElevationMeters, 1.0, ringOne.y),
-        computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 1.0, ringOne.y, 2.5, ringTwo.y)));
+        min(computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 1.0, ringOne.y, 2.5, ringTwo.y),
+            computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 2.5, ringTwo.y, 5.5, ringThree.y))));
     minimumSquared = min(minimumSquared, min(
         computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 0.0, centerElevationMeters, 1.0, ringOne.z),
-        computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 1.0, ringOne.z, 2.5, ringTwo.z)));
+        min(computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 1.0, ringOne.z, 2.5, ringTwo.z),
+            computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 2.5, ringTwo.z, 5.5, ringThree.z))));
     minimumSquared = min(minimumSquared, min(
         computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 0.0, centerElevationMeters, 1.0, ringOne.w),
-        computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 1.0, ringOne.w, 2.5, ringTwo.w)));
-    baseSignedDistanceMetersOut = signFactor * min(sqrt(max(minimumSquared, 0.0)), 2.5);
+        min(computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 1.0, ringOne.w, 2.5, ringTwo.w),
+            computeVerticalPlaneSegmentDistanceSquaredMeters(chartPointMeters.y, 2.5, ringTwo.w, 5.5, ringThree.w))));
+    baseSignedDistanceMetersOut = signFactor * min(sqrt(max(minimumSquared, 0.0)), 16.0);
 }

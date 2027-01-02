@@ -174,10 +174,12 @@ float evaluateSteppedBlockBaseMeters(float2 domainHorizontalMeters, out float up
 
     // 8. Clean concave outer basal talus aprons banking smoothly against the western monolith base and eastern foot.
     const float westPedimentMeters =
-        270.0 * lerp(0.58, 1.44, talusBurialVariation) * pow(smoothstep(0.0, 0.50, westBasePotential), 1.95) *
+        270.0 * lerp(0.58, 1.44, talusBurialVariation) *
+        evaluateSafeLandformNonNegativePower(smoothstep(0.0, 0.50, westBasePotential), 1.95) *
         (1.0 - 0.96 * westSideTrenchCut * westFootprint) * smoothstep(0.02, 0.24, westPresenceMask);
     const float eastPedimentMeters =
-        125.0 * lerp(0.76, 1.24, talusBurialVariation) * pow(smoothstep(0.0, 0.34, eastBasePotential), 1.95) *
+        125.0 * lerp(0.76, 1.24, talusBurialVariation) *
+        evaluateSafeLandformNonNegativePower(smoothstep(0.0, 0.34, eastBasePotential), 1.95) *
         (1.0 - 0.96 * eastSideTrenchCut * eastFootprint) * smoothstep(0.02, 0.24, eastPresenceMask);
     const float pairedBlocksMeters = evaluateSmoothMaximumZeroPreserving(
         evaluateSmoothMaximumZeroPreserving(westTiltedReliefMeters, westPedimentMeters, 78.0),

@@ -87,7 +87,8 @@ void evaluateFaultRivenCrestMassifSurface(float2 domainHorizontalMeters, MesoTec
                                          float2(domainHorizontalMeters.y * 0.00055, -1.7), seedSalt ^ 0x62A9u)
                                            .x);
     const float gorgeNormalized = gorgeLateralMeters / max(gorgeHalfWidthMeters, 240.0);
-    const float faultGorgeProfile = pow(1.0 - smoothstep(0.06, 1.14, gorgeNormalized), 1.38);
+    const float faultGorgeProfile =
+        evaluateSafeMesoNonNegativePower(1.0 - smoothstep(0.06, 1.14, gorgeNormalized), 1.38);
     float sideGorgeProgress = 0.0;
     const float sideGorgeDistance = evaluateCurvedPathDistanceMeters(
         domainHorizontalMeters, float2(-2480.0, -2420.0), float2(-240.0, -480.0), 190.0, -60.0, sideGorgeProgress);
@@ -109,7 +110,8 @@ void evaluateFaultRivenCrestMassifSurface(float2 domainHorizontalMeters, MesoTec
     const float structuralRibsMeters =
         ((bedrockFabric.x * 0.62 + bedrockFabric.y * 0.38) * 58.0 - bedrockFabric.z * 64.0) * flankSupport;
     const float monotonicPedimentMeters =
-        68.0 * pow(smoothstep(0.0, 760.0, carvedMassifMeters), 1.65) * (1.0 - 0.52 * faultGorgeProfile);
+        68.0 * evaluateSafeMesoNonNegativePower(smoothstep(0.0, 760.0, carvedMassifMeters), 1.65) *
+        (1.0 - 0.52 * faultGorgeProfile);
     const float edgeSafetyFade =
         1.0 - smoothstep(4360.0, 4940.0, max(abs(domainHorizontalMeters.x), abs(domainHorizontalMeters.y)));
     const float finalReliefMeters =

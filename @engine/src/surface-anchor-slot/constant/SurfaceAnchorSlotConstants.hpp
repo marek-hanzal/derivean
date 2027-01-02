@@ -36,10 +36,10 @@ inline constexpr double surfaceAnchorCarvingNaturalRestCutoff = 0.72;
 inline constexpr double surfaceAnchorNaturalRestPrimaryWavelengthMeters = 42.0;
 inline constexpr double surfaceAnchorNaturalRestSecondaryWavelengthMeters = 19.0;
 
-// Deterministic domain salts for world-locked cell hashing and natural rest fields.
+// Deterministic domain salts for world-locked cell hashing and GPU-matched 32-bit PCG natural rest fields.
 inline constexpr std::uint64_t surfaceAnchorCellSeedSalt = 0x534C4F54414E4348ULL;
-inline constexpr std::uint64_t surfaceAnchorNaturalRestPrimarySalt = 0x5245535450524931ULL;
-inline constexpr std::uint64_t surfaceAnchorNaturalRestSecondarySalt = 0x5245535453454332ULL;
+inline constexpr std::uint32_t surfaceAnchorNaturalRestPrimarySalt32 = 0x52455354U;
+inline constexpr std::uint32_t surfaceAnchorNaturalRestSecondarySalt32 = 0x52455332U;
 inline constexpr std::uint64_t surfaceAnchorMicroFissureSalt = 0x464953535645494EULL;
 inline constexpr std::uint64_t surfaceAnchorNaturalArchSalt = 0x415243485350414EULL;
 

@@ -51,6 +51,12 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
     const std::uint64_t previousBaseRevision = surface.relief ? surface.relief->baseRevision : 0U;
     auto nextRelief = prepareSurfaceRelief(snapshot, surface.relief, ensureInteractiveWorkQueue());
+    if (nextRelief && surfaceSession_.liveMesoElevationChannel &&
+        nextRelief->liveMesoElevation != surfaceSession_.liveMesoElevationChannel) {
+        auto attachedRelief = std::make_shared<engine::surfaceExplorer::SurfaceRelief>(*nextRelief);
+        attachedRelief->liveMesoElevation = surfaceSession_.liveMesoElevationChannel;
+        nextRelief = std::move(attachedRelief);
+    }
     const bool reliefChanged = nextRelief && nextRelief != surface.relief;
     const bool baseChanged = reliefChanged && nextRelief->baseRevision != previousBaseRevision;
     if (baseChanged) {

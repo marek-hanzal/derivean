@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 4b (Part 1, 518 lines): single-owner world-locked slender 5-6-sided prismatic cooling
+// Cohesive VolumeStack Pass 4b (Part 1, 616 lines): single-owner world-locked slender 5-6-sided prismatic cooling
 // columns with bounded-displacement Jacobian-safe 3D cooling-fan warp, exact 1-Lipschitz flat perpendicular stepped
 // hexagonal crowns, crisp 2-4 cm interlocking cooling joints with solid recessed joint floor (zero corner holes and
 // zero smooth-min welding), irregular tilted V-notch transverse cross-fractures with subtle per-drum lateral steps,
@@ -15,32 +15,122 @@ float hashPrismaticCellUnitFloat(int3 cellCoordinate, uint seedSalt) {
     return float(hashState & 0x00FFFFFFu) * (1.0 / 16777215.0);
 }
 
-// Computes exact split-precision 2D world-locked horizontal coordinates along the local chart tangent plane.
+struct WorldLockedCoolingPlaneFrame {
+    int2 anchorCellOrigin;
+    float2 anchorFractionUnits;
+    float2 inverseJacobianRowEast;
+    float2 inverseJacobianRowSouth;
+    float3 faceAxisU;
+    float3 faceAxisV;
+    float spacingMeters;
+    float inverseSpacingMeters;
+};
+
+void reduceScalarAnchorToExactPeriodCell(int wholeMeters, float fractionMeters, float periodMeters, out int cellOut,
+                                         out float unitFractionOut) {
+    const float safePeriod = max(periodMeters, 1.0e-3);
+    const float periodHigh = round(safePeriod * 64.0) * (1.0 / 64.0);
+    const float periodLow = safePeriod - periodHigh;
+    const int baseQuotient = int(floor(float(wholeMeters) / safePeriod));
+    const int quotientHigh = (baseQuotient / 4096) * 4096;
+    const int quotientLow = baseQuotient - quotientHigh;
+    const float remainderMeters =
+        ((float(wholeMeters) - float(quotientHigh) * periodHigh) - float(quotientLow) * periodHigh) -
+        float(baseQuotient) * periodLow + fractionMeters;
+    const float normalizedPosition = remainderMeters / safePeriod;
+    const float cellAdjustment = floor(normalizedPosition);
+    cellOut = baseQuotient + int(cellAdjustment);
+    unitFractionOut = normalizedPosition - cellAdjustment;
+}
+
+// Dominant cubed-sphere face world-locked 2D cooling plane: exact integer anchor cell origin (always even row Y so
+// staggered hex odd-row parity matches across re-anchors), sub-millimeter local units, and analytic 2x2 Jacobian.
+WorldLockedCoolingPlaneFrame buildWorldLockedCoolingPlaneFrame(SparseSdfGridUniforms grid, float cellSpacingMeters) {
+    WorldLockedCoolingPlaneFrame frame;
+    frame.spacingMeters = max(cellSpacingMeters, 0.20);
+    frame.inverseSpacingMeters = 1.0 / frame.spacingMeters;
+
+    const float3 up = grid.chartUpWorldAndBandACutout.xyz;
+    const int3 anchorWhole = grid.anchorWorldWholeMetersAndSeedLow.xyz;
+    const float3 anchorFraction = grid.anchorWorldFractionAndSeedHigh.xyz;
+    int anchorWholeU = anchorWhole.x;
+    int anchorWholeV = anchorWhole.z;
+    float anchorFractionU = anchorFraction.x;
+    float anchorFractionV = anchorFraction.z;
+    if (abs(up.y) >= abs(up.x) && abs(up.y) >= abs(up.z)) {
+        const float signV = up.y >= 0.0 ? 1.0 : -1.0;
+        frame.faceAxisU = float3(1.0, 0.0, 0.0);
+        frame.faceAxisV = float3(0.0, 0.0, signV);
+        anchorWholeU = anchorWhole.x;
+        anchorWholeV = up.y >= 0.0 ? anchorWhole.z : -anchorWhole.z;
+        anchorFractionU = anchorFraction.x;
+        anchorFractionV = anchorFraction.z * signV;
+    } else if (abs(up.x) >= abs(up.z)) {
+        const float signU = up.x >= 0.0 ? -1.0 : 1.0;
+        frame.faceAxisU = float3(0.0, 0.0, signU);
+        frame.faceAxisV = float3(0.0, -1.0, 0.0);
+        anchorWholeU = up.x >= 0.0 ? -anchorWhole.z : anchorWhole.z;
+        anchorWholeV = -anchorWhole.y;
+        anchorFractionU = anchorFraction.z * signU;
+        anchorFractionV = -anchorFraction.y;
+    } else {
+        const float signU = up.z >= 0.0 ? 1.0 : -1.0;
+        frame.faceAxisU = float3(signU, 0.0, 0.0);
+        frame.faceAxisV = float3(0.0, -1.0, 0.0);
+        anchorWholeU = up.z >= 0.0 ? anchorWhole.x : -anchorWhole.x;
+        anchorWholeV = -anchorWhole.y;
+        anchorFractionU = anchorFraction.x * signU;
+        anchorFractionV = -anchorFraction.y;
+    }
+
+    int anchorColumnCell = 0;
+    float anchorColumnFraction = 0.0;
+    reduceScalarAnchorToExactPeriodCell(anchorWholeU, anchorFractionU, frame.spacingMeters, anchorColumnCell,
+                                        anchorColumnFraction);
+    static const float doubleHexagonalRowHeight = 1.73205080757;
+    int anchorDoubleRowCell = 0;
+    float anchorDoubleRowFraction = 0.0;
+    reduceScalarAnchorToExactPeriodCell(anchorWholeV, anchorFractionV, frame.spacingMeters * doubleHexagonalRowHeight,
+                                        anchorDoubleRowCell, anchorDoubleRowFraction);
+    frame.anchorCellOrigin = int2(anchorColumnCell, anchorDoubleRowCell * 2);
+    frame.anchorFractionUnits = float2(anchorColumnFraction, anchorDoubleRowFraction * doubleHexagonalRowHeight);
+
+    const float3 east = grid.chartEastWorldAndRadius.xyz;
+    const float3 south = grid.chartSouthWorldAndBandAOuter.xyz;
+    const float jacobianUEast = dot(east, frame.faceAxisU);
+    const float jacobianUSouth = dot(south, frame.faceAxisU);
+    const float jacobianVEast = dot(east, frame.faceAxisV);
+    const float jacobianVSouth = dot(south, frame.faceAxisV);
+    const float determinant = jacobianUEast * jacobianVSouth - jacobianUSouth * jacobianVEast;
+    const float inverseDeterminant = abs(determinant) > 0.15 ? (1.0 / determinant) : 1.0;
+    frame.inverseJacobianRowEast = float2(jacobianVSouth, -jacobianUSouth) * inverseDeterminant;
+    frame.inverseJacobianRowSouth = float2(-jacobianVEast, jacobianUEast) * inverseDeterminant;
+    return frame;
+}
+
+float2 projectChartXZToCoolingPlaneUnits(WorldLockedCoolingPlaneFrame frame, SparseSdfGridUniforms grid,
+                                         float2 shearedChartXZ) {
+    const float planetRadiusMeters = grid.chartEastWorldAndRadius.w;
+    const float sagittaMeters =
+        planetRadiusMeters > 1000.0 ? (dot(shearedChartXZ, shearedChartXZ) / (2.0 * planetRadiusMeters)) : 0.0;
+    const float3 worldDelta =
+        shearedChartXZ.x * grid.chartEastWorldAndRadius.xyz +
+        shearedChartXZ.y * grid.chartSouthWorldAndBandAOuter.xyz -
+        sagittaMeters * grid.chartUpWorldAndBandACutout.xyz;
+    const float2 projectedMeters = float2(dot(worldDelta, frame.faceAxisU), dot(worldDelta, frame.faceAxisV));
+    return frame.anchorFractionUnits + projectedMeters * frame.inverseSpacingMeters;
+}
+
+float2 mapCoolingPlaneDeltaToChartXZ(WorldLockedCoolingPlaneFrame frame, float2 deltaCoolingUnits) {
+    const float2 deltaMeters = deltaCoolingUnits * frame.spacingMeters;
+    return float2(dot(frame.inverseJacobianRowEast, deltaMeters), dot(frame.inverseJacobianRowSouth, deltaMeters));
+}
+
+// Computes exact world-locked 2D local cooling-plane coordinates along the dominant planet-fixed cubed-sphere face.
 float2 computeWorldLockedCoolingPlaneUnits(SparseSdfGridUniforms grid, float2 shearedChartXZ,
                                            float cellSpacingMeters) {
-    const float inverseSpacing = 1.0 / max(cellSpacingMeters, 0.20);
-    const int3 anchorWhole = grid.anchorWorldWholeMetersAndSeedLow.xyz;
-    const int3 anchorHigh = (anchorWhole >> 10) << 10;
-    const int3 anchorLow = anchorWhole - anchorHigh;
-
-    const float3 eastAxis = grid.chartEastWorldAndRadius.xyz;
-    const float3 southAxis = grid.chartSouthWorldAndBandAOuter.xyz;
-    const float3 eastHigh = round(eastAxis * 1024.0) * (1.0 / 1024.0);
-    const float3 eastLow = eastAxis - eastHigh;
-    const float3 southHigh = round(southAxis * 1024.0) * (1.0 / 1024.0);
-    const float3 southLow = southAxis - southHigh;
-
-    const float anchorEastCycles =
-        frac(dot(float3(anchorHigh), eastHigh) * inverseSpacing) +
-        frac((dot(float3(anchorHigh), eastLow) + dot(float3(anchorLow), eastAxis)) * inverseSpacing);
-    const float anchorSouthCycles =
-        frac(dot(float3(anchorHigh), southHigh) * inverseSpacing) +
-        frac((dot(float3(anchorHigh), southLow) + dot(float3(anchorLow), southAxis)) * inverseSpacing);
-
-    const float localEastMeters = dot(grid.anchorWorldFractionAndSeedHigh.xyz, eastAxis) + shearedChartXZ.x;
-    const float localSouthMeters = dot(grid.anchorWorldFractionAndSeedHigh.xyz, southAxis) + shearedChartXZ.y;
-    return float2(anchorEastCycles + localEastMeters * inverseSpacing,
-                  anchorSouthCycles + localSouthMeters * inverseSpacing);
+    const WorldLockedCoolingPlaneFrame frame = buildWorldLockedCoolingPlaneFrame(grid, cellSpacingMeters);
+    return projectChartXZToCoolingPlaneUnits(frame, grid, shearedChartXZ);
 }
 
 struct ColumnarCoolingFanWarpCache {
@@ -81,19 +171,24 @@ ColumnarCoolingFanWarpCache evaluateColumnarCoolingFanWarpCache(SparseSdfGridUni
     return warpCache;
 }
 
-float2 computeHexagonalSeedCenterUnits(int2 cellCoordinate, uint planetSeed) {
+float2 computeHexagonalSeedCenterUnitsWorld(int2 localCellCoordinate, int2 anchorCellOrigin, uint planetSeed) {
     const float hexagonalRowHeight = 0.8660254;
-    const float jitterEast = (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 11, cellCoordinate.y),
+    const int2 worldCellCoordinate = localCellCoordinate + anchorCellOrigin;
+    const float jitterEast = (hashPrismaticCellUnitFloat(int3(worldCellCoordinate.x, 11, worldCellCoordinate.y),
                                                          planetSeed ^ 0x48455831u) -
                               0.5) *
                              0.32;
-    const float jitterSouth = (hashPrismaticCellUnitFloat(int3(cellCoordinate.x, 23, cellCoordinate.y),
+    const float jitterSouth = (hashPrismaticCellUnitFloat(int3(worldCellCoordinate.x, 23, worldCellCoordinate.y),
                                                           planetSeed ^ 0x48455832u) -
                                0.5) *
                               0.32;
-    const float oddRowShift = (cellCoordinate.y & 1) != 0 ? 0.5 : 0.0;
-    return float2(float(cellCoordinate.x) + oddRowShift + 0.5 + jitterEast,
-                  (float(cellCoordinate.y) + 0.5) * hexagonalRowHeight + jitterSouth);
+    const float oddRowShift = (localCellCoordinate.y & 1) != 0 ? 0.5 : 0.0;
+    return float2(float(localCellCoordinate.x) + oddRowShift + 0.5 + jitterEast,
+                  (float(localCellCoordinate.y) + 0.5) * hexagonalRowHeight + jitterSouth);
+}
+
+float2 computeHexagonalSeedCenterUnits(int2 cellCoordinate, uint planetSeed) {
+    return computeHexagonalSeedCenterUnitsWorld(cellCoordinate, int2(0, 0), planetSeed);
 }
 
 // Exact 1-Lipschitz Euclidean chamfered prism corner (composable mechanical-weathering bevel, zero blobbiness).
@@ -342,7 +437,9 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
         float2(-0.55, -0.55), float2(0.55, 0.55));
     const float cosineTilt = rsqrt(1.0 + dot(columnAxisTiltXZ, columnAxisTiltXZ));
     const float2 shearedChartXZ = chartPointMeters.xz + fanDisplacementXZ;
-    const float2 coolingCoordinate = computeWorldLockedCoolingPlaneUnits(grid, shearedChartXZ, cellSpacingMeters);
+    const WorldLockedCoolingPlaneFrame coolingFrame = buildWorldLockedCoolingPlaneFrame(grid, cellSpacingMeters);
+    const int2 anchorCellOrigin = coolingFrame.anchorCellOrigin;
+    const float2 coolingCoordinate = projectChartXZToCoolingPlaneUnits(coolingFrame, grid, shearedChartXZ);
 
     const float hexagonalRowHeight = 0.8660254;
     const int baseRow = int(floor(coolingCoordinate.y / hexagonalRowHeight));
@@ -361,7 +458,7 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
         [unroll]
         for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
             const int2 candidateCell = int2(baseColumn + columnOffset, candidateRow);
-            const float2 centerUnits = computeHexagonalSeedCenterUnits(candidateCell, planetSeed);
+            const float2 centerUnits = computeHexagonalSeedCenterUnitsWorld(candidateCell, anchorCellOrigin, planetSeed);
             const float2 deltaUnits = centerUnits - coolingCoordinate;
             const float distanceSquared = dot(deltaUnits, deltaUnits);
             if (distanceSquared < winningDistanceSquared) {
@@ -389,14 +486,14 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
         neighborCells[neighborIndex] =
             winningCell + computeCounterClockwiseHexagonalNeighborOffset(winningCell, neighborIndex);
         neighborCentersUnits[neighborIndex] =
-            computeHexagonalSeedCenterUnits(neighborCells[neighborIndex], planetSeed);
+            computeHexagonalSeedCenterUnitsWorld(neighborCells[neighborIndex], anchorCellOrigin, planetSeed);
     }
 
     float winningAxialDepthMeters = 0.0;
-    const float2 winningDeltaMeters = winningDeltaUnits * cellSpacingMeters;
+    const float2 winningDeltaMeters = mapCoolingPlaneDeltaToChartXZ(coolingFrame, winningDeltaUnits);
     const float winningCapMeters = evaluateExactPerpendicularCrownMeters(
-        winningCell, winningDeltaMeters, chartPointMeters, solidBedElevationMeters, terrainGradientXZ,
-        stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed, winningAxialDepthMeters);
+        winningCell + anchorCellOrigin, winningDeltaMeters, chartPointMeters, solidBedElevationMeters,
+        terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed, winningAxialDepthMeters);
 
     float closestEdgeMeters = 1.0e6;
     float secondClosestEdgeMeters = 1.0e6;
@@ -437,10 +534,11 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
         const float unshrunkenFlankWallMeters = max(previousFlankDistanceMeters, nextFlankDistanceMeters);
 
         float neighborAxialDepthMeters = 0.0;
-        const float2 neighborDeltaMeters = neighborDeltaUnits * cellSpacingMeters;
+        const float2 neighborDeltaMeters = mapCoolingPlaneDeltaToChartXZ(coolingFrame, neighborDeltaUnits);
         const float neighborCapMeters = evaluateExactPerpendicularCrownMeters(
-            neighborCells[neighborIndex], neighborDeltaMeters, chartPointMeters, solidBedElevationMeters,
-            terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed, neighborAxialDepthMeters);
+            neighborCells[neighborIndex] + anchorCellOrigin, neighborDeltaMeters, chartPointMeters,
+            solidBedElevationMeters, terrainGradientXZ, stepSpacingMeters, columnAxisTiltXZ, cosineTilt, planetSeed,
+            neighborAxialDepthMeters);
 
         const float sharedWallMeters = bisectorDistanceMeters + jointHalfWidthMeters;
         const float neighborWallMeters = evaluateChamferedPrismIntersectionMeters(
@@ -476,26 +574,26 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
     float winningCrossFractureMask = 0.0;
     int winningDrumSegmentIndex = 0;
     winningPrismMeters += evaluateColumnarTransverseFractureOffsetMeters(
-        winningCell, winningDeltaMeters, winningAxialDepthMeters, winningWallMeters, winningCapMeters,
+        winningCell + anchorCellOrigin, winningDeltaMeters, winningAxialDepthMeters, winningWallMeters, winningCapMeters,
         stepSpacingMeters, slopeGradient, planetSeed, winningCrossFractureMask, winningDrumSegmentIndex);
 
     float neighborCrossFractureMask = 0.0;
     int neighborDrumSegmentIndex = 0;
     if (minimumNeighborPrismMeters < winningPrismMeters + 0.12) {
         minimumNeighborPrismMeters += evaluateColumnarTransverseFractureOffsetMeters(
-            closestNeighborCell, closestNeighborDeltaMeters, closestNeighborAxialDepthMeters, closestNeighborWallMeters,
-            closestNeighborCapMeters, stepSpacingMeters, slopeGradient, planetSeed, neighborCrossFractureMask,
-            neighborDrumSegmentIndex);
+            closestNeighborCell + anchorCellOrigin, closestNeighborDeltaMeters, closestNeighborAxialDepthMeters,
+            closestNeighborWallMeters, closestNeighborCapMeters, stepSpacingMeters, slopeGradient, planetSeed,
+            neighborCrossFractureMask, neighborDrumSegmentIndex);
     }
 
     float shrunkenColonnadeMeters = winningPrismMeters;
-    int2 visualCell = winningCell;
+    int2 visualCell = winningCell + anchorCellOrigin;
     int visualDrumSegmentIndex = winningDrumSegmentIndex;
     float visualCapMinusWall = winningCapMeters - winningWallMeters;
     float visualCrossFractureMask = winningCrossFractureMask;
     if (minimumNeighborPrismMeters < winningPrismMeters) {
         shrunkenColonnadeMeters = minimumNeighborPrismMeters;
-        visualCell = closestNeighborCell;
+        visualCell = closestNeighborCell + anchorCellOrigin;
         visualDrumSegmentIndex = neighborDrumSegmentIndex;
         visualCapMinusWall = closestNeighborCapMeters - closestNeighborWallMeters;
         visualCrossFractureMask = neighborCrossFractureMask;
@@ -509,7 +607,7 @@ float evaluateColumnarCoolingJoints3D(SparseSdfGridUniforms grid, float3 chartPo
     const float jointRecessDepthMeters = clamp(jointHalfWidthMeters * 3.8, 0.048, 0.072);
     const float jointCoreMeters = unshrunkenColonnadeMeters + jointRecessDepthMeters;
     const float colonnadeMeters = min(shrunkenColonnadeMeters, jointCoreMeters);
-    const float jointFloorMask = smoothstep(0.012, -0.004, jointCoreMeters - shrunkenColonnadeMeters);
+    const float jointFloorMask = 1.0 - smoothstep(-0.004, 0.012, jointCoreMeters - shrunkenColonnadeMeters);
 
     return finalizeColumnarCoolingOpticsAndDistanceWithDetail(
         colonnadeMeters, currentSignedDistanceMeters, activeWeight, jointHalfWidthMeters, closestEdgeMeters, visualCell,

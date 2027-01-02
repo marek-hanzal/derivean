@@ -1,4 +1,5 @@
 #include "surface-anchor-slot/SurfaceAnchorSlotTests.hpp"
+#include "surface-anchor-slot/SurfaceAnchorSlotGpuParityChecks.hpp"
 
 #include "surface-anchor-slot/constant/SurfaceAnchorSlotConstants.hpp"
 #include "surface-anchor-slot/fn/EvaluateSurfaceAnchorSlots.hpp"
@@ -207,11 +208,13 @@ bool checkSurfaceAnchorSlots() {
     const bool cliffSuppressionOk = checkCliffAndRimClutterSuppressionVsFootslope();
     const bool naturalRestOk = checkNaturalRestAreaDistribution();
     const bool determinismOk = checkParallelBitwiseDeterminism();
+    const bool cpuGpuPcgParityOk = checkNaturalRestCpuGpuHashParityAtPlanetaryRadius();
     std::printf("  [surface-anchor-slot] scale=%d smoothOverlap=%d cliffSuppression=%d naturalRest=%d "
-                "determinism1TvsNT=%d\n",
+                "determinism1TvsNT=%d cpuGpuPcgParity=%d\n",
                 scaleInvarianceOk ? 1 : 0, smoothOverlapOk ? 1 : 0, cliffSuppressionOk ? 1 : 0, naturalRestOk ? 1 : 0,
-                determinismOk ? 1 : 0);
-    return scaleInvarianceOk && smoothOverlapOk && cliffSuppressionOk && naturalRestOk && determinismOk;
+                determinismOk ? 1 : 0, cpuGpuPcgParityOk ? 1 : 0);
+    return scaleInvarianceOk && smoothOverlapOk && cliffSuppressionOk && naturalRestOk && determinismOk &&
+           cpuGpuPcgParityOk;
 }
 
 } // namespace derivean::engine::test

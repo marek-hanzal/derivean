@@ -71,7 +71,8 @@ void evaluateShearedBatholithDomeAndTroughSurface(float2 domainHorizontalMeters,
                 .x *
             520.0;
     const float troughDistanceMeters = abs(domainHorizontalMeters.x - troughAxisEast);
-    const float parabolicUWallFraction = pow(smoothstep(260.0, 3300.0, troughDistanceMeters), 1.68);
+    const float parabolicUWallFraction =
+        evaluateSafeMesoNonNegativePower(smoothstep(260.0, 3300.0, troughDistanceMeters), 1.68);
 
     // Sculpted subordinate glacially-carved framing valley shoulders (~360..520 m, smoothly rolling toward outer
     // horizon with ZERO boxy corner plateau!) so the ~1000 m hero Half Dome monolith commands the entire skyline!
@@ -96,7 +97,7 @@ void evaluateShearedBatholithDomeAndTroughSurface(float2 domainHorizontalMeters,
     const float domeNormalizedRadius =
         length(float2(domeAlong / 1500.0, (domeAcross + 300.0) / 1160.0)) + gentleShapeWarp;
     const float domeVaultEnvelope = 1.0 - smoothstep(0.0, 1.04, domeNormalizedRadius);
-    const float proudVaultedDomeProfile = pow(saturate(domeVaultEnvelope), 0.50);
+    const float proudVaultedDomeProfile = sqrt(saturate(domeVaultEnvelope));
 
     // ONE breathtaking near-vertical cleaved sheer granite face (~74 deg, ~660 m sheer drop) spanning ~50 texels!
     const float broadCliffDihedralMeters =
@@ -111,7 +112,8 @@ void evaluateShearedBatholithDomeAndTroughSurface(float2 domainHorizontalMeters,
     const float talusSignedMeters = domeAcross - (90.0 + broadCliffDihedralMeters);
     const float talusSmoothDistance = 0.5 * (talusSignedMeters + sqrt(talusSignedMeters * talusSignedMeters + 115.0 * 115.0));
     const float talusApronMeters =
-        pow(1.0 - smoothstep(0.0, 960.0, talusSmoothDistance), 2.15) * talusLateralGate * 265.0;
+        evaluateSafeMesoNonNegativePower(1.0 - smoothstep(0.0, 960.0, talusSmoothDistance), 2.15) * talusLateralGate *
+        265.0;
 
     const float monolithWithTalusMeters =
         evaluateSmoothMaximumZeroPreserving(monolithReliefMeters, talusApronMeters, 92.0);
@@ -142,7 +144,8 @@ void evaluateDissectedFaultedUplandSurface(float2 domainHorizontalMeters, MesoTe
     const float northWestRamp =
         smoothstep(-3600.0, 3100.0, -domainHorizontalMeters.y * 0.84 - domainHorizontalMeters.x * 0.44);
     const float ventShieldSwell =
-        pow(1.0 - smoothstep(550.0, 3850.0, length((domainHorizontalMeters - sourceCenterMeters) * float2(0.84, 0.95))),
+        evaluateSafeMesoNonNegativePower(
+            1.0 - smoothstep(550.0, 3850.0, length((domainHorizontalMeters - sourceCenterMeters) * float2(0.84, 0.95))),
             1.22) *
         168.0;
 

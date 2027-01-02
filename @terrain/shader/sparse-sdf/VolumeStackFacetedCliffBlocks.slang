@@ -7,6 +7,7 @@
 
 struct CleavagePlaneAxis {
     float3 worldNormalUnit;
+    int anchorCellIndex;
     float anchorCycles;
     float spacingMeters;
     float inverseSpacingMeters;
@@ -23,6 +24,7 @@ struct FacetedCliffBlockCache {
 CleavagePlaneAxis makeEmptyCleavagePlaneAxis() {
     CleavagePlaneAxis axis;
     axis.worldNormalUnit = float3(0.0, 1.0, 0.0);
+    axis.anchorCellIndex = 0;
     axis.anchorCycles = 0.0;
     axis.spacingMeters = 5.0;
     axis.inverseSpacingMeters = 0.2;
@@ -39,7 +41,7 @@ FacetedCliffBlockCache makeEmptyFacetedCliffBlockCache() {
     return cache;
 }
 
-// Split-precision world-locked projection along a tilted unit cleavage axis (drift-free across 6,371 km planet radii).
+// Exact integer-split world-locked projection along a tilted unit cleavage axis (drift-free across 6,371 km radii).
 CleavagePlaneAxis buildWorldLockedCleavagePlaneAxis(SparseSdfGridUniforms grid, float3 chartNormalUnit,
                                                     float spacingMeters) {
     CleavagePlaneAxis axis;
@@ -50,15 +52,8 @@ CleavagePlaneAxis buildWorldLockedCleavagePlaneAxis(SparseSdfGridUniforms grid, 
         chartNormalUnit.y * grid.chartUpWorldAndBandACutout.xyz +
         chartNormalUnit.z * grid.chartSouthWorldAndBandAOuter.xyz);
     axis.worldNormalUnit = worldAxis;
-
-    const int3 anchorWhole = grid.anchorWorldWholeMetersAndSeedLow.xyz;
-    const int3 anchorHigh = (anchorWhole >> 10) << 10;
-    const int3 anchorLow = anchorWhole - anchorHigh;
-    const float3 axisHigh = round(worldAxis * 1024.0) * (1.0 / 1024.0);
-    const float3 axisLow = worldAxis - axisHigh;
-    axis.anchorCycles =
-        frac(dot(float3(anchorHigh), axisHigh) * axis.inverseSpacingMeters) +
-        frac((dot(float3(anchorHigh), axisLow) + dot(float3(anchorLow), worldAxis)) * axis.inverseSpacingMeters);
+    computeExactWorldLockedAxisCellAndFraction(grid, -grid.anchorWorldFractionAndSeedHigh.xyz, worldAxis,
+                                               axis.spacingMeters, axis.anchorCellIndex, axis.anchorCycles);
     return axis;
 }
 
@@ -91,18 +86,19 @@ FacetedCliffBlockCache captureFacetedCliffBlockCache3D(SparseSdfGridUniforms gri
     return cache;
 }
 
-float evaluateFacetedBlockCellDisplacementMeters(int3 cellCoordinate, float3 cleavageCoordinate, float3 spacingMeters,
+float evaluateFacetedBlockCellDisplacementMeters(int3 worldCellCoordinate, int3 localCellCoordinate,
+                                                 float3 localCleavageCoordinate, float3 spacingMeters,
                                                  float stepAmplitudeMeters, uint planetSeed) {
-    const float detachHash = hashPrismaticCellUnitFloat(cellCoordinate, planetSeed ^ 0x46414332u);
+    const float detachHash = hashPrismaticCellUnitFloat(worldCellCoordinate, planetSeed ^ 0x46414332u);
     float displacementMeters = lerp(stepAmplitudeMeters, -stepAmplitudeMeters, detachHash);
     // Subtle per-block oblique spall plane tilt bounded via smooth rational saturation (|grad| <= 0.08).
     const uint cellHashBits = hashSparseSdfInteger(
-        uint(cellCoordinate.x) ^ (uint(cellCoordinate.y) * 374761393u) ^
-        (uint(cellCoordinate.z) * 668265263u) ^ planetSeed ^ 0x46414331u);
+        uint(worldCellCoordinate.x) ^ (uint(worldCellCoordinate.y) * 374761393u) ^
+        (uint(worldCellCoordinate.z) * 668265263u) ^ planetSeed ^ 0x46414331u);
     const float spallUnit = float(cellHashBits & 0xFFFFu) * (1.0 / 65535.0);
     if (spallUnit > 0.22) {
         const float3 localOffsetMeters =
-            (cleavageCoordinate - (float3(cellCoordinate) + float3(0.5, 0.5, 0.5))) * spacingMeters;
+            (localCleavageCoordinate - (float3(localCellCoordinate) + float3(0.5, 0.5, 0.5))) * spacingMeters;
         const float3 spallAxis = float3((cellHashBits & 0x10000u) != 0u ? 0.57735027 : -0.57735027,
                                         (cellHashBits & 0x20000u) != 0u ? 0.57735027 : -0.57735027,
                                         (cellHashBits & 0x40000u) != 0u ? 0.57735027 : -0.57735027);
@@ -148,8 +144,10 @@ float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPoint
 
     // Corner-centered 2x2x2 cleavage neighborhood with flat planar block faces and C^1 continuous Lipschitz-bounded
     // beveled step transitions (up to ~0.52 m peak-to-peak stepped blocky facets, zero cell-center jumps, dF/dn > 0).
-    const int3 cornerCell = int3(floor(cleavageCoordinate - float3(0.5, 0.5, 0.5)));
-    const float3 localFraction = cleavageCoordinate - (float3(cornerCell) + float3(0.5, 0.5, 0.5));
+    const int3 anchorCellOrigin =
+        int3(cleavage.axisZero.anchorCellIndex, cleavage.axisOne.anchorCellIndex, cleavage.axisTwo.anchorCellIndex);
+    const int3 localCornerCell = int3(floor(cleavageCoordinate - float3(0.5, 0.5, 0.5)));
+    const float3 localFraction = cleavageCoordinate - (float3(localCornerCell) + float3(0.5, 0.5, 0.5));
     const float3 signedPlaneOffsetMeters = (localFraction - float3(0.5, 0.5, 0.5)) * spacingMeters;
     const float stepBevelHalfWidthMeters = clamp(edgeBevelMeters * 2.8 + 0.44, 0.46, 0.56);
     const float3 blendWeight = float3(
@@ -170,11 +168,12 @@ float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPoint
             for (int offsetX = 0; offsetX <= 1; ++offsetX) {
                 const float cellWeight = weightYZ * (offsetX == 0 ? (1.0 - blendWeight.x) : blendWeight.x);
                 if (cellWeight > 1.0e-4) {
-                    const int3 cellCoordinate = cornerCell + int3(offsetX, offsetY, offsetZ);
+                    const int3 localCellCoordinate = localCornerCell + int3(offsetX, offsetY, offsetZ);
+                    const int3 worldCellCoordinate = anchorCellOrigin + localCellCoordinate;
                     blendedDisplacementMeters +=
                         cellWeight * evaluateFacetedBlockCellDisplacementMeters(
-                                         cellCoordinate, cleavageCoordinate, spacingMeters, stepAmplitudeMeters,
-                                         planetSeed);
+                                         worldCellCoordinate, localCellCoordinate, cleavageCoordinate, spacingMeters,
+                                         stepAmplitudeMeters, planetSeed);
                 }
             }
         }
@@ -196,8 +195,9 @@ float evaluateFacetedCliffBlocks3D(SparseSdfGridUniforms grid, float3 chartPoint
         0.58 + 0.42 * evaluateWorldLockedNoiseSigned(grid, chartPointMeters, 26.0, 0x46414359u);
     const float effectiveGate = facetedGate * nearSurfaceFade * rockPatchModulation;
 
-    const int3 winningBlockCell = cornerCell + int3(localFraction.x >= 0.5 ? 1 : 0, localFraction.y >= 0.5 ? 1 : 0,
-                                                    localFraction.z >= 0.5 ? 1 : 0);
+    const int3 winningBlockCell =
+        anchorCellOrigin + localCornerCell +
+        int3(localFraction.x >= 0.5 ? 1 : 0, localFraction.y >= 0.5 ? 1 : 0, localFraction.z >= 0.5 ? 1 : 0);
     creviceProximityInOut = max(creviceProximityInOut, grooveProfile * effectiveGate * 0.55);
     exposedRockMaskInOut = max(exposedRockMaskInOut, effectiveGate * 0.85);
     const float blockHash = hashPrismaticCellUnitFloat(winningBlockCell, planetSeed ^ 0x46414335u);

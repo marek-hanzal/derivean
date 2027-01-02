@@ -123,17 +123,24 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
     if (archHeightMeters > 0.5 && archSpanMeters > 0.5 && archCellSpacing > 2.0 && smoothAlcoveCliffGate > 1.0e-4) {
         int3 archCell;
         float3 archFraction;
-        computeExactWorldLockedLatticeCoordinates(grid, float3(chartPointMeters.x, 0.0, chartPointMeters.z),
-                                                  archCellSpacing, archCell, archFraction);
-        const uint archSeed = uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^ 0x41524348u;
-        const float cellPresence = hashLatticeCornerSigned(int3(archCell.x, 0, archCell.z), archSeed);
+        computeExactWorldLockedLatticeCoordinates(grid, chartPointMeters, archCellSpacing, archCell, archFraction);
+        const uint archSeed = uint(grid.anchorWorldWholeMetersAndSeedLow.w) ^
+                              asuint(grid.anchorWorldFractionAndSeedHigh.w) ^ 0x41524348u;
+        const float cellPresence = hashLatticeCornerSigned(archCell, archSeed);
         if (cellPresence > 0.56) {
-            const float2 cellJitter = float2(
-                hashLatticeCornerSigned(int3(archCell.x, 1, archCell.z), archSeed) * 0.14,
-                hashLatticeCornerSigned(int3(archCell.x, 2, archCell.z), archSeed) * 0.14);
-            const float2 localOffsetMeters = (archFraction.xz - float2(0.5, 0.5) - cellJitter) * archCellSpacing;
-            const float strikeDistance = abs(dot(localOffsetMeters, warpSample.strikeChartUnit.xz));
-            const float dipDistance = abs(dot(localOffsetMeters, warpSample.dipChartUnit.xz));
+            const float3 cellJitter3D = float3(
+                hashLatticeCornerSigned(archCell + int3(11, 0, 0), archSeed) * 0.06,
+                hashLatticeCornerSigned(archCell + int3(0, 17, 0), archSeed) * 0.06,
+                hashLatticeCornerSigned(archCell + int3(0, 0, 23), archSeed) * 0.06);
+            const float3 localOffsetWorldMeters =
+                (archFraction - float3(0.5, 0.5, 0.5) - cellJitter3D) * archCellSpacing;
+            // Strictly zero on all 6 ECEF cube faces (0.43 + 0.06 < 0.50) and projected orthogonally into chart space
+            // so basal alcoves remain isotropic and seam-free at all latitudes and longitudes.
+            const float cellBoundaryFade =
+                1.0 - smoothstep(0.28 * archCellSpacing, 0.43 * archCellSpacing, length(localOffsetWorldMeters));
+            const float3 localOffsetChartMeters = projectWorldGradientToChartSpace(grid, localOffsetWorldMeters);
+            const float strikeDistance = abs(dot(localOffsetChartMeters.xz, warpSample.strikeChartUnit.xz));
+            const float dipDistance = abs(dot(localOffsetChartMeters.xz, warpSample.dipChartUnit.xz));
             const float archFloorMeters = columnContext.elevationAndWater.y + archFloorClearance;
             const float heightInArch = chartPointMeters.y - archFloorMeters;
             const float halfSpan = max(archSpanMeters * 0.5, 0.5);
@@ -144,7 +151,8 @@ DifferentialErosionResult evaluateDifferentialErosion3D(SparseSdfGridUniforms gr
             const float floorWeight = smoothstep(0.0, 0.35, heightInArch / halfHeight);
             const float tunnelLength = max(archSpanMeters * 0.90, 3.5);
             const float dipEnvelope = 1.0 - smoothstep(0.45, 1.0, dipDistance / tunnelLength);
-            const float alcoveProfile = (1.0 - smoothstep(0.0, 1.0, radialDistance)) * floorWeight * dipEnvelope;
+            const float alcoveProfile =
+                (1.0 - smoothstep(0.0, 1.0, radialDistance)) * floorWeight * dipEnvelope * cellBoundaryFade;
             const float lintelSafety = smoothstep(
                 8.0, 18.0, (columnContext.elevationAndWater.x - 4.0) - (archFloorMeters + archHeightMeters));
             const float alcoveDepthMeters = min(halfSpan * 0.28, 0.95) * alcoveProfile * lintelSafety * carvingGate *

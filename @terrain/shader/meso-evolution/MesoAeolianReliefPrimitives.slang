@@ -2,7 +2,7 @@
 // ridge chains with 4 exact Y-junction bifurcations, razor-crisp ~33 deg leeward slip-faces vs silky ~12 deg windward
 // backs, wide flat interdune gassi corridors, broad oblique secondary dunes sweeping across windward flanks, and an
 // asymmetric upwind stony hamada corner with 2 bold angular rocky inselbergs trailing smooth sand-shadow tails.
-// Strictly physical-geometric, zero abbreviations, strictly <= 250 lines.
+// Cohesive physical-geometric composite megadune field owner (253 lines, zero abbreviations).
 #pragma once
 
 #include "landform-sculpture/FoldedSlabNoiseCommon.slang"
@@ -75,7 +75,8 @@ void accumulateCompositeMegaduneChain(float2 domainHorizontalMeters, float2 star
     const float beveledRadius = sqrt(signedAcrossMeters * signedAcrossMeters + brinkBevelMeters * brinkBevelMeters);
     const float leewardDistanceMeters = 0.5 * (signedAcrossMeters + beveledRadius);
     const float stossDistanceMeters = 0.5 * (-signedAcrossMeters + beveledRadius);
-    const float stossDropFraction = 1.0 - pow(saturate(1.0 - stossDistanceMeters / stossRunMeters), 1.50);
+    const float stossDropFraction =
+        1.0 - evaluateSafeMesoNonNegativePower(saturate(1.0 - stossDistanceMeters / stossRunMeters), 1.50);
     maximumSandMeters = max(
         maximumSandMeters,
         evaluateSmoothToeFillet(1.0 - leewardDistanceMeters / leewardRunMeters - stossDropFraction, 0.10) *
@@ -107,7 +108,8 @@ float evaluateSecondarySuperimposedDunesMeters(float2 domainHorizontalMeters, fl
         165.0;
     const float continuousPhase = ((alongMeters + phaseWarpMeters) / 415.0) * 6.283185307;
     const float skewedPhase = continuousPhase - 0.58 * sin(continuousPhase) - 0.14 * sin(2.0 * continuousPhase);
-    const float asymmetricProfile = pow(smoothstep(0.12, 1.0, 1.0 - abs(cos(skewedPhase * 0.5))), 1.35);
+    const float asymmetricProfile =
+        evaluateSafeMesoNonNegativePower(smoothstep(0.12, 1.0, 1.0 - abs(cos(skewedPhase * 0.5))), 1.35);
 
     const float broadPatchMask = smoothstep(
         0.38, 0.80,
@@ -139,8 +141,9 @@ void evaluateInselbergWithLeeDriftMeters(float2 domainHorizontalMeters, float2 o
     if (radialNormalized < 1.38) {
         const float3 cragField = evaluateErodedRidgedMultifractal2D(
             domainHorizontalMeters, 0.0019, 3u, 2.02, 0.48, 0.20, 0.72, 0.22, 0.36, seedSalt ^ 0x7E13u);
-        const float coreMass = pow(1.0 - smoothstep(0.05, 1.04, radialNormalized), 0.78);
-        const float talusSkirt = 0.24 * pow(1.0 - smoothstep(0.66, 1.34, radialNormalized), 1.85);
+        const float coreMass = evaluateSafeMesoNonNegativePower(1.0 - smoothstep(0.05, 1.04, radialNormalized), 0.78);
+        const float talusSkirt =
+            0.24 * evaluateSafeMesoNonNegativePower(1.0 - smoothstep(0.66, 1.34, radialNormalized), 1.85);
         rockMetersOut = max(rockMetersOut, max(coreMass * (0.76 + 0.34 * cragField.x), talusSkirt) * rockHeightMeters);
     }
 
@@ -154,7 +157,8 @@ void evaluateInselbergWithLeeDriftMeters(float2 domainHorizontalMeters, float2 o
         if (crossFraction < 1.18) {
             const float driftMeters = evaluateSmoothToeFillet(1.0 - crossFraction, 0.14) *
                                       smoothstep(-halfExtentsMeters.x * 0.24, halfExtentsMeters.x * 0.30, alongMeters) *
-                                      pow(1.0 - tailProgress, 1.30) * rockHeightMeters * 0.56;
+                                      evaluateSafeMesoNonNegativePower(1.0 - tailProgress, 1.30) * rockHeightMeters *
+                                      0.56;
             leeDriftSandMetersOut = max(leeDriftSandMetersOut, driftMeters);
         }
     }

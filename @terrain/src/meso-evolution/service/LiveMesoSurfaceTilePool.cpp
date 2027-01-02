@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy allocation, 2x2 world-locked slot scheduling, and CPU 64x64 heightfield queries
-// (782 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
+// (873 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state, generation tracking, and queries).
 // GPU compute pass recording and async readback harvesting live in LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
@@ -292,12 +292,14 @@ void LiveMesoSurfaceTilePool::shutdown() noexcept {
     allocatedGpuBytes_ = 0U;
     pendingTileCount_ = 0U;
     bakedTileCountThisFrame_ = 0U;
+    harvestedReadbackSlotMaskSinceUpdate_ = 0U;
     lastBakeMilliseconds_ = 0.0;
     nextReadbackRingSlotIndex_ = 0U;
     readbackTelemetry_ = {};
     initialized_ = false;
     planetaryResourcesAllocated_ = false;
     active_ = false;
+    hasActiveChartFrame_ = false;
 }
 
 void LiveMesoSurfaceTilePool::invalidateAllTiles() noexcept {
@@ -313,7 +315,9 @@ void LiveMesoSurfaceTilePool::invalidateAllTiles() noexcept {
     }
     activeQuadrantSlotIndices_.fill(0xFFFFFFFFU);
     pendingTileCount_ = 0U;
+    harvestedReadbackSlotMaskSinceUpdate_ = 0U;
     active_ = false;
+    hasActiveChartFrame_ = false;
     refreshUniforms();
 }
 
@@ -400,6 +404,12 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
     pollCompletedReadbacks();
     ++frameCounter_;
 
+    activeChartUp_ = explorer.up;
+    activeChartEast_ = explorer.east;
+    activeChartSouth_ = explorer.south;
+    activePlanetRadiusMeters_ = planetRadiusMeters;
+    hasActiveChartFrame_ = (planetRadiusMeters > 1.0);
+
     const std::uint64_t frameHash =
         hashPlanetaryChartFrame(explorer.up, explorer.east, explorer.south, planetRadiusMeters);
     const std::uint64_t planetSeed = relief.planetaryCells->planetSeed;
@@ -459,11 +469,11 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
             samplePlanetaryMesoSeedGrid(tileKey, explorer, relief, planetRadiusMeters, stratigraphyState, workQueue);
         const MesoEvolutionRecipe recipe = compilePlanetaryMesoTileRecipe(seedGrid.summary, tileKey);
         const bool hasSubaerialEvolution =
-            recipe.hydraulicErosionAndAlluvial.weight > 0.0F || recipe.thermalTalus.weight > 0.0F ||
-            recipe.glacialTrough.weight > 0.0F || recipe.aeolianTransport.weight > 0.0F ||
-            recipe.coastalAbrasionAndDrift.weight > 0.0F || recipe.effusiveFlowAndTephra.weight > 0.0F ||
-            recipe.karstDissolution.weight > 0.0F || recipe.massWastingLandslide.weight > 0.0F ||
-            recipe.freezeThawAndExfoliation.weight > 0.0F;
+            recipe.tectonicUpliftAndFault.weight > 0.0F || recipe.hydraulicErosionAndAlluvial.weight > 0.0F ||
+            recipe.thermalTalus.weight > 0.0F || recipe.glacialTrough.weight > 0.0F ||
+            recipe.aeolianTransport.weight > 0.0F || recipe.coastalAbrasionAndDrift.weight > 0.0F ||
+            recipe.effusiveFlowAndTephra.weight > 0.0F || recipe.karstDissolution.weight > 0.0F ||
+            recipe.massWastingLandslide.weight > 0.0F || recipe.freezeThawAndExfoliation.weight > 0.0F;
 
         CachedTileSlot& slot = slots_[targetSlot];
         if (hasSubaerialEvolution) {
@@ -503,6 +513,22 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
     const std::uint32_t previousValidMask = cachedUniforms_.poolFlagsAndDimensions.x;
     refreshUniforms();
     const std::uint32_t currentValidMask = cachedUniforms_.poolFlagsAndDimensions.x;
+
+    const std::uint32_t harvestedMask = harvestedReadbackSlotMaskSinceUpdate_;
+    harvestedReadbackSlotMaskSinceUpdate_ = 0U;
+    if (harvestedMask != 0U) {
+        for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
+            const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
+            if (slotIndex < liveMesoTileSlotCount && (harvestedMask & (1U << slotIndex)) != 0U &&
+                slots_[slotIndex].valid && slots_[slotIndex].hasSubaerialEvolution) {
+                result.anyReadbackHarvestedThisFrame = true;
+                if (slots_[slotIndex].tileKey.tileEastIndex == observerTileEast &&
+                    slots_[slotIndex].tileKey.tileSouthIndex == observerTileSouth) {
+                    result.localObserverReadbackHarvestedThisFrame = true;
+                }
+            }
+        }
+    }
 
     result.active = (currentValidMask != 0U);
     result.bakedTileCountThisFrame = bakedTileCountThisFrame_;
@@ -584,18 +610,62 @@ bool LiveMesoSurfaceTilePool::sampleCpuEnvelopeChannel(double chartEastMeters, d
     }
     const double innerSpan = static_cast<double>(liveMesoTileInnerSpanMeters);
     const double totalSpan = static_cast<double>(liveMesoTileTotalSpanMeters);
-    const auto tileEast = static_cast<std::int32_t>(std::floor(chartEastMeters / innerSpan));
-    const auto tileSouth = static_cast<std::int32_t>(std::floor(chartSouthMeters / innerSpan));
+    const double splitOriginEast = static_cast<double>(activeSplitEastIndex_) * innerSpan;
+    const double splitOriginSouth = static_cast<double>(activeSplitSouthIndex_) * innerSpan;
+    const double relativeEast = chartEastMeters - splitOriginEast;
+    const double relativeSouth = chartSouthMeters - splitOriginSouth;
+    if (std::abs(relativeEast) >= innerSpan || std::abs(relativeSouth) >= innerSpan) {
+        return false;
+    }
+    const auto smoothstepDouble = [](double lowEdge, double highEdge, double scalar) noexcept -> double {
+        const double fraction = std::clamp((scalar - lowEdge) / std::max(highEdge - lowEdge, 1.0e-6), 0.0, 1.0);
+        return fraction * fraction * (3.0 - 2.0 * fraction);
+    };
+    const double halfBlendMeters = static_cast<double>(liveMesoTileCrossBlendHalfWidthMeters);
+    const double outerFadeMeters = static_cast<double>(liveMesoPoolOuterFadeWidthMeters);
+    std::array<bool, 4U> validQuadrantFlags{};
     for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
         const std::uint32_t slotIndex = activeQuadrantSlotIndices_[quadrantIndex];
-        if (slotIndex >= liveMesoTileSlotCount || !slots_[slotIndex].valid || !slots_[slotIndex].hasCpuElevation) {
+        validQuadrantFlags[quadrantIndex] =
+            (slotIndex < liveMesoTileSlotCount && slots_[slotIndex].valid && slots_[slotIndex].hasCpuElevation);
+    }
+    double envelopeFade = smoothstepDouble(0.0, outerFadeMeters, innerSpan - std::abs(relativeEast)) *
+                          smoothstepDouble(0.0, outerFadeMeters, innerSpan - std::abs(relativeSouth));
+    if (!validQuadrantFlags[0U]) {
+        envelopeFade *= smoothstepDouble(0.0, outerFadeMeters, std::max(relativeEast, relativeSouth));
+    }
+    if (!validQuadrantFlags[1U]) {
+        envelopeFade *= smoothstepDouble(0.0, outerFadeMeters, std::max(-relativeEast, relativeSouth));
+    }
+    if (!validQuadrantFlags[2U]) {
+        envelopeFade *= smoothstepDouble(0.0, outerFadeMeters, std::max(relativeEast, -relativeSouth));
+    }
+    if (!validQuadrantFlags[3U]) {
+        envelopeFade *= smoothstepDouble(0.0, outerFadeMeters, std::max(-relativeEast, -relativeSouth));
+    }
+
+    const double eastRamp = smoothstepDouble(-halfBlendMeters, halfBlendMeters, relativeEast);
+    const double southRamp = smoothstepDouble(-halfBlendMeters, halfBlendMeters, relativeSouth);
+    const std::array<double, 4U> rawWeights{
+        validQuadrantFlags[0U] ? ((1.0 - eastRamp) * (1.0 - southRamp)) : 0.0,
+        validQuadrantFlags[1U] ? (eastRamp * (1.0 - southRamp)) : 0.0,
+        validQuadrantFlags[2U] ? ((1.0 - eastRamp) * southRamp) : 0.0,
+        validQuadrantFlags[3U] ? (eastRamp * southRamp) : 0.0,
+    };
+    const double weightSum = rawWeights[0U] + rawWeights[1U] + rawWeights[2U] + rawWeights[3U];
+    if (weightSum <= 1.0e-5) {
+        return false;
+    }
+
+    double blendedValue = 0.0;
+    for (std::uint32_t quadrantIndex = 0U; quadrantIndex < 4U; ++quadrantIndex) {
+        const double normalizedWeight = rawWeights[quadrantIndex] / weightSum;
+        if (normalizedWeight <= 1.0e-5) {
             continue;
         }
-        const CachedTileSlot& slot = slots_[slotIndex];
-        if (slot.tileKey.tileEastIndex != tileEast || slot.tileKey.tileSouthIndex != tileSouth) {
-            continue;
-        }
-        const glm::dvec2 center = computePlanetaryMesoTileCenterChartMeters(tileEast, tileSouth);
+        const CachedTileSlot& slot = slots_[activeQuadrantSlotIndices_[quadrantIndex]];
+        const glm::dvec2 center =
+            computePlanetaryMesoTileCenterChartMeters(slot.tileKey.tileEastIndex, slot.tileKey.tileSouthIndex);
         const double normalizedEast = std::clamp((chartEastMeters - center.x) / totalSpan + 0.5, 0.0, 1.0);
         const double normalizedSouth = std::clamp((chartSouthMeters - center.y) / totalSpan + 0.5, 0.0, 1.0);
         const double continuousEast = normalizedEast * static_cast<double>(liveMesoReadbackDimension - 1U);
@@ -616,10 +686,11 @@ bool LiveMesoSurfaceTilePool::sampleCpuEnvelopeChannel(double chartEastMeters, d
                                   sampleAt(eastIndexHigh, southIndexLow) * eastFraction;
         const double southBlend = sampleAt(eastIndexLow, southIndexHigh) * (1.0 - eastFraction) +
                                   sampleAt(eastIndexHigh, southIndexHigh) * eastFraction;
-        valueOut = northBlend * (1.0 - southFraction) + southBlend * southFraction;
-        return std::isfinite(valueOut);
+        blendedValue += (northBlend * (1.0 - southFraction) + southBlend * southFraction) * normalizedWeight;
     }
-    return false;
+    // Match GPU SampleLiveMesoTilePool outer 1,024 m perimeter fade on delta channels (0, 1, 2).
+    valueOut = (channelIndex != 3) ? (blendedValue * envelopeFade) : blendedValue;
+    return std::isfinite(valueOut);
 }
 
 bool LiveMesoSurfaceTilePool::sampleGroundElevationMeters(double chartEastMeters, double chartSouthMeters,
@@ -630,6 +701,21 @@ bool LiveMesoSurfaceTilePool::sampleGroundElevationMeters(double chartEastMeters
 bool LiveMesoSurfaceTilePool::sampleGroundElevationDeltaMeters(double chartEastMeters, double chartSouthMeters,
                                                                double& elevationDeltaMetersOut) const noexcept {
     return sampleCpuEnvelopeChannel(chartEastMeters, chartSouthMeters, 1, elevationDeltaMetersOut);
+}
+
+bool LiveMesoSurfaceTilePool::sampleGroundElevationDeltaAtDirectionMeters(
+    const glm::dvec3& unitDirection, double& elevationDeltaMetersOut) const noexcept {
+    if (!active_ || !planetaryResourcesAllocated_ || !hasActiveChartFrame_ || !(activePlanetRadiusMeters_ > 1.0)) {
+        return false;
+    }
+    const double upProjection = glm::dot(unitDirection, activeChartUp_);
+    if (!(upProjection > 0.99)) {
+        return false;
+    }
+    const double chartScale = activePlanetRadiusMeters_ / upProjection;
+    const double chartEastMeters = glm::dot(unitDirection, activeChartEast_) * chartScale;
+    const double chartSouthMeters = glm::dot(unitDirection, activeChartSouth_) * chartScale;
+    return sampleGroundElevationDeltaMeters(chartEastMeters, chartSouthMeters, elevationDeltaMetersOut);
 }
 
 bool LiveMesoSurfaceTilePool::queryGroundElevationDeltaEnvelopeMeters(
@@ -770,6 +856,11 @@ engine::surfaceInspection::LiveMesoInspectionSampler LiveMesoSurfaceTilePool::ma
                                          double& elevationDeltaMetersOut) noexcept -> bool {
             return static_cast<const LiveMesoSurfaceTilePool*>(context)->sampleGroundElevationDeltaMeters(
                 chartEastMeters, chartSouthMeters, elevationDeltaMetersOut);
+        },
+        .sampleElevationDeltaAtDirectionMeters = [](const void* context, glm::dvec3 unitDirection,
+                                                    double& elevationDeltaMetersOut) noexcept -> bool {
+            return static_cast<const LiveMesoSurfaceTilePool*>(context)->sampleGroundElevationDeltaAtDirectionMeters(
+                unitDirection, elevationDeltaMetersOut);
         },
         .inspectPoint = [](const void* context, double chartEastMeters, double chartSouthMeters,
                            engine::surfaceInspection::LiveMesoInspectionSample& sampleOut) -> bool {

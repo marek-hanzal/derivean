@@ -58,7 +58,8 @@ float evaluateAsymmetricTalusApronMeters(float2 domainHorizontalMeters, float2 p
     const float activeAlongScale = lerp(baseRadiusMeters * 0.58, baseRadiusMeters * 1.88, downwindBlend);
     const float leeProgress = saturate(warpedAlong / max(baseRadiusMeters * 1.85, 160.0));
     const float tailCurveShift = sin(leeProgress * 3.14159265) * baseRadiusMeters * 0.24;
-    const float activeCrossScale = baseRadiusMeters * lerp(0.84, 0.42, pow(leeProgress, 0.92));
+    const float activeCrossScale =
+        baseRadiusMeters * lerp(0.84, 0.42, evaluateSafeLandformNonNegativePower(leeProgress, 0.92));
 
     // Broad organic low-frequency irregular rockfall lobe swell (no sharp radial creases!).
     const float angleRadians = atan2(warpedCross - tailCurveShift, warpedAlong);
@@ -75,7 +76,7 @@ float evaluateAsymmetricTalusApronMeters(float2 domainHorizontalMeters, float2 p
         1.0 + 0.045 * evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00105 + float2(-1.4, 2.7), 2u,
                                                     seedSalt ^ 0xB351u) *
                   smoothstep(0.10, 0.52, radialProgress);
-    return peakTalusHeightMeters * pow(radialProgress, 2.15) * gentleSurfaceUndulation;
+    return peakTalusHeightMeters * evaluateSafeLandformNonNegativePower(radialProgress, 2.15) * gentleSurfaceUndulation;
 }
 
 float evaluateSteppedRemnantMonolithMeters(float2 domainHorizontalMeters, float2 centerMeters, float rotationRadians,
@@ -117,8 +118,8 @@ float evaluateSteppedRemnantMonolithMeters(float2 domainHorizontalMeters, float2
         evaluateSimplexNoiseWithGradient2D(jointAxisB * float2(0.0058, 0.0023) + float2(2.6, -1.9), seedSalt ^ 0xC419u)
             .x,
         0.15);
-    const float fractureRibDelta =
-        jointRibSignal * 0.14 + pow(saturate(max(jointFissureA, jointFissureB * 0.90)), 2.0) * 0.18;
+    const float combinedJointFissure = saturate(max(jointFissureA, jointFissureB * 0.90));
+    const float fractureRibDelta = jointRibSignal * 0.14 + combinedJointFissure * combinedJointFissure * 0.18;
 
     const float2 gentleTowerWarp = float2(
         evaluateSimplexNoiseWithGradient2D(domainHorizontalMeters * 0.0017 + float2(2.3, -1.7), seedSalt).x,
@@ -202,7 +203,7 @@ float evaluateEastParentOutlierPotential(float2 domainHorizontalMeters, float fr
     const float outerNorm = evaluateBlockySuperellipseNorm(warped, float2(1040.0, 790.0));
     const float blend = saturate((innerNorm - 1.0) / max(innerNorm / max(outerNorm, 1.0e-4) - 1.0, 0.25));
     const float flatTopPlateau = 1.0 - smoothstep(0.0, 1.0, blend);
-    return 0.445 * pow(flatTopPlateau, 1.15) * lerp(0.95, 1.05, fractureArticulation);
+    return 0.445 * evaluateSafeLandformNonNegativePower(flatTopPlateau, 1.15) * lerp(0.95, 1.05, fractureArticulation);
 }
 
 float evaluateSlenderSpirePairMeters(float2 domainHorizontalMeters, float fractureArticulation,

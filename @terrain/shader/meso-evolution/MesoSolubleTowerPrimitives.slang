@@ -120,8 +120,10 @@ float evaluateSingleSugarloafTowerMeters(float2 domainHorizontalMeters, float2 t
     }
 
     // Proud steep sugarloaf / beehive silhouette (~55..66 deg clean rocky flanks tapering gracefully to crown!).
-    const float coreBody = pow(1.0 - smoothstep(0.02, 1.00, normalizedRadius), domeExponent);
-    const float concaveTalusSkirt = 0.16 * pow(1.0 - smoothstep(0.62, 1.38, normalizedRadius), 2.10);
+    const float coreBody =
+        evaluateSafeMesoNonNegativePower(1.0 - smoothstep(0.02, 1.00, normalizedRadius), domeExponent);
+    const float concaveTalusSkirt =
+        0.16 * evaluateSafeMesoNonNegativePower(1.0 - smoothstep(0.62, 1.38, normalizedRadius), 2.10);
     const float combinedProfile = evaluateSmoothMaximumZeroPreserving(coreBody, concaveTalusSkirt, 0.075);
 
     // Sculpted rocky limestone crown crags & subtle broad bedding facets (eliminates smooth gumdrop/Hershey-kiss look!).
@@ -167,8 +169,8 @@ float evaluateIsolatedSolubleTowerFieldMeters(float2 domainHorizontalMeters, uin
             const float edgeFadeFactor =
                 (1.0 - smoothstep(3220.0, 4000.0, towerCenter.x)) *
                 (1.0 - smoothstep(3300.0, 4020.0, abs(towerCenter.y)));
-            const float rawHeightMeters =
-                lerp(205.0, 388.0, pow(hashLatticeCellUnit(cellIndex, seedSalt ^ 0xB53Du), 0.76));
+            const float rawHeightMeters = lerp(
+                205.0, 388.0, evaluateSafeMesoNonNegativePower(hashLatticeCellUnit(cellIndex, seedSalt ^ 0xB53Du), 0.76));
             const float peakHeightMeters = rawHeightMeters * lerp(0.58, 1.0, edgeFadeFactor);
             const float azimuthRadians = hashLatticeCellUnit(cellIndex, seedSalt ^ 0xD247u) * 3.14159265;
             const float aspectRatio = lerp(1.06, 1.38, hashLatticeCellUnit(cellIndex, seedSalt ^ 0xE619u));

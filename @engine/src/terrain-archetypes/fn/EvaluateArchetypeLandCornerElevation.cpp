@@ -1,4 +1,4 @@
-// Cohesive archetype land-corner macro elevation dispatcher (243 lines): evaluates weighted regional archetype
+// Cohesive archetype land-corner macro elevation dispatcher (252 lines): evaluates weighted regional archetype
 // relief channels and extracts coupled GeologicalColumnMacroCoupling metadata for Band A/B consumers.
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 
@@ -14,6 +14,7 @@
 #include "terrain-archetypes/fn/InternalJointedAreniteField.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicFoldBeltField.hpp"
 #include "terrain-archetypes/fn/InternalPlanetaryLandformOperators.hpp"
+#include "terrain-archetypes/fn/InternalPreservedImpactBasinRelief.hpp"
 #include "terrain-archetypes/fn/InternalStratifiedIncisionField.hpp"
 #include "terrain-archetypes/fn/ResolveArchetypeGeologicalStackRecipe.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
@@ -214,7 +215,14 @@ ArchetypeLandCornerElevationSample evaluateArchetypeLandCornerElevationSample(
     static_cast<void>(stratigraphyState);
     static_cast<void>(applyBandBGeologicalProjection);
     const double depositedMeters = detail::sanitizeNonNegativeDouble(worldContext.liveDepositedThicknessMeters);
-    const double solidBedElevationMeters = baseElevation + reliefSum + depositedMeters;
+    const double preservedImpactBasinDeltaMeters =
+        multiscaleContext != nullptr ? detail::evaluatePreservedImpactBasinElevationDeltaMeters(
+                                           multiscaleContext->regional.preservedImpactBasinWeight,
+                                           multiscaleContext->regional.preservedImpactBasinRadiusMeters,
+                                           multiscaleContext->regional.preservedImpactBasinRadialNormalized)
+                                     : 0.0;
+    const double solidBedElevationMeters =
+        baseElevation + reliefSum + depositedMeters + preservedImpactBasinDeltaMeters;
     float threeDimensionalDetailAmplitudeMeters = std::max(0.0f, amplitudeSum);
     const ResolvedGeologicalStackRecipe resolved =
         resolveArchetypeGeologicalStackRecipe(regionalWeights.primaryIdentifier, worldContext, regionalWeights);

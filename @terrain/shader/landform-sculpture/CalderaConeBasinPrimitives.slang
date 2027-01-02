@@ -98,7 +98,7 @@ float evaluateCollapsedSummitBasinMeters(float2 domainHorizontalMeters, float2 b
     const float talusMicroTexture =
         evaluateSimplexFractalNoise2D(headwallSampleMeters * 0.0068 + float2(4.2, -3.5), 2u, 55609u) * 10.0;
     const float talusRadialStart = lerp(0.44, 0.28, smoothstep(0.28, 0.80, headwallChuteFactor));
-    const float talusRise = pow(smoothstep(talusRadialStart, 0.84, basinRadius), 1.92);
+    const float talusRise = evaluateSafeLandformNonNegativePower(smoothstep(talusRadialStart, 0.84, basinRadius), 1.92);
     const float innerScreeReliefMeters =
         basinFloorReliefMeters + (205.0 * talusFanSupply + talusMicroTexture) * talusRise;
 
@@ -146,7 +146,8 @@ float evaluateResurgentInnerConeMeters(float2 domainHorizontalMeters, float2 con
         evaluateSimplexNoiseWithGradient2D(domainHorizontalMeters * 0.0095 + float2(4.2, -1.7), 57649u).x;
     const float rawConeMeters =
         (315.0 + 24.0 * rimCragSignal * smoothstep(0.45, 0.85, radialRemainder)) *
-            pow(radialRemainder, 1.46) * (1.0 + 0.11 * flankRillSignal * smoothstep(0.10, 0.65, radialRemainder));
+            evaluateSafeLandformNonNegativePower(radialRemainder, 1.46) *
+            (1.0 + 0.11 * flankRillSignal * smoothstep(0.10, 0.65, radialRemainder));
 
     // Rough blocky basal flow apron extending off the east-southeast toe of the resurgent cone onto the caldera floor.
     const float apronNorm =

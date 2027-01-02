@@ -27,7 +27,7 @@ float evaluateCalderaConeMacroMeters(float2 domainHorizontalMeters, out float ba
     static const float apexNormalization = 1.0 / (sqrt(1.0 + apexRounding * apexRounding) - apexRounding);
     const float roundedRadial =
         saturate((sqrt(edificeNorm * edificeNorm + apexRounding * apexRounding) - apexRounding) * apexNormalization);
-    const float coneConcaveFactor = pow(saturate(1.0 - roundedRadial), 2.18);
+    const float coneConcaveFactor = evaluateSafeLandformNonNegativePower(saturate(1.0 - roundedRadial), 2.18);
 
     // Dramatic NW crown prominence + jagged angular rim crags & saddles (zero smooth bowl lip, zero periodic rings!).
     const float2 northWestAxisUnit = float2(-0.74, -0.67);
@@ -48,7 +48,8 @@ float evaluateCalderaConeMacroMeters(float2 domainHorizontalMeters, out float ba
     const float fanBand = smoothstep(0.46, 0.70, edificeNorm) * (1.0 - smoothstep(0.84, 0.98, edificeNorm));
     const float fanLobeModulation =
         evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00058 + float2(-4.1, 1.6), 3u, 63409u) * 0.5 + 0.5;
-    const float debrisApronFansMeters = 52.0 * fanBand * pow(fanLobeModulation, 1.45);
+    const float debrisApronFansMeters =
+        52.0 * fanBand * evaluateSafeLandformNonNegativePower(fanLobeModulation, 1.45);
 
     // 2. Rugged collapsed SE breach amphitheater / rocky valley lowering the SE rim saddle to ~1130-1200 m and
     //    feeding the broad hummocky SE debris-avalanche fan (zero smooth ribbon sliding over the notch!).

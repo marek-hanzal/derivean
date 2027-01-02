@@ -1,4 +1,4 @@
-// Cohesive VolumeStack Pass 1 (383 lines): anisotropic 3D stratigraphic domain warp with optional analytical
+// Cohesive VolumeStack Pass 1 (378 lines): anisotropic 3D stratigraphic domain warp with optional analytical
 // chain-rule Jacobian for zero-noise tetrahedron normal taps, dipping homocline/limb bedding tilt, asymmetric
 // overturned folds with strike plunge, smooth harmonic strata undulation, and radial uplift strata bending.
 #pragma once
@@ -61,27 +61,32 @@ StratigraphicWarpJacobian evaluateStratigraphicWarpOffsetAndOptionalJacobian3D(
                                  evaluateNyquistGate(recipe.pass1WarpMesoMicro.x, filterWidthMeters);
     if (macroAmplitude > 1.0e-4) {
         const float macroWavelength = max(recipe.pass1WarpMesoMicro.x, 1.0);
-        const float3 macroAnisotropyScale = float3(1.0, 1.0, 1.0) - 0.35 * fabricStrength * abs(strikeUnit);
-        const float3 macroSamplePoint = chartPointMeters * macroAnisotropyScale;
+        // Keep sampling coordinates 100% unscaled world-locked (zero re-anchor jump, zero spatial moire) and shape
+        // output macro warp amplitude anisotropically along the local tectonic strike fabric.
+        const float3 macroDisplacementScale = float3(1.0, 1.0, 1.0) - 0.35 * fabricStrength * abs(strikeUnit);
         if (computeJacobian) {
             float3 macroValues;
             float3 macroGradientX;
             float3 macroGradientY;
             float3 macroGradientZ;
-            evaluateWorldLockedNoiseTripleValueAndGradientChart(grid, macroSamplePoint, macroWavelength, 0x11A3B1u,
+            evaluateWorldLockedNoiseTripleValueAndGradientChart(grid, chartPointMeters, macroWavelength, 0x11A3B1u,
                                                                 0x22C5D3u, 0x33E7F5u, evaluateVerticalWarp,
                                                                 macroValues, macroGradientX, macroGradientY,
                                                                 macroGradientZ);
             warpOffsetMeters +=
-                float3(macroValues.x, macroValues.y * verticalCoupling, macroValues.z) * macroAmplitude;
-            jacobianRowX += macroGradientX * macroAnisotropyScale * macroAmplitude;
-            jacobianRowY += macroGradientY * macroAnisotropyScale * (macroAmplitude * verticalCoupling);
-            jacobianRowZ += macroGradientZ * macroAnisotropyScale * macroAmplitude;
+                float3(macroValues.x * macroDisplacementScale.x, macroValues.y * verticalCoupling,
+                       macroValues.z * macroDisplacementScale.z) *
+                macroAmplitude;
+            jacobianRowX += macroGradientX * (macroAmplitude * macroDisplacementScale.x);
+            jacobianRowY += macroGradientY * (macroAmplitude * verticalCoupling);
+            jacobianRowZ += macroGradientZ * (macroAmplitude * macroDisplacementScale.z);
         } else {
             const float3 macroValues = evaluateWorldLockedNoiseSignedTriple(
-                grid, macroSamplePoint, macroWavelength, 0x11A3B1u, 0x22C5D3u, 0x33E7F5u, evaluateVerticalWarp);
+                grid, chartPointMeters, macroWavelength, 0x11A3B1u, 0x22C5D3u, 0x33E7F5u, evaluateVerticalWarp);
             warpOffsetMeters +=
-                float3(macroValues.x, macroValues.y * verticalCoupling, macroValues.z) * macroAmplitude;
+                float3(macroValues.x * macroDisplacementScale.x, macroValues.y * verticalCoupling,
+                       macroValues.z * macroDisplacementScale.z) *
+                macroAmplitude;
         }
     }
 
@@ -179,27 +184,21 @@ StratigraphicWarpSample finalizeStratigraphicWarp3D(SparseSdfGridUniforms grid, 
     const float convergenceSign = signedStrain < 0.0 ? -1.0 : 1.0;
 
     const float3 warpedPoint = chartPointMeters + warpOffsetMeters;
-    const float alongDipMeters = dot(warpedPoint, dipUnit);
 
     float strataOffsetMeters = warpOffsetMeters.y;
     float dipDerivative = 0.0;
     float strikeDerivative = 0.0;
 
-    // Regional bedding tilt and optional macro dipping fold limb modulation.
+    // Regional bedding tilt and optional macro dipping fold limb modulation (always world-locked across re-anchors).
     const float tiltRadians = recipe.pass1TiltAndFold.x;
     if (abs(tiltRadians) > 1.0e-4) {
         const float tiltSlope = tan(clamp(tiltRadians, -1.25, 1.25));
-        const float limbWavelength = recipe.pass1TiltAndFold.y;
-        if (limbWavelength > 1.0) {
-            const float limbPhase = evaluateWorldLockedAxisPhaseRadians(grid, warpedPoint, dipUnit, limbWavelength);
-            const float limbWave = sin(limbPhase);
-            const float limbScale = limbWavelength * (1.0 / 6.28318530718);
-            strataOffsetMeters += tiltSlope * limbScale * limbWave;
-            dipDerivative += tiltSlope * cos(limbPhase);
-        } else {
-            strataOffsetMeters += tiltSlope * alongDipMeters;
-            dipDerivative += tiltSlope;
-        }
+        const float limbWavelength = recipe.pass1TiltAndFold.y > 1.0 ? recipe.pass1TiltAndFold.y : 8192.0;
+        const float limbPhase = evaluateWorldLockedAxisPhaseRadians(grid, warpedPoint, dipUnit, limbWavelength);
+        const float limbWave = sin(limbPhase);
+        const float limbScale = limbWavelength * (1.0 / 6.28318530718);
+        strataOffsetMeters += tiltSlope * limbScale * limbWave;
+        dipDerivative += tiltSlope * cos(limbPhase);
     }
 
     // Asymmetric tectonic fold train with gentle along-strike plunge.
@@ -292,11 +291,14 @@ float3 evaluateStratigraphicWarpOffsetOnly3D(SparseSdfGridUniforms grid, float3 
     const float macroAmplitude = recipe.pass1UpliftAndMacroWarp.w *
                                  evaluateNyquistGate(recipe.pass1WarpMesoMicro.x, filterWidthMeters);
     if (macroAmplitude > 1.0e-4) {
-        const float3 macroAnisotropyScale = float3(1.0, 1.0, 1.0) - 0.35 * fabricStrength * abs(strikeUnit);
+        const float3 macroDisplacementScale = float3(1.0, 1.0, 1.0) - 0.35 * fabricStrength * abs(strikeUnit);
         const float3 macroValues = evaluateWorldLockedNoiseSignedTriple(
-            grid, chartPointMeters * macroAnisotropyScale, max(recipe.pass1WarpMesoMicro.x, 1.0), 0x11A3B1u, 0x22C5D3u,
-            0x33E7F5u, evaluateVerticalWarp);
-        warpOffsetMeters += float3(macroValues.x, macroValues.y * verticalCoupling, macroValues.z) * macroAmplitude;
+            grid, chartPointMeters, max(recipe.pass1WarpMesoMicro.x, 1.0), 0x11A3B1u, 0x22C5D3u, 0x33E7F5u,
+            evaluateVerticalWarp);
+        warpOffsetMeters +=
+            float3(macroValues.x * macroDisplacementScale.x, macroValues.y * verticalCoupling,
+                   macroValues.z * macroDisplacementScale.z) *
+            macroAmplitude;
     }
 
     const float mesoAmplitude = recipe.pass1WarpMesoMicro.y *
@@ -341,19 +343,12 @@ StratigraphicWarpSample evaluateStratigraphicWarpVerticalOnly3D(SparseSdfGridUni
     const float verticalCoupling = saturate(recipe.pass1Anisotropy.y);
     float verticalWarpMeters = 0.0;
     if (verticalCoupling > 1.0e-4) {
-        const float2 rawStrike = columnContext.axesChartVectors.xy;
-        const float strikeLength = length(rawStrike);
-        const float2 strikeHorizontal = strikeLength > 1.0e-4 ? (rawStrike / strikeLength) : float2(1.0, 0.0);
-        const float3 strikeUnit = float3(strikeHorizontal.x, 0.0, strikeHorizontal.y);
-        const float fabricStrength =
-            saturate(columnContext.tectonicAndClimate.w * max(recipe.pass1Anisotropy.z, 0.0));
         const float macroAmplitude = recipe.pass1UpliftAndMacroWarp.w *
                                      evaluateNyquistGate(recipe.pass1WarpMesoMicro.x, filterWidthMeters);
         if (macroAmplitude > 1.0e-4) {
-            const float3 macroAnisotropyScale = float3(1.0, 1.0, 1.0) - 0.35 * fabricStrength * abs(strikeUnit);
             verticalWarpMeters +=
-                evaluateWorldLockedNoiseSigned(grid, chartPointMeters * macroAnisotropyScale,
-                                               max(recipe.pass1WarpMesoMicro.x, 1.0), 0x22C5D3u) *
+                evaluateWorldLockedNoiseSigned(grid, chartPointMeters, max(recipe.pass1WarpMesoMicro.x, 1.0),
+                                               0x22C5D3u) *
                 (verticalCoupling * macroAmplitude);
         }
         const float mesoAmplitude = recipe.pass1WarpMesoMicro.y *

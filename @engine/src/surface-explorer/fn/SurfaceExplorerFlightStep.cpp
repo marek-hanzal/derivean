@@ -39,7 +39,8 @@ double maximumReliefElevationMeters(const SurfaceRelief* relief) noexcept {
         }
         if (isPlanetarySurfaceTerrainEligible(relief)) {
             constexpr double sparseSignedDistanceOverhangMarginMeters = 24.0;
-            maximumElevation += sparseSignedDistanceOverhangMarginMeters;
+            constexpr double liveMesoUpliftMarginMeters = 128.0;
+            maximumElevation += sparseSignedDistanceOverhangMarginMeters + liveMesoUpliftMarginMeters;
         }
     }
     if (relief->localFlow && hasValidLocalSurfaceFlowSnapshot(*relief->localFlow)) {

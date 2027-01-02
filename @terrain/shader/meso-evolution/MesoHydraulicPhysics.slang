@@ -112,7 +112,8 @@ void computeMesoErosionAndDepositionMeters(MesoHydraulicResolvedParameters param
                                   : (isRimCone ? lerp(0.86, 1.0, smoothstep(130.0, 480.0, centerHeight)) : 1.0);
     const float erodibilityExponent =
         isDendritic ? 1.60 : (isUpland ? 1.30 : (isRimCone ? 2.15 : 1.35));
-    const float erodibilityFactor = pow(saturate(1.0 - centerResistance), erodibilityExponent);
+    const float erodibilityFactor =
+        evaluateSafeMesoNonNegativePower(saturate(1.0 - centerResistance), erodibilityExponent);
 
     // Subaqueous base-level damping: entering standing water collapses flow velocity and triggers delta deposition.
     const float baseLevelTransportFactor =
@@ -120,13 +121,15 @@ void computeMesoErosionAndDepositionMeters(MesoHydraulicResolvedParameters param
             ? smoothstep(parameters.channelBaseLevelMeters - 4.0, parameters.channelBaseLevelMeters + 26.0, centerHeight)
             : 1.0;
 
-    const float streamPowerMeters = parameters.incisionCoefficient * hydraulicWeight * channelizationGate *
-                                    lowerFlankCalmFactor * baseLevelTransportFactor *
-                                    pow(max(dischargeMeters, 0.0), parameters.dischargeExponent) *
-                                    pow(max(localSlopeMagnitude, 0.01), parameters.slopeExponent);
-    const float transportCapacityMeters = parameters.transportCapacityCoefficient * hydraulicWeight *
-                                          baseLevelTransportFactor * pow(max(dischargeMeters, 0.0), 0.78) *
-                                          pow(max(localSlopeMagnitude, 0.01), 1.42);
+    const float streamPowerMeters =
+        parameters.incisionCoefficient * hydraulicWeight * channelizationGate * lowerFlankCalmFactor *
+        baseLevelTransportFactor *
+        evaluateSafeMesoNonNegativePower(max(dischargeMeters, 0.0), parameters.dischargeExponent) *
+        evaluateSafeMesoNonNegativePower(max(localSlopeMagnitude, 0.01), parameters.slopeExponent);
+    const float transportCapacityMeters =
+        parameters.transportCapacityCoefficient * hydraulicWeight * baseLevelTransportFactor *
+        evaluateSafeMesoNonNegativePower(max(dischargeMeters, 0.0), 0.78) *
+        evaluateSafeMesoNonNegativePower(max(localSlopeMagnitude, 0.01), 1.42);
 
     if (transportCapacityMeters > arrivedSediment && concavityErosionGuard > 0.01) {
         const float loadSuppression = 1.0 - 0.45 * saturate(arrivedSediment / max(transportCapacityMeters, 1.0e-4));

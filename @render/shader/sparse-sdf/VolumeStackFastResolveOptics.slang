@@ -1,4 +1,4 @@
-// Cohesive Band A Fast-Resolve optical helpers (251 lines): evaluates single-point Pass 4a/4b optical masks
+// Cohesive Band A Fast-Resolve optical helpers (254 lines): evaluates single-point Pass 4a/4b optical masks
 // (columnar cell albedo, distant megablock protrusion mask, faceted block tint) and packs ResolvedSurfaceSample without
 // linking Pass 4b Voronoi neighbor loops, 2x2x2 polyhedron loops, 18-cell megablock loops, or 4-tap VolumeStack SDFs.
 #pragma once
@@ -75,12 +75,14 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
                     grid, hitChartPointMeters, 64.0, 0x50524931u, 0u, 0x50524932u, false);
                 fanDisplacementXZ = float2(rawValues.x, rawValues.z) * (fanTiltStrength * 11.5);
             }
-            const float2 coolingCoordinate = computeWorldLockedCoolingPlaneUnits(
-                grid, hitChartPointMeters.xz + fanDisplacementXZ, cellSpacingMeters);
+            const WorldLockedCoolingPlaneFrame coolingFrame =
+                buildWorldLockedCoolingPlaneFrame(grid, cellSpacingMeters);
+            const float2 coolingCoordinate = projectChartXZToCoolingPlaneUnits(
+                coolingFrame, grid, hitChartPointMeters.xz + fanDisplacementXZ);
             const int baseRow = int(floor(coolingCoordinate.y / 0.8660254));
             const float baseOddShift = (baseRow & 1) != 0 ? 0.5 : 0.0;
             const int baseColumn = int(floor(coolingCoordinate.x - baseOddShift));
-            int2 winningCell = int2(baseColumn, baseRow);
+            int2 winningCell = int2(baseColumn, baseRow) + coolingFrame.anchorCellOrigin;
             float closestSquared = 1.0e9;
             float secondClosestSquared = 1.0e9;
             [unroll]
@@ -90,12 +92,13 @@ FractureBreakupResult evaluateFastDistantFractureOptics(SparseSdfGridUniforms gr
                 for (int columnOffset = -1; columnOffset <= 1; ++columnOffset) {
                     const int2 candidateCell = int2(baseColumn + columnOffset, candidateRow);
                     const float2 deltaUnits =
-                        computeHexagonalSeedCenterUnits(candidateCell, planetSeed) - coolingCoordinate;
+                        computeHexagonalSeedCenterUnitsWorld(candidateCell, coolingFrame.anchorCellOrigin, planetSeed) -
+                        coolingCoordinate;
                     const float distanceSquared = dot(deltaUnits, deltaUnits);
                     if (distanceSquared < closestSquared) {
                         secondClosestSquared = closestSquared;
                         closestSquared = distanceSquared;
-                        winningCell = candidateCell;
+                        winningCell = candidateCell + coolingFrame.anchorCellOrigin;
                     } else if (distanceSquared < secondClosestSquared) {
                         secondClosestSquared = distanceSquared;
                     }

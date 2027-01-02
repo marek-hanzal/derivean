@@ -1,4 +1,4 @@
-// Cohesive fold-belt relief evaluator (264 lines): combines domain-warped thrust spines, multifractal ridges, glacial
+// Cohesive fold-belt relief evaluator (279 lines): combines domain-warped thrust spines, multifractal ridges, glacial
 // cirque excavation, fall-line gullies, scree aprons, and Regional -> Meso -> Site valley/ridge modulation.
 #pragma once
 
@@ -144,10 +144,11 @@ struct OrogenicMacroEvaluationSample {
         sphereSurfaceMeters.coordinateZ + 185.0 * warp.warpDetailY,
     };
     const double cirqueBowlRaw =
-        nyquistCirque > 1.0e-4 ? evaluateGlacialCirqueBowlFactor(cirquePositionMeters, 1'050.0, seed) : 0.0;
+        nyquistCirque > 1.0e-4 ? evaluateGlacialCirqueBowlFactor(cirquePositionMeters, 1'050.0, seed) : 0.14;
+    const double resolvedCirqueBowl = 0.14 + (cirqueBowlRaw - 0.14) * nyquistCirque;
     const double cirqueFlankMask = evaluateHermiteSmoothStep(0.26, 0.60, massifSkeleton) *
                                    (1.0 - 0.30 * evaluateHermiteSmoothStep(0.88, 0.995, massifSkeleton));
-    const double cirqueExcavationMeters = -285.0 * vigor * cirqueBowlRaw * cirqueFlankMask * nyquistCirque;
+    const double cirqueExcavationMeters = -285.0 * vigor * resolvedCirqueBowl * cirqueFlankMask;
 
     // Dramatic alpine relief organized by the mesoscale skeleton: towering peaks along ridge spines, scree-draped
     // midslopes, and broad 1-5 km alluvial valley corridors where jagged spikes attenuate smoothly into valley floors.
@@ -207,8 +208,9 @@ struct OrogenicMacroEvaluationSample {
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 290.0, seed ^ 0x534352454531ULL);
     const double lowerCliffBaseWindow = evaluateHermiteSmoothStep(24.0, 160.0, heightAboveTroughMeters) *
                                         (1.0 - evaluateHermiteSmoothStep(290.0, 640.0, heightAboveTroughMeters));
-    const double screeApronDepositMeters = 38.0 * vigor * lowerCliffBaseWindow * (0.45 + 0.55 * screeFanNoise) *
-                                           (1.0 + 0.35 * siteFootslope) * nyquistRidgeThree;
+    const double resolvedScreeProfile = 0.725 + ((0.45 + 0.55 * screeFanNoise) - 0.725) * nyquistRidgeThree;
+    const double screeApronDepositMeters =
+        38.0 * vigor * lowerCliffBaseWindow * resolvedScreeProfile * (1.0 + 0.35 * siteFootslope);
     const double finalReliefMeters = valleyRoundedReliefMeters +
                                      gullySample.reliefDeltaMeters * (1.0 - 0.70 * valleyFloorOpening) +
                                      screeApronDepositMeters;

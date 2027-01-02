@@ -1,4 +1,5 @@
 #include "branchless-math/TerrainBranchlessMathTests.hpp"
+#include "meso-parity/MesoAndWorldLockParityTests.hpp"
 #include "predictive-streaming/TerrainPredictiveStreamingTests.hpp"
 #include "spatial-layout/SpatialLayoutTests.hpp"
 
@@ -33,12 +34,14 @@ int main(int argumentCount, char** argumentValues) try {
         derivean::terrain::test::checkTerrainPredictiveStreamingContracts();
     const bool branchlessMath = (!shouldRunSuite("branchlessMath") && !selectedSuites.contains("branchless-math")) ||
                                 derivean::terrain::test::checkTerrainBranchlessMath();
+    const bool mesoParity = (!shouldRunSuite("mesoParity") && !selectedSuites.contains("meso-parity")) ||
+                            derivean::terrain::test::checkMesoAndWorldLockParity();
 
     std::printf("Terrain tests | spatialLayoutBijection=%s terrainGridParity=%s spatialLayoutBenchmark=%s "
-                "predictiveStreaming=%s branchlessMath=%s\n",
+                "predictiveStreaming=%s branchlessMath=%s mesoParity=%s\n",
                 bijection ? "PASS" : "FAIL", parity ? "PASS" : "FAIL", benchmarks ? "PASS" : "FAIL",
-                predictiveStreaming ? "PASS" : "FAIL", branchlessMath ? "PASS" : "FAIL");
-    return (bijection && parity && benchmarks && predictiveStreaming && branchlessMath) ? 0 : 1;
+                predictiveStreaming ? "PASS" : "FAIL", branchlessMath ? "PASS" : "FAIL", mesoParity ? "PASS" : "FAIL");
+    return (bijection && parity && benchmarks && predictiveStreaming && branchlessMath && mesoParity) ? 0 : 1;
 } catch (...) {
     return 1;
 }

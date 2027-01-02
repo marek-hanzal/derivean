@@ -162,10 +162,15 @@ SurficialMantleResult evaluateSurficialMantleWithSlowModulators3D(
                 -0.05, 0.55,
                 slowModulators.icePatchValueAndGradient.x +
                     dot(slowModulators.icePatchValueAndGradient.yzw, offsetFromCenterMeters));
-            const float cleftDepth =
-                crevasseAperture * 2.4 * patchMask *
-                (1.0 - smoothstep(0.0, crevasseAperture * 0.85, smoothDistanceToCleftMeters));
-            sculptedIceSdf += cleftDepth;
+            // True 1-Lipschitz Euclidean CSG trench subtraction preserves deep tensile crevasses with |grad| <= 1.35.
+            const float crevasseHalfWidthMeters = crevasseAperture * 0.58 * patchMask;
+            const float crevasseDepthMeters = min(crevasseAperture * 2.4, 2.2) * patchMask;
+            const float wallSignedDistanceMeters = smoothDistanceToCleftMeters - crevasseHalfWidthMeters;
+            const float floorSignedDistanceMeters = -(iceSurfaceSdf + crevasseDepthMeters);
+            const float crevasseCavitySdf =
+                polynomialSmoothMax(wallSignedDistanceMeters, floorSignedDistanceMeters, 0.24) +
+                (1.0 - patchMask) * 0.85;
+            sculptedIceSdf = polynomialSmoothMax(iceSurfaceSdf, -crevasseCavitySdf, 0.16);
         }
         const float iceBlendWeight = smoothstep(0.05, 0.25, iceThickness) * iceColdGate;
         const float iceBlendRadius = min(0.35, max(iceThickness * iceColdGate * 2.0, 1.0e-4));

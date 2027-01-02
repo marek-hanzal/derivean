@@ -4,6 +4,7 @@
 #include "sample-time/schema/SampleTime.hpp"
 #include "seismic-mechanics/schema/LiveSeismicLedger.hpp"
 #include "surface-bolides/schema/LiveBolideCraterLedger.hpp"
+#include "surface-relief/schema/LiveMesoElevationChannel.hpp"
 #include "surface-relief/schema/LocalSurfaceFlowSnapshot.hpp"
 #include "surface-relief/schema/PlanetarySurfaceRelief.hpp"
 #include "surface-relief/schema/SurfaceVoxelColumn.hpp"
@@ -24,6 +25,7 @@ struct SurfaceRelief {
     std::shared_ptr<const surfaceBolides::LiveBolideCraterLedger> liveBolideCraters{};
     std::shared_ptr<const seismicMechanics::LiveSeismicLedger> liveSeismicEdits{};
     std::shared_ptr<stratifiedContinuum::StratifiedMatterVolumeTileCache> stratifiedContinuumCache{};
+    std::shared_ptr<const LiveMesoElevationChannel> liveMesoElevation{};
     liveSurfaceTime::ExactLiveSurfaceTimestamp sourceTimestamp{};
     simulation::time::TimeMode sourceTimeMode = simulation::time::TimeMode::DeepTime;
     bool hasSourceTimestamp = false;

@@ -108,7 +108,8 @@ void evaluateSinuousBasinTroughSurface(float2 domainHorizontalMeters, MesoTecton
     const float outerRimTaper =
         1.0 - smoothstep(4250.0, 4980.0, max(abs(domainHorizontalMeters.x), abs(domainHorizontalMeters.y))) * 0.24;
     const float baseFlankRise =
-        pow(flankSlopeProgress, 1.14) * upliftAmplitudeMeters * (1.0 - basinOpenFactor * 0.88) * outerRimTaper;
+        evaluateSafeMesoNonNegativePower(flankSlopeProgress, 1.14) * upliftAmplitudeMeters *
+        (1.0 - basinOpenFactor * 0.88) * outerRimTaper;
     const float3 flankCatchmentField = evaluateErodedRidgedMultifractal2D(
         domainHorizontalMeters, 0.00038, 4u, 2.00, 0.48, 0.26, 0.56, 0.10, 0.40, seedSalt ^ 0x519Bu);
     const float flankDissectionMask = smoothstep(1.08, 1.44, warpedBankDistance) * (1.0 - basinOpenFactor * 0.88);
@@ -144,8 +145,9 @@ void evaluateSinuousBasinTroughSurface(float2 domainHorizontalMeters, MesoTecton
         (1.0 - outerBankWeight) * smoothstep(trunkHalfWidth * 1.05, trunkHalfWidth * 1.55, trunkDistanceMeters) *
         (1.0 - smoothstep(trunkHalfWidth * 2.15, trunkHalfWidth * 3.10, trunkDistanceMeters)) *
         sin(trunkDistanceMeters * 0.036) * 0.85 * abs(smoothBendCurvature) * (1.0 - basinOpenFactor);
+    const float overbankDistanceRatio = (trunkDistanceMeters - trunkHalfWidth * 1.70) / 210.0;
     const float broadOverbankMeters =
-        outerBankWeight * exp(-pow((trunkDistanceMeters - trunkHalfWidth * 1.70) / 210.0, 2.0)) * 2.4 *
+        outerBankWeight * exp(-(overbankDistanceRatio * overbankDistanceRatio)) * 2.4 *
         abs(smoothBendCurvature) * (1.0 - basinOpenFactor * 0.72);
 
     // 3. Physically accurate abandoned cutoff-loop lake: sits squarely inside the wide flat floodplain (100% clear of
