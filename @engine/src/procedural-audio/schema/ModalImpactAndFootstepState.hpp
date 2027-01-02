@@ -40,6 +40,12 @@ struct ModalImpactVoice {
     float lowThumpStartCutoffHertz = 145.0f;
     float lowThumpEndCutoffHertz = 62.0f;
     float lowThumpSweepRatePerSecond = 18.0f;
+    float lowThumpLowpassMix = 0.0f;
+    float seismicRecoilEnvelope = 0.0f;
+    float seismicRecoilDecayPerSample = 0.0f;
+    float seismicRecoilPhaseRadians = 0.0f;
+    float seismicRecoilStartFrequencyHertz = 135.0f;
+    float seismicRecoilEndFrequencyHertz = 70.0f;
 
     // Layer 2: Broadband contact body & surface strike (soft and restrained on footsteps, crisp on solid impacts).
     float strikeAttackSeconds = 0.018f;
