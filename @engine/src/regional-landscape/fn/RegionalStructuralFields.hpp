@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fast-mathematics/fn/FastSineCosine.hpp"
 #include "regional-landscape/constant/RegionalLandscapeConstants.hpp"
 #include "regional-landscape/fn/RegionalShellSiteCache.hpp"
 
@@ -37,8 +38,8 @@ struct SymmetryBreakerWaveBasis {
         const double sinePolar = std::sqrt(std::max(0.0, 1.0 - cosinePolar * cosinePolar));
         const double azimuthRadians = twoPi * detail::extractSixteenBitUnit(seedState, 16U);
         basis.phaseRadians[waveIndex] = twoPi * detail::extractSixteenBitUnit(seedState, 32U);
-        const glm::dvec3 waveDirection{sinePolar * std::cos(azimuthRadians), cosinePolar,
-                                       sinePolar * std::sin(azimuthRadians)};
+        const auto azimuthPair = fastMathematics::evaluateFastSineCosine(azimuthRadians);
+        const glm::dvec3 waveDirection{sinePolar * azimuthPair.cosine, cosinePolar, sinePolar * azimuthPair.sine};
         basis.scaledWaveVectors[waveIndex] = (twoPi / wavelengthsMeters[waveIndex]) * waveDirection;
     }
     return basis;
@@ -51,10 +52,17 @@ struct SymmetryBreakerWaveBasis {
     if (!(clampedGate > 1.0e-5)) {
         return 0.0;
     }
-    double rippleSum = 0.0;
+    std::array<double, 6U> wavePhasesRadians{};
+    std::array<double, 6U> waveSines{};
     for (std::uint32_t waveIndex = 0U; waveIndex < 6U; ++waveIndex) {
-        rippleSum +=
-            std::sin(glm::dot(worldPositionMeters, basis.scaledWaveVectors[waveIndex]) + basis.phaseRadians[waveIndex]);
+        wavePhasesRadians[waveIndex] =
+            glm::dot(worldPositionMeters, basis.scaledWaveVectors[waveIndex]) + basis.phaseRadians[waveIndex];
+    }
+    fastMathematics::evaluateFastSineCosineBatch(wavePhasesRadians.data(), waveSines.data(), nullptr,
+                                                 wavePhasesRadians.size());
+    double rippleSum = 0.0;
+    for (const double waveSine : waveSines) {
+        rippleSum += waveSine;
     }
     return maximumInitialSymmetryBreakerMeters * clampedGate * (rippleSum / 6.0);
 }
@@ -130,8 +138,9 @@ struct SymmetryBreakerWaveBasis {
             const double radialWeight =
                 detail::evaluateCompactQuinticWeight(std::sqrt(distanceSquared) / foldHingeSupportRadiusMeters);
             const double strikeAngleRadians = site.foldStrikeDispersionSignedUnit * strikeDispersionScaleRadians;
-            const double cosineAngle = std::cos(strikeAngleRadians);
-            const double sineAngle = std::sin(strikeAngleRadians);
+            const auto strikeAnglePair = fastMathematics::evaluateFastSineCosine(strikeAngleRadians);
+            const double cosineAngle = strikeAnglePair.cosine;
+            const double sineAngle = strikeAnglePair.sine;
             const double alongRaw = glm::dot(offset, strikeUnit);
             const double crossRaw = glm::dot(offset, crossStrikeUnit);
             const double rotatedAlong = alongRaw * cosineAngle + crossRaw * sineAngle;
@@ -149,12 +158,13 @@ struct SymmetryBreakerWaveBasis {
                 detail::evaluateCompactQuinticWeight(std::abs(curvedCross) / site.foldCrossHalfWidthMeters);
 
             const double tiltWeight = radialWeight * alongTaper;
-            weightedTiltSum += tiltWeight * site.foldSegmentSign * std::cos(baseWaveNumber * curvedCross);
+            weightedTiltSum +=
+                tiltWeight * site.foldSegmentSign * fastMathematics::evaluateFastCosine(baseWaveNumber * curvedCross);
             tiltWeightSquaredSum += tiltWeight * tiltWeight;
             if (crossTaper > 0.0) {
                 const double ridgeWeight = tiltWeight * crossTaper;
-                weightedThrustRidgeSum +=
-                    ridgeWeight * site.foldSegmentSign * std::cos(site.foldSegmentWaveNumber * curvedCross);
+                weightedThrustRidgeSum += ridgeWeight * site.foldSegmentSign *
+                                          fastMathematics::evaluateFastCosine(site.foldSegmentWaveNumber * curvedCross);
                 thrustWeightSquaredSum += ridgeWeight * ridgeWeight;
             }
         });
@@ -166,11 +176,17 @@ struct SymmetryBreakerWaveBasis {
             {twoPi / 25'100.0 * 0.35, twoPi / 25'100.0 * 0.37, twoPi / 25'100.0 * -0.86},
             {twoPi / 33'400.0 * -0.81, twoPi / 33'400.0 * -0.46, twoPi / 33'400.0 * -0.36},
         }};
-        double backgroundSum = 0.0;
-        for (const glm::dvec3& waveVector : backgroundWaveVectors) {
-            backgroundSum += std::cos(glm::dot(worldPositionMeters, waveVector));
-        }
-        const double backgroundFabric = 0.25 * backgroundSum;
+        const std::array<double, 4U> backgroundPhases{
+            glm::dot(worldPositionMeters, backgroundWaveVectors[0U]),
+            glm::dot(worldPositionMeters, backgroundWaveVectors[1U]),
+            glm::dot(worldPositionMeters, backgroundWaveVectors[2U]),
+            glm::dot(worldPositionMeters, backgroundWaveVectors[3U]),
+        };
+        std::array<double, 4U> backgroundCosines{};
+        fastMathematics::evaluateFastSineCosineBatch(backgroundPhases.data(), nullptr, backgroundCosines.data(),
+                                                     backgroundPhases.size());
+        const double backgroundFabric =
+            0.25 * (backgroundCosines[0U] + backgroundCosines[1U] + backgroundCosines[2U] + backgroundCosines[3U]);
 
         constexpr double foldNormalizationRegularization = 0.02;
         const double normalizedTilt =

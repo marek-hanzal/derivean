@@ -1,5 +1,7 @@
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 
+#include "fast-mathematics/fn/FastArcTangent.hpp"
+#include "fast-mathematics/fn/FastPower.hpp"
 #include "surface-relief/fn/DiagnosticSurfacePalettes.hpp"
 
 #include <algorithm>
@@ -26,7 +28,7 @@ constexpr double metersPerSecondToCentimetersPerYear = 3.15576e9;
         const double fraction =
             static_cast<double>(swatchIndex) / static_cast<double>(diagnosticLegendSwatchCount - 1U);
         const double azimuth = -std::numbers::pi + 2.0 * std::numbers::pi * fraction;
-        const float visibility = static_cast<float>(std::pow(fraction, 0.55));
+        const float visibility = static_cast<float>(fastMathematics::evaluateFastPower(fraction, 0.55));
         layer.legendSwatchColors[swatchIndex] =
             glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(azimuth), visibility);
     }
@@ -52,18 +54,27 @@ constexpr double metersPerSecondToCentimetersPerYear = 3.15576e9;
 
     layer.maximumValue = maximumSpeed;
     const double inverseReferenceMaximum = 1.0 / std::max(maximumSpeed, 0.25);
+    std::vector<double> cellAzimuthsRadians(cellCount, 0.0);
+    std::vector<double> normalizedSpeeds(cellCount, 0.0);
+    std::vector<double> visibilityWeights(cellCount, 0.0);
+    fastMathematics::evaluateFastTwoArgumentArcTangentBatch(northVelocitiesMetersPerSecond.data(),
+                                                            eastVelocitiesMetersPerSecond.data(),
+                                                            cellAzimuthsRadians.data(), cellCount);
+    for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
+        normalizedSpeeds[cellIndex] =
+            std::clamp(speedsCentimetersPerYear[cellIndex] * inverseReferenceMaximum, 0.0, 1.0);
+    }
+    fastMathematics::evaluateFastPowerScalarExponentBatch(normalizedSpeeds.data(), 0.55, visibilityWeights.data(),
+                                                          cellCount);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double speed = speedsCentimetersPerYear[cellIndex];
         if (!(speed > 1.0e-6)) {
             continue;
         }
-        const double azimuth =
-            std::atan2(northVelocitiesMetersPerSecond[cellIndex], eastVelocitiesMetersPerSecond[cellIndex]);
-        const float visibility =
-            static_cast<float>(std::pow(std::clamp(speed * inverseReferenceMaximum, 0.0, 1.0), 0.55));
-        layer.colorsAndScalars[cellIndex] =
-            glm::vec4{glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(azimuth), visibility),
-                      static_cast<float>(speed)};
+        const float visibility = static_cast<float>(visibilityWeights[cellIndex]);
+        layer.colorsAndScalars[cellIndex] = glm::vec4{
+            glm::mix(staticSlateColor, detail::evaluateCyclicAzimuthSrgb(cellAzimuthsRadians[cellIndex]), visibility),
+            static_cast<float>(speed)};
     }
     return layer;
 }

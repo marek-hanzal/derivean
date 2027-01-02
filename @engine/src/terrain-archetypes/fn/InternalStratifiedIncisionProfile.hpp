@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fast-mathematics/fn/FastSineCosine.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalElevationAboveSeaLevel.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
@@ -8,6 +9,7 @@
 #include "vector/schema/Vector3Double.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
@@ -107,15 +109,21 @@ struct StratifiedFaceIncisionSample {
     const double warpFineOne = evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 540.0, faceSeed ^ 0x57525034ULL);
     const double warpFineTwo = evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 480.0, faceSeed ^ 0x57525035ULL);
 
-    const double meanderPhaseZero = twoPi * (axisTwoMeters / 9'800.0) + phaseZero;
-    const double meanderPhaseOne = twoPi * (axisTwoMeters / 4'500.0) + phaseOne;
-    const double meanderPhaseTwo = twoPi * (axisTwoMeters / 2'100.0) + phaseTwo;
-    const double meanderDisplacementMeters = 1'420.0 * std::sin(meanderPhaseZero) + 620.0 * std::sin(meanderPhaseOne) +
-                                             240.0 * std::sin(meanderPhaseTwo) + 480.0 * warpCoarse +
-                                             150.0 * warpMediumOne;
-    const double meanderDerivativeAlongAxisTwo = 1'420.0 * (twoPi / 9'800.0) * std::cos(meanderPhaseZero) +
-                                                 620.0 * (twoPi / 4'500.0) * std::cos(meanderPhaseOne) +
-                                                 240.0 * (twoPi / 2'100.0) * std::cos(meanderPhaseTwo);
+    const std::array<double, 4U> meanderPhases{
+        twoPi * (axisTwoMeters / 9'800.0) + phaseZero,
+        twoPi * (axisTwoMeters / 4'500.0) + phaseOne,
+        twoPi * (axisTwoMeters / 2'100.0) + phaseTwo,
+        twoPi * (axisTwoMeters / 165.0) + 2.4 * warpFineOne,
+    };
+    std::array<double, 4U> meanderSines{};
+    std::array<double, 4U> meanderCosines{};
+    fastMathematics::evaluateFastSineCosineBatch(meanderPhases.data(), meanderSines.data(), meanderCosines.data(),
+                                                 meanderPhases.size());
+    const double meanderDisplacementMeters = 1'420.0 * meanderSines[0U] + 620.0 * meanderSines[1U] +
+                                             240.0 * meanderSines[2U] + 480.0 * warpCoarse + 150.0 * warpMediumOne;
+    const double meanderDerivativeAlongAxisTwo = 1'420.0 * (twoPi / 9'800.0) * meanderCosines[0U] +
+                                                 620.0 * (twoPi / 4'500.0) * meanderCosines[1U] +
+                                                 240.0 * (twoPi / 2'100.0) * meanderCosines[2U];
 
     const double signedTrunkOffsetMeters =
         computePeriodicWrappedOffsetMeters(axisOneMeters + meanderDisplacementMeters, trunkSpacingMeters);
@@ -123,8 +131,7 @@ struct StratifiedFaceIncisionSample {
     const double trunkHalfWidthMeters = 1'240.0 + 360.0 * warpMediumTwo;
     const double trunkWallCoordinate = rawTrunkDistanceMeters / trunkHalfWidthMeters;
     const double trunkNarrowingFactor = 1.0 - evaluateHermiteSmoothStep(960.0, 1'480.0, trunkHalfWidthMeters);
-    const double rapidRiffleSurge = evaluateHermiteSmoothStep(
-        0.64, 0.96, 0.5 + 0.5 * std::sin(twoPi * (axisTwoMeters / 165.0) + 2.4 * warpFineOne));
+    const double rapidRiffleSurge = evaluateHermiteSmoothStep(0.64, 0.96, 0.5 + 0.5 * meanderSines[3U]);
     const double downstreamAxisOneRaw = -meanderDerivativeAlongAxisTwo;
     const double downstreamLength = std::hypot(downstreamAxisOneRaw, 1.0);
 

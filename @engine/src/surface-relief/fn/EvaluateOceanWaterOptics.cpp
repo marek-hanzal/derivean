@@ -1,10 +1,12 @@
 #include "surface-relief/fn/EvaluateOceanAndSeaIceSurface.hpp"
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
+#include "fast-mathematics/fn/FastExponential.hpp"
 #include "surface-relief/fn/SmoothSurfaceRamp.hpp"
 #include "surface-relief/fn/SurfaceOpticalPropertiesHelpers.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <glm/common.hpp>
 
@@ -137,15 +139,25 @@ glm::vec3 evaluatePopeFryWaterAlbedoRgb(const glm::vec3& seabedAlbedoRgb, double
         evaluateLeknerDorfWetRockAlbedoRgb(seabedAlbedoRgb, seabedWetnessFraction);
     const double clampedDepth = std::min(waterDepthMeters, 1.0e4);
     const double twoWayOpticalPath = 2.0 * clampedDepth;
-    const float transmittanceRed = static_cast<float>(std::exp(-popeFryAbsorptionRedPerMeter * twoWayOpticalPath));
-    const float transmittanceGreen = static_cast<float>(std::exp(-popeFryAbsorptionGreenPerMeter * twoWayOpticalPath));
-    const float transmittanceBlue = static_cast<float>(std::exp(-popeFryAbsorptionBluePerMeter * twoWayOpticalPath));
-    const glm::vec3 seabedTransmittance{transmittanceRed, transmittanceGreen, transmittanceBlue};
+    const std::array<double, 4U> opticalExponents{
+        -popeFryAbsorptionRedPerMeter * twoWayOpticalPath,
+        -popeFryAbsorptionGreenPerMeter * twoWayOpticalPath,
+        -popeFryAbsorptionBluePerMeter * twoWayOpticalPath,
+        -clampedDepth / 45.0,
+    };
+    std::array<double, 4U> opticalTransmittances{};
+    fastMathematics::evaluateFastExponentialBatch(opticalExponents.data(), opticalTransmittances.data(),
+                                                  opticalExponents.size());
+    const glm::vec3 seabedTransmittance{
+        static_cast<float>(opticalTransmittances[0U]),
+        static_cast<float>(opticalTransmittances[1U]),
+        static_cast<float>(opticalTransmittances[2U]),
+    };
 
     // Smoothly transition subsurface water-column volume scatter across coastal shelf (0-200 m), continental slope &
     // mid-ocean ridge (200 m-2.5 km), abyssal plain (2.5-5 km), and hadal trench (5-9 km) while keeping exact
     // continuity at depth == 0.0 m and preserving Earth's physical ~0.06 open-ocean orbital Bond albedo.
-    const float coastalToShelfBlend = static_cast<float>(1.0 - std::exp(-clampedDepth / 45.0));
+    const float coastalToShelfBlend = static_cast<float>(1.0 - opticalTransmittances[3U]);
     const float shelfToRidgeBlend = static_cast<float>(smoothSurfaceRamp(clampedDepth, 120.0, 2'400.0));
     const float ridgeToAbyssBlend = static_cast<float>(smoothSurfaceRamp(clampedDepth, 2'200.0, 5'200.0));
     const float abyssToTrenchBlend = static_cast<float>(smoothSurfaceRamp(clampedDepth, 4'800.0, 9'000.0));
@@ -168,7 +180,8 @@ glm::vec3 evaluateOrbitalWaterAndIceAlbedoRgb(const glm::vec3& seabedAlbedoRgb, 
     const glm::vec3 subsurfaceWaterAlbedo = evaluatePopeFryWaterAlbedoRgb(seabedAlbedoRgb, clampedDepth);
     // Add hemisphere-averaged dielectric sky reflection scaled smoothly from zero at dry seabed (depth -> 0) so
     // orbital and flat-map views retain Earth's physical ~0.06 open-ocean Bond albedo without shoreline discontinuity.
-    const float surfaceFresnelCoverage = static_cast<float>(1.0 - std::exp(-clampedDepth / 0.25));
+    const float surfaceFresnelCoverage =
+        static_cast<float>(1.0 - fastMathematics::evaluateFastExponential(-clampedDepth / 0.25));
     const glm::vec3 orbitalWaterAlbedo =
         glm::clamp(subsurfaceWaterAlbedo + orbitalFresnelSkyContributionRgb * surfaceFresnelCoverage,
                    glm::vec3{0.0015f}, glm::vec3{0.95f});

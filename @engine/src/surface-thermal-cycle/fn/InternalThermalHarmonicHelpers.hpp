@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fast-mathematics/fn/FastSineCosine.hpp"
 #include "surface-thermal-cycle/constant/SurfaceThermalCycleConstants.hpp"
 
 #include <algorithm>
@@ -34,15 +35,16 @@ struct SeasonalColumnResponse {
 [[nodiscard]] inline double computeDailyMeanInsolationWattsPerSquareMeter(double solarConstantWattsPerSquareMeter,
                                                                           double sineLatitude, double cosineLatitude,
                                                                           double declinationRadians) noexcept {
-    const double sineDeclination = std::sin(declinationRadians);
-    const double cosineDeclination = std::cos(declinationRadians);
+    const auto declinationPair = fastMathematics::evaluateFastSineCosine(declinationRadians);
+    const double sineDeclination = declinationPair.sine;
+    const double cosineDeclination = declinationPair.cosine;
     const double denominator = cosineLatitude * cosineDeclination;
     const double cosineSunsetHourAngle = denominator > 1.0e-12
                                              ? std::clamp(-(sineLatitude * sineDeclination) / denominator, -1.0, 1.0)
                                              : ((sineLatitude * sineDeclination >= 0.0) ? -1.0 : 1.0);
     const double sunsetHourAngleRadians = std::acos(cosineSunsetHourAngle);
-    const double integratedCosine =
-        sunsetHourAngleRadians * sineLatitude * sineDeclination + denominator * std::sin(sunsetHourAngleRadians);
+    const double integratedCosine = sunsetHourAngleRadians * sineLatitude * sineDeclination +
+                                    denominator * fastMathematics::evaluateFastSine(sunsetHourAngleRadians);
     return (solarConstantWattsPerSquareMeter / std::numbers::pi) * std::max(0.0, integratedCosine);
 }
 
@@ -59,10 +61,19 @@ struct SeasonalColumnResponse {
         return {0.0, 0.0, 0.0};
     }
     constexpr double inversePi = 1.0 / std::numbers::pi;
-    const double sineOne = std::sin(sunsetHourAngle);
-    const double sineTwo = std::sin(2.0 * sunsetHourAngle);
-    const double sineThree = std::sin(3.0 * sunsetHourAngle);
-    const double sineFour = std::sin(4.0 * sunsetHourAngle);
+    const std::array<double, 4U> harmonicAngles{
+        sunsetHourAngle,
+        2.0 * sunsetHourAngle,
+        3.0 * sunsetHourAngle,
+        4.0 * sunsetHourAngle,
+    };
+    std::array<double, 4U> harmonicSines{};
+    fastMathematics::evaluateFastSineCosineBatch(harmonicAngles.data(), harmonicSines.data(), nullptr,
+                                                 harmonicAngles.size());
+    const double sineOne = harmonicSines[0U];
+    const double sineTwo = harmonicSines[1U];
+    const double sineThree = harmonicSines[2U];
+    const double sineFour = harmonicSines[3U];
     const double firstHarmonic =
         (2.0 * inversePi) * (constantTerm * sineOne + cosineAmplitude * (0.5 * sunsetHourAngle + 0.25 * sineTwo));
     const double secondHarmonic = inversePi * (constantTerm * sineTwo + cosineAmplitude * (sineOne + sineThree / 3.0));
@@ -132,8 +143,8 @@ struct SeasonalColumnResponse {
     double sum = 0.0;
     for (std::size_t index = 0U; index < 3U; ++index) {
         const double harmonicAngle = static_cast<double>(index + 1U) * hourAngleRadians;
-        sum += pairs[index].cosineCoefficient * std::cos(harmonicAngle) +
-               pairs[index].sineCoefficient * std::sin(harmonicAngle);
+        const auto harmonicPair = fastMathematics::evaluateFastSineCosine(harmonicAngle);
+        sum += pairs[index].cosineCoefficient * harmonicPair.cosine + pairs[index].sineCoefficient * harmonicPair.sine;
     }
     return sum;
 }

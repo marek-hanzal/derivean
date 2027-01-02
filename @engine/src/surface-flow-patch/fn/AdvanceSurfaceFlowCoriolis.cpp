@@ -1,7 +1,10 @@
 #include "surface-flow-patch/fn/SampleCenteredOrthogonalDischarge.hpp"
 
+#include "fast-mathematics/fn/FastSineCosine.hpp"
+
 #include <cmath>
 #include <cstddef>
+#include <vector>
 
 namespace derivean::engine::surfaceFlowPatch {
 
@@ -32,6 +35,7 @@ void ensureTileCoriolisRotationCache(std::span<const glm::dvec3> cellDirectionsU
     cacheInOut.substepSeconds = substepSeconds;
     cacheInOut.edgeCosineFactors.resize(internalEdgeCount);
     cacheInOut.edgeSineFactors.resize(internalEdgeCount);
+    std::vector<double> edgeRotationAnglesRadians(internalEdgeCount, 0.0);
     const std::uint32_t side = gridSideCells;
     for (std::uint32_t row = 0U; row < side; ++row) {
         const std::size_t rowOffset = static_cast<std::size_t>(row) * side;
@@ -41,20 +45,20 @@ void ensureTileCoriolisRotationCache(std::span<const glm::dvec3> cellDirectionsU
                 const std::size_t edgeIndex = horizontalInternalEdgeIndex(row, column, side);
                 const double latitudeSine =
                     0.5 * (cellDirectionsUnit[cellIndex].y + cellDirectionsUnit[cellIndex + 1U].y);
-                const double angle = 2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
-                cacheInOut.edgeCosineFactors[edgeIndex] = std::cos(angle);
-                cacheInOut.edgeSineFactors[edgeIndex] = std::sin(angle);
+                edgeRotationAnglesRadians[edgeIndex] =
+                    2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
             }
             if (row + 1U < side) {
                 const std::size_t edgeIndex = verticalInternalEdgeIndex(row, column, side);
                 const double latitudeSine =
                     0.5 * (cellDirectionsUnit[cellIndex].y + cellDirectionsUnit[cellIndex + side].y);
-                const double angle = 2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
-                cacheInOut.edgeCosineFactors[edgeIndex] = std::cos(angle);
-                cacheInOut.edgeSineFactors[edgeIndex] = std::sin(angle);
+                edgeRotationAnglesRadians[edgeIndex] =
+                    2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
             }
         }
     }
+    fastMathematics::evaluateFastSineCosineBatch(edgeRotationAnglesRadians.data(), cacheInOut.edgeSineFactors.data(),
+                                                 cacheInOut.edgeCosineFactors.data(), internalEdgeCount);
 }
 
 void advanceTileRowStripCoriolisRotation(std::span<const simulation::surfaceFlow::SurfaceFlowCellState> tileCells,
@@ -87,8 +91,9 @@ void advanceTileRowStripCoriolisRotation(std::span<const simulation::surfaceFlow
                         0.5 * (cellDirectionsUnit[cellIndex].y + cellDirectionsUnit[cellIndex + 1U].y);
                     const double angle =
                         2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
-                    cosineFactor = std::cos(angle);
-                    sineFactor = std::sin(angle);
+                    const auto rotationPair = fastMathematics::evaluateFastSineCosine(angle);
+                    cosineFactor = rotationPair.cosine;
+                    sineFactor = rotationPair.sine;
                 }
                 const double eastDischarge = readInternalDischarges[edgeIndex];
                 const double southDischarge = sampleCenteredOrthogonalDischarge(
@@ -108,8 +113,9 @@ void advanceTileRowStripCoriolisRotation(std::span<const simulation::surfaceFlow
                         0.5 * (cellDirectionsUnit[cellIndex].y + cellDirectionsUnit[cellIndex + side].y);
                     const double angle =
                         2.0 * planetSpinAngularVelocityRadiansPerSecond * latitudeSine * substepSeconds;
-                    cosineFactor = std::cos(angle);
-                    sineFactor = std::sin(angle);
+                    const auto rotationPair = fastMathematics::evaluateFastSineCosine(angle);
+                    cosineFactor = rotationPair.cosine;
+                    sineFactor = rotationPair.sine;
                 }
                 const double southDischarge = readInternalDischarges[edgeIndex];
                 const double eastDischarge = sampleCenteredOrthogonalDischarge(

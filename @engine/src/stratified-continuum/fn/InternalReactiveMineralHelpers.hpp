@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fast-mathematics/fn/FastExponential.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/AdvanceReactiveMineralTransfer.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
@@ -67,8 +68,8 @@ inline void applySpeciesKineticTransfer(StratifiedColumnSpan& span, const SolidM
     const double relaxationRatePerSecond =
         equilibriumSoluteMass > 1.0e-18 ? ((wettedReactiveAreaPerHorizontalArea * kineticRate) / equilibriumSoluteMass)
                                         : 0.0;
-    const double relaxationFactor =
-        1.0 - std::exp(-std::min(relaxationRatePerSecond * stepDeltaSeconds, maximumExponentMagnitude));
+    const double relaxationFactor = 1.0 - fastMathematics::evaluateFastExponential(-std::min(
+                                              relaxationRatePerSecond * stepDeltaSeconds, maximumExponentMagnitude));
     const double idealTransferToSolute = (equilibriumSoluteMass - currentSoluteMass) * relaxationFactor;
 
     if (idealTransferToSolute > 0.0) {

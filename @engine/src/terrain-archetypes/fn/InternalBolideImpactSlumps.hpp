@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fast-mathematics/fn/FastPower.hpp"
+#include "fast-mathematics/fn/FastSineCosine.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
 #include "terrain-archetypes/fn/InternalOrogenicPlanetaryBasis.hpp"
 #include "terrain-archetypes/schema/WorldArchetypeContext.hpp"
@@ -95,9 +97,10 @@ struct BolideRadialSlumpSample {
                                           core::scaleVector(craterCenterUnit, 0.45 * std::log1p(outwardProgress))));
     const double bendRadians = 0.22 * evaluateSmoothLatticeNoiseSigned(warpProbe, 0.46, craterSeed ^ 0x5741525031ULL) *
                                (0.15 + 0.85 * evaluateHermiteSmoothStep(0.0, 1.25, outwardProgress));
+    const auto bendAnglePair = fastMathematics::evaluateFastSineCosine(bendRadians);
     const core::Vector3Double warpedRadial =
-        sanitizeUnitDirectionVector(core::addVectors(core::scaleVector(radialTangentUnit, std::cos(bendRadians)),
-                                                     core::scaleVector(crossTangent, std::sin(bendRadians))));
+        sanitizeUnitDirectionVector(core::addVectors(core::scaleVector(radialTangentUnit, bendAnglePair.cosine),
+                                                     core::scaleVector(crossTangent, bendAnglePair.sine)));
 
     // Physical circumferential wavelengths (meters) for primary spurs, branching secondary chutes, and rocky rills.
     const double primaryAngularScale = std::clamp(0.36 - 0.04 * coneFlankStrength, 0.28, 0.38);
@@ -122,7 +125,7 @@ struct BolideRadialSlumpSample {
         core::addVectors(core::scaleVector(craterCenterUnit, 4.0 + slowRadialDrift), warpedRadial);
     const double primarySpur = evaluateSharpRidgedOctave(primaryRingCoordinate, frames[0U], primaryAngularScale, 1.38,
                                                          craterSeed ^ 0x5350555231ULL);
-    const double primaryChute = std::pow(std::clamp(1.0 - primarySpur, 0.0, 1.0), 1.42);
+    const double primaryChute = fastMathematics::evaluateFastPower(std::clamp(1.0 - primarySpur, 0.0, 1.0), 1.42);
 
     // 2. Dendritic branching secondary chutes & fractured blocky hummock steps breaking radial regularity.
     double secondarySpur = 0.50;
@@ -134,7 +137,7 @@ struct BolideRadialSlumpSample {
                              core::addVectors(warpedRadial, core::scaleVector(crossTangent, 0.12 * outwardProgress)));
         secondarySpur = evaluateSharpRidgedOctave(secondaryRingCoordinate, frames[2U], secondaryAngularScale, 1.32,
                                                   craterSeed ^ 0x5350555232ULL);
-        secondaryChute = std::pow(std::clamp(1.0 - secondarySpur, 0.0, 1.0), 1.40);
+        secondaryChute = fastMathematics::evaluateFastPower(std::clamp(1.0 - secondarySpur, 0.0, 1.0), 1.40);
 
         const core::Vector3Double radialStepCoordinate =
             core::addVectors(core::scaleVector(craterCenterUnit, 4.0 + 0.85 * outwardProgress),
@@ -217,7 +220,7 @@ inline void evaluateBolideInnerSlumpTerraces(double wallProgress, const core::Ve
     const double activeStrength = complexStrength * nyquistTerrace;
 
     if (!(activeStrength > 1.0e-4)) {
-        terracedWallOut = std::pow(clampedProgress, 1.38);
+        terracedWallOut = fastMathematics::evaluateFastPower(clampedProgress, 1.38);
         terraceBenchMaskOut = 0.0;
         return;
     }
@@ -229,7 +232,7 @@ inline void evaluateBolideInnerSlumpTerraces(double wallProgress, const core::Ve
     const double blockPresence =
         0.58 + 0.42 * evaluateSmoothLatticeNoiseSigned(azimuthProbe, 0.32, craterSeed ^ 0x5445525232ULL);
 
-    const double baseCurve = std::pow(clampedProgress, 1.34);
+    const double baseCurve = fastMathematics::evaluateFastPower(clampedProgress, 1.34);
     const double scaledStep = clampedProgress * terraceCount + azimuthPhaseShift;
     const double stepIndex = std::floor(scaledStep);
     const double stepFraction = scaledStep - stepIndex;

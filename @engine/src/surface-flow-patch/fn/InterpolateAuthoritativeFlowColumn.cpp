@@ -1,5 +1,7 @@
 #include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 
+#include "fast-mathematics/fn/FastExponential.hpp"
+#include "fast-mathematics/fn/FastLogarithm.hpp"
 #include "surface-flow-patch/fn/BuildSeawaterFlowMixture.hpp"
 #include "surface-flow-patch/fn/ReadAuthoritativeFlowColumn.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
@@ -76,9 +78,10 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
         thermalConductivity += weight * vertex.mixture.thermalConductivityWattsPerMeterKelvin;
         surfaceEmissivity += weight * vertex.mixture.surfaceEmissivity;
         surfaceAlbedo += weight * vertex.mixture.surfaceAlbedo;
-        weightedLogLiquidViscosity += weight * std::log(std::max(vertex.mixture.liquidViscosityPascalSeconds, 1.0e-12));
-        weightedLogSolidViscosity +=
-            weight * std::log(std::max(vertex.mixture.solidReferenceViscosityPascalSeconds, 1.0e-12));
+        weightedLogLiquidViscosity += weight * fastMathematics::evaluateFastNaturalLogarithm(
+                                                   std::max(vertex.mixture.liquidViscosityPascalSeconds, 1.0e-12));
+        weightedLogSolidViscosity += weight * fastMathematics::evaluateFastNaturalLogarithm(std::max(
+                                                  vertex.mixture.solidReferenceViscosityPascalSeconds, 1.0e-12));
     }
 
     // Preserve exact constant reproduction when all three Delaunay vertices share identical values
@@ -141,8 +144,9 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
     result.mixture.thermalConductivityWattsPerMeterKelvin = thermalConductivity;
     result.mixture.surfaceEmissivity = surfaceEmissivity;
     result.mixture.surfaceAlbedo = surfaceAlbedo;
-    result.mixture.liquidViscosityPascalSeconds = std::exp(weightedLogLiquidViscosity);
-    result.mixture.solidReferenceViscosityPascalSeconds = std::exp(weightedLogSolidViscosity);
+    result.mixture.liquidViscosityPascalSeconds = fastMathematics::evaluateFastExponential(weightedLogLiquidViscosity);
+    result.mixture.solidReferenceViscosityPascalSeconds =
+        fastMathematics::evaluateFastExponential(weightedLogSolidViscosity);
     preserveConstant(result.mixture.liquidViscosityPascalSeconds, vertices[0]->mixture.liquidViscosityPascalSeconds,
                      vertices[1]->mixture.liquidViscosityPascalSeconds,
                      vertices[2]->mixture.liquidViscosityPascalSeconds);

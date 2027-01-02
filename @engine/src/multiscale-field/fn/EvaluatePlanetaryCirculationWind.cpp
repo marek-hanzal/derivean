@@ -1,11 +1,13 @@
 #include "multiscale-field/fn/EvaluatePlanetaryCirculationWind.hpp"
 
+#include "fast-mathematics/fn/FastExponential.hpp"
 #include "multiscale-field/constant/MultiscaleFieldConstants.hpp"
 #include "multiscale-field/fn/InternalMultiscaleFieldMath.hpp"
 #include "vector/fn/SphericalGeometry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace derivean::engine::multiscaleField {
@@ -31,20 +33,26 @@ PlanetaryCirculationWindSample evaluatePlanetaryCirculationWind(const core::Vect
     // Negative in Hadley (|phi| < 30 deg) and Polar (|phi| > 60 deg), positive in Ferrel (30 deg < |phi| < 60 deg).
     const double cellSignPolynomial = -(0.25 - sineLatitudeSquared) * (0.75 - sineLatitudeSquared);
 
-    const double equatorialDamping = 1.0 - regionalWindEquatorialDampingFraction *
-                                               std::exp(-sineLatitudeSquared / regionalWindEquatorialDampingVariance);
     const double midlatitudeOffset = sineLatitudeSquared - regionalWindMidlatitudePeakSineSquared;
-    const double midlatitudeEnvelope =
-        std::exp(-(midlatitudeOffset * midlatitudeOffset) / regionalWindMidlatitudeBandVariance);
     const double polarOffset = sineLatitudeSquared - regionalWindPolarPeakSineSquared;
-    const double polarEnvelope = std::exp(-(polarOffset * polarOffset) / regionalWindPolarBandVariance);
+    const std::array<double, 4U> latitudeExponents{
+        -sineLatitudeSquared / regionalWindEquatorialDampingVariance,
+        -(midlatitudeOffset * midlatitudeOffset) / regionalWindMidlatitudeBandVariance,
+        -(polarOffset * polarOffset) / regionalWindPolarBandVariance,
+        -sineLatitudeSquared / regionalWindHadleyMeridionalVariance,
+    };
+    std::array<double, 4U> latitudeEnvelopes{};
+    fastMathematics::evaluateFastExponentialBatch(latitudeExponents.data(), latitudeEnvelopes.data(),
+                                                  latitudeExponents.size());
+    const double equatorialDamping = 1.0 - regionalWindEquatorialDampingFraction * latitudeEnvelopes[0U];
+    const double midlatitudeEnvelope = latitudeEnvelopes[1U];
+    const double polarEnvelope = latitudeEnvelopes[2U];
 
     const double zonalBandScaleMetersPerSecond = regionalWindZonalBaseSpeedMetersPerSecond * equatorialDamping +
                                                  regionalWindMidlatitudeBoostMetersPerSecond * midlatitudeEnvelope +
                                                  regionalWindPolarBoostMetersPerSecond * polarEnvelope;
     const double meridionalCoupling =
-        regionalWindMeridionalBaseCoupling +
-        regionalWindHadleyMeridionalBoost * std::exp(-sineLatitudeSquared / regionalWindHadleyMeridionalVariance);
+        regionalWindMeridionalBaseCoupling + regionalWindHadleyMeridionalBoost * latitudeEnvelopes[3U];
 
     // Singularity-free tangent basis vectors carrying exact cos(latitude) attenuation toward the poles:
     // smoothEastTangent = (+Y) x unitNormal = cos(latitude) * eastUnit

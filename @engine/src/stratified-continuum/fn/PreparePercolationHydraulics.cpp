@@ -1,5 +1,6 @@
 #include "stratified-continuum/fn/PreparePercolationHydraulics.hpp"
 
+#include "fast-mathematics/fn/FastExponential.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/fn/EvaluatePoreContinuumLaws.hpp"
 #include "stratified-continuum/fn/EvaluateSolidMixtureProperties.hpp"
@@ -166,8 +167,9 @@ void applyPoreFluidThermalSolidification(StratifiedColumnSpan& span, const Strat
         spanTemperature <= fluidRow.solidusTemperatureKelvin
             ? 1.0
             : std::clamp((fluidRow.liquidusTemperatureKelvin - spanTemperature) / temperatureSpan, 0.0, 1.0);
-    const double freezeFraction = 1.0 - std::exp(-fluidRow.solidificationRatePerSecond * undercoolingFraction *
-                                                 std::max(substepDeltaSeconds, 0.0));
+    const double freezeFraction =
+        1.0 - fastMathematics::evaluateFastExponential(-fluidRow.solidificationRatePerSecond * undercoolingFraction *
+                                                       std::max(substepDeltaSeconds, 0.0));
     const double thicknessMeters =
         std::max(span.topElevationMeters - span.bottomElevationMeters, minimumSpanThicknessMeters);
     const double spanPorosity = static_cast<double>(span.porosityFraction);

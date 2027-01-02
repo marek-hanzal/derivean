@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fast-mathematics/fn/FastExponential.hpp"
+#include "fast-mathematics/fn/FastPower.hpp"
 #include "stratified-continuum/constant/StratifiedContinuumConstants.hpp"
 #include "stratified-continuum/schema/CarrierFluidPropertyRow.hpp"
 #include "stratified-continuum/schema/ReactiveSoluteSpeciesRow.hpp"
@@ -96,8 +98,10 @@ namespace derivean::engine::stratifiedContinuum {
     const double exponentM = 1.0 - (1.0 / exponentN);
     const double scaledAlphaPerMeter = computeScaledVanGenuchtenAlphaPerMeter(solidRow, fluidRow);
     const double boundedSaturation = std::clamp(effectiveSaturation, minimumEffectiveSaturationForCapillaryHead, 1.0);
-    const double innerTerm = std::max(0.0, std::pow(boundedSaturation, -1.0 / exponentM) - 1.0);
-    const double suctionHeadMeters = std::pow(innerTerm, 1.0 / exponentN) / scaledAlphaPerMeter;
+    const double innerTerm =
+        std::max(0.0, fastMathematics::evaluateFastPower(boundedSaturation, -1.0 / exponentM) - 1.0);
+    const double suctionHeadMeters =
+        fastMathematics::evaluateFastPower(innerTerm, 1.0 / exponentN) / scaledAlphaPerMeter;
     return -std::min(suctionHeadMeters, maximumCapillarySuctionHeadMeters);
 }
 
@@ -112,7 +116,8 @@ namespace derivean::engine::stratifiedContinuum {
     const double exponentM = 1.0 - (1.0 / exponentN);
     const double scaledAlphaPerMeter = computeScaledVanGenuchtenAlphaPerMeter(solidRow, fluidRow);
     const double dimensionlessSuction = scaledAlphaPerMeter * (-capillaryHeadMeters);
-    return std::pow(1.0 + std::pow(dimensionlessSuction, exponentN), -exponentM);
+    return fastMathematics::evaluateFastPower(1.0 + fastMathematics::evaluateFastPower(dimensionlessSuction, exponentN),
+                                              -exponentM);
 }
 
 // Analytical capillary slope d(psi)/d(Se) >= 0 in meters used to bound explicit Darcy-Richards flux overshoot.
@@ -124,9 +129,10 @@ namespace derivean::engine::stratifiedContinuum {
     const double scaledAlphaPerMeter = computeScaledVanGenuchtenAlphaPerMeter(solidRow, fluidRow);
     const double boundedSaturation =
         std::clamp(effectiveSaturation, minimumEffectiveSaturationForCapillaryHead, 1.0 - 1.0e-6);
-    const double innerTerm = std::max(1.0e-12, std::pow(boundedSaturation, -1.0 / exponentM) - 1.0);
-    const double derivativeMeters = std::pow(innerTerm, (1.0 / exponentN) - 1.0) *
-                                    std::pow(boundedSaturation, -(1.0 / exponentM) - 1.0) /
+    const double innerTerm =
+        std::max(1.0e-12, fastMathematics::evaluateFastPower(boundedSaturation, -1.0 / exponentM) - 1.0);
+    const double derivativeMeters = fastMathematics::evaluateFastPower(innerTerm, (1.0 / exponentN) - 1.0) *
+                                    fastMathematics::evaluateFastPower(boundedSaturation, -(1.0 / exponentM) - 1.0) /
                                     (scaledAlphaPerMeter * exponentN * exponentM);
     return std::clamp(derivativeMeters, 1.0e-3, 1.0e8);
 }
@@ -142,8 +148,9 @@ namespace derivean::engine::stratifiedContinuum {
     }
     const double exponentN = std::max(vanGenuchtenPoreSizeExponent, 1.05);
     const double exponentM = 1.0 - (1.0 / exponentN);
-    const double complementTerm = std::clamp(1.0 - std::pow(effectiveSaturation, 1.0 / exponentM), 0.0, 1.0);
-    const double bracketTerm = 1.0 - std::pow(complementTerm, exponentM);
+    const double complementTerm =
+        std::clamp(1.0 - fastMathematics::evaluateFastPower(effectiveSaturation, 1.0 / exponentM), 0.0, 1.0);
+    const double bracketTerm = 1.0 - fastMathematics::evaluateFastPower(complementTerm, exponentM);
     return std::sqrt(effectiveSaturation) * bracketTerm * bracketTerm;
 }
 
@@ -157,8 +164,8 @@ namespace derivean::engine::stratifiedContinuum {
                                               -maximumExponentMagnitude, maximumExponentMagnitude);
     const double soluteFactor = 1.0 + std::max(0.0, fluidRow.soluteViscositySensitivityCubicMetersPerKilogram) *
                                           std::max(0.0, totalSoluteConcentrationKilogramsPerCubicMeter);
-    const double rawViscosity =
-        fluidRow.referenceDynamicViscosityPascalSeconds * std::exp(thermalExponent) * soluteFactor;
+    const double rawViscosity = fluidRow.referenceDynamicViscosityPascalSeconds *
+                                fastMathematics::evaluateFastExponential(thermalExponent) * soluteFactor;
     return std::clamp(rawViscosity, minimumDynamicViscosityPascalSeconds, maximumDynamicViscosityPascalSeconds);
 }
 
@@ -234,7 +241,8 @@ namespace derivean::engine::stratifiedContinuum {
     const double damageMultiplier = 1.0 + solidRow.brittleDamageRecessionAmplification * boundedDamage;
     const double stressRatio =
         std::max(0.0, compressiveStressMegapascals) / std::max(solidRow.stressLockingScaleMegapascals, 1.0e-4);
-    const double stressLockFactor = std::exp(-std::min(stressRatio, maximumExponentMagnitude));
+    const double stressLockFactor =
+        fastMathematics::evaluateFastExponential(-std::min(stressRatio, maximumExponentMagnitude));
     return std::max(0.0, solidRow.baselineRecessionRateMetersPerSecond) * cementationMultiplier * moistureMultiplier *
            damageMultiplier * stressLockFactor;
 }
