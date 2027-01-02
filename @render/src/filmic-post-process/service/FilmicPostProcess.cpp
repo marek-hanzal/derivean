@@ -1,4 +1,4 @@
-// Cohesion note (510 lines): owns FilmicPostProcess RAII lifecycle (pipelines, RGBA16F target, 32^3 AgX lookup,
+// Cohesion note (509 lines): owns FilmicPostProcess RAII lifecycle (pipelines, RGBA16F target, 32^3 AgX lookup,
 // 64x64 blue-noise dither lookup, histogram/adaptation buffers, SDR/EDR/HDR10 composite resolve, and readback helper).
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
 
@@ -159,9 +159,8 @@ bool FilmicPostProcess::initialize(const device::GraphicsDevice& graphicsDevice)
         });
 
     agxDisplayLookupTexture_ = createAgxDisplayLookupTexture3d(device_);
-    const auto blueNoisePixels = buildBlueNoiseDitherRgba8Pixels();
-    blueNoiseDitherTexture_ =
-        graphicsDevice.createTextureRgba8(blueNoisePixels.data(), blueNoiseDitherDimension, blueNoiseDitherDimension);
+    blueNoiseDitherTexture_ = graphicsDevice.createTextureRgba8(blueNoiseDitherRgba8Pixels.data(),
+                                                                blueNoiseDitherDimension, blueNoiseDitherDimension);
     luminanceHistogramBuffer_ = createFilmicStorageBuffer(
         device_, static_cast<std::uint32_t>(luminanceHistogramBinCount * sizeof(std::uint32_t)),
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);

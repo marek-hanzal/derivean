@@ -1,11 +1,25 @@
 #pragma once
 
+#include "spatial-layout/constant/MortonLookupTables.hpp"
 #include "spatial-layout/constant/SpatialLayoutConstants.hpp"
 #include "spatial-layout/schema/SpatialCoordinates3D.hpp"
 
 #include <cstdint>
 
 namespace derivean::terrain::spatialLayout {
+
+// Fast .rodata byte-table 3D Morton dilation for 8-bit coordinates [0..255] and 10-bit coordinates [0..1023].
+[[nodiscard]] constexpr std::uint32_t dilateBits3DLookup(std::uint32_t coordinate) noexcept {
+    const std::uint32_t lowBits = morton3DDilatedByteTable[coordinate & 0xFFU];
+    const std::uint32_t highBits = morton3DDilatedByteTable[(coordinate >> 8U) & 0x03U] << 24U;
+    return lowBits | highBits;
+}
+
+[[nodiscard]] constexpr std::uint32_t encodeMorton3DByteLookup(std::uint32_t coordinateX, std::uint32_t coordinateY,
+                                                               std::uint32_t coordinateZ) noexcept {
+    return morton3DDilatedByteTable[coordinateX & 0xFFU] | (morton3DDilatedByteTable[coordinateY & 0xFFU] << 1U) |
+           (morton3DDilatedByteTable[coordinateZ & 0xFFU] << 2U);
+}
 
 // Branchless 10-bit -> 30-bit bit dilation placing bits k into positions 3k (Morton 1966; Raman & Wise 2008).
 [[nodiscard]] constexpr std::uint32_t dilateBits3D(std::uint32_t coordinate) noexcept {

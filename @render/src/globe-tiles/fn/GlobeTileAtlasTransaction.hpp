@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <deque>
 #include <span>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -55,9 +54,9 @@ struct GlobeTileAtlasPendingTransaction {
 inline void rollbackGlobeTileAtlasTransaction(
     GlobeTileAtlasPendingTransaction& transaction,
     std::array<GlobeTileAtlasSliceSlot, globeTileAtlasSliceCapacity>& sliceSlots,
-    std::unordered_map<GlobeTileKey, std::uint32_t, GlobeTileKeyHash>& residentSliceByKey,
-    std::deque<BakedGlobeTileData>& readyToUploadQueue, std::vector<StagedGlobeTileSliceUpload>& stagedTileUploads,
-    std::uint32_t& pendingNodeUploadBytes, bool& quadtreeDirty, bool& allRootTilesResident) {
+    GlobeTileResidentSliceMap& residentSliceByKey, std::deque<BakedGlobeTileData>& readyToUploadQueue,
+    std::vector<StagedGlobeTileSliceUpload>& stagedTileUploads, std::uint32_t& pendingNodeUploadBytes,
+    bool& quadtreeDirty, bool& allRootTilesResident) {
     if (transaction.hasChanges()) {
         for (auto iterator = transaction.replacedSlots.rbegin(); iterator != transaction.replacedSlots.rend();
              ++iterator) {
@@ -91,8 +90,7 @@ inline void commitGlobeTileAtlasTransaction(GlobeTileAtlasPendingTransaction& tr
 }
 
 inline void touchSelectedGlobeTileAncestors(
-    std::span<const SelectedGlobeTile> selectedTiles,
-    const std::unordered_map<GlobeTileKey, std::uint32_t, GlobeTileKeyHash>& residentSliceByKey,
+    std::span<const SelectedGlobeTile> selectedTiles, const GlobeTileResidentSliceMap& residentSliceByKey,
     std::array<GlobeTileAtlasSliceSlot, globeTileAtlasSliceCapacity>& sliceSlots, std::uint64_t frameCounter) noexcept {
     for (const SelectedGlobeTile& selected : selectedTiles) {
         for (GlobeTileKey cursor = selected.key;;) {
@@ -115,10 +113,9 @@ inline void touchSelectedGlobeTileAncestors(
                        });
 }
 
-inline void enqueueCompletedGlobeTiles(
-    std::vector<BakedGlobeTileData> completedTiles,
-    const std::unordered_map<GlobeTileKey, std::uint32_t, GlobeTileKeyHash>& residentSliceByKey,
-    std::deque<BakedGlobeTileData>& readyToUploadQueue) {
+inline void enqueueCompletedGlobeTiles(std::vector<BakedGlobeTileData> completedTiles,
+                                       const GlobeTileResidentSliceMap& residentSliceByKey,
+                                       std::deque<BakedGlobeTileData>& readyToUploadQueue) {
     for (BakedGlobeTileData& tile : completedTiles) {
         if (!residentSliceByKey.contains(tile.key) && !isGlobeTileQueuedForUpload(readyToUploadQueue, tile.key)) {
             if (tile.key.levelOfDetail == 0U) {

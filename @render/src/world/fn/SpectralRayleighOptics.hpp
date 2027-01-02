@@ -1,5 +1,8 @@
 #pragma once
 
+#include "branchless-math/fn/CompileTimeMathematics.hpp"
+#include "world/constant/SpectralOpticsTables.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -31,6 +34,19 @@ inline constexpr glm::dvec3 spectralCieRec709GreenShort{-0.0834015, 0.2540822, 0
 inline constexpr glm::dvec3 spectralCieRec709GreenLong{0.2922533, -0.0171128, -0.0143335};
 inline constexpr glm::dvec3 spectralCieRec709BlueShort{0.8712185, 0.2426587, -0.0529896};
 inline constexpr glm::dvec3 spectralCieRec709BlueLong{-0.0466504, -0.0122978, -0.0019394};
+
+static_assert(engine::branchlessMath::constevalAbsoluteDouble(
+                  (spectralCieRec709RedShort.x + spectralCieRec709RedShort.y + spectralCieRec709RedShort.z +
+                   spectralCieRec709RedLong.x + spectralCieRec709RedLong.y + spectralCieRec709RedLong.z) -
+                  1.0) < 1.0e-6);
+static_assert(engine::branchlessMath::constevalAbsoluteDouble(
+                  (spectralCieRec709GreenShort.x + spectralCieRec709GreenShort.y + spectralCieRec709GreenShort.z +
+                   spectralCieRec709GreenLong.x + spectralCieRec709GreenLong.y + spectralCieRec709GreenLong.z) -
+                  1.0) < 1.0e-6);
+static_assert(engine::branchlessMath::constevalAbsoluteDouble(
+                  (spectralCieRec709BlueShort.x + spectralCieRec709BlueShort.y + spectralCieRec709BlueShort.z +
+                   spectralCieRec709BlueLong.x + spectralCieRec709BlueLong.y + spectralCieRec709BlueLong.z) -
+                  1.0) < 1.0e-6);
 
 // Piecewise-linear wavelength interpolation across Rec.709 primary centroids (450, 535, 615 nm) for smooth broadband
 // spectra (Mie condensate extinction, silicate mineral absorption, and tint/albedo quantities).
@@ -112,17 +128,15 @@ inline void computePlanckBlackbodySpectralBands(double temperatureKelvin, double
     const double combinedScale = radiatorScale * visibilityTaper;
     const double inverseTemperatureKelvin = 1.0 / temperatureKelvin;
 
-    // CODATA 2018 c_2 / lambda_k [K] and exact D65-relative 1/(lambda_um^5 * S_D65) calibration matching 1.78 @ 1800 K.
-    constexpr std::array<double, 6U> secondRadiationRatiosKelvin{
-        32370.6184, 29088.5301, 26835.3423, 24873.8288, 23377.2605, 22072.5466,
-    };
+    // CODATA 2018 c_2 / lambda_k [K] precomputed via consteval in .rodata and exact D65-relative 1/(lambda_um^5 *
+    // S_D65) calibration matching 1.78 linear luminance at 1800 K.
     constexpr std::array<double, 6U> bandD65RelativeScales{
         6873016.1269, 4072844.3185, 2808944.1147, 2118244.8189, 1681446.8617, 1395730.4727,
     };
 
     std::array<float, 6U> bandValues{};
     for (std::size_t bandIndex = 0U; bandIndex < 6U; ++bandIndex) {
-        const double exponent = secondRadiationRatiosKelvin[bandIndex] * inverseTemperatureKelvin;
+        const double exponent = spectralBandSixSecondRadiationRatiosKelvin[bandIndex] * inverseTemperatureKelvin;
         if (exponent < 80.0) {
             bandValues[bandIndex] =
                 static_cast<float>((bandD65RelativeScales[bandIndex] / (std::exp(exponent) - 1.0)) * combinedScale);

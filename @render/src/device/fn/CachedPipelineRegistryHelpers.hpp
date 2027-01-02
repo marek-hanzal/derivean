@@ -6,15 +6,14 @@
 #include "resource/schema/EmbeddedResourceView.hpp"
 #include "string-identifier/constant/StringIdentifierConstants.hpp"
 #include "string-identifier/schema/StringIdentifier.hpp"
-#include "string-identifier/schema/StringIdentifierHash.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <flat_map>
+#include <flat_set>
 #include <mutex>
-#include <unordered_map>
-#include <unordered_set>
 
 namespace derivean::render::device::detail {
 
@@ -56,8 +55,7 @@ class ScopedGraphicsPipelineHashCapture final {
 
 [[nodiscard]] inline EmbeddedShaderDigestRecord resolveMemoizedEmbeddedShaderDigest(
     std::mutex& digestMutex,
-    std::unordered_map<engine::stringIdentifier::StringIdentifier, EmbeddedShaderDigestRecord,
-                       engine::stringIdentifier::StringIdentifierHash>& digestCache,
+    std::flat_map<engine::stringIdentifier::StringIdentifier, EmbeddedShaderDigestRecord>& digestCache,
     engine::stringIdentifier::StringIdentifier resourceKey, terrain::EmbeddedResourceView resourceView) {
     {
         const std::scoped_lock lock(digestMutex);
@@ -88,10 +86,8 @@ struct CompiledPipelineTimingResult {
 template <typename PipelineType, typename BuilderCallback, typename RecordCallback, typename ReleaserCallback>
 [[nodiscard]] inline PipelineType* acquireSingleFlightCachedPipeline(
     std::mutex& cacheMutex, std::condition_variable& cacheCondition,
-    std::unordered_map<engine::stringIdentifier::StringIdentifier, PipelineType*,
-                       engine::stringIdentifier::StringIdentifierHash>& cache,
-    std::unordered_set<engine::stringIdentifier::StringIdentifier, engine::stringIdentifier::StringIdentifierHash>&
-        inFlightKeys,
+    std::flat_map<engine::stringIdentifier::StringIdentifier, PipelineType*>& cache,
+    std::flat_set<engine::stringIdentifier::StringIdentifier>& inFlightKeys,
     pipelineCache::BinaryPipelineCache& binaryPipelineCache, engine::stringIdentifier::StringIdentifier cacheKey,
     BuilderCallback&& buildPipeline, RecordCallback&& recordEntry, ReleaserCallback&& releasePipeline) {
     {
@@ -115,8 +111,7 @@ template <typename PipelineType, typename BuilderCallback, typename RecordCallba
     struct InFlightReleaseGuard {
         std::mutex& mutex;
         std::condition_variable& condition;
-        std::unordered_set<engine::stringIdentifier::StringIdentifier, engine::stringIdentifier::StringIdentifierHash>&
-            keys;
+        std::flat_set<engine::stringIdentifier::StringIdentifier>& keys;
         engine::stringIdentifier::StringIdentifier key;
         bool active = true;
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "branchless-math/fn/CompilerAssumptions.hpp"
+#include "spatial-layout/constant/MortonLookupTables.hpp"
 #include "spatial-layout/constant/SpatialLayoutConstants.hpp"
 #include "spatial-layout/fn/MortonCode2D.hpp"
 #include "spatial-layout/fn/MortonCode3D.hpp"
@@ -7,16 +9,10 @@
 #include "spatial-layout/schema/SpatialCoordinates3D.hpp"
 
 #include <algorithm>
-#include <array>
 #include <bit>
 #include <cstdint>
 
 namespace derivean::terrain::spatialLayout {
-
-// Compact 8-entry lookup table for 3-bit Y-axis 3D Morton dilation shifted left by 1 (covers micro-brick Y in 0..7).
-inline constexpr std::array<std::uint32_t, 8U> morton3DShiftedSmallYTable{
-    0U, 2U, 16U, 18U, 128U, 130U, 144U, 146U,
-};
 
 // Builds a dense zero-gap compact 3D Morton layout descriptor for arbitrary power-of-two 3D extents (e.g., 32x32x32
 // cubic or 64x32x64 non-cubic toroidal brick pools).
@@ -98,15 +94,23 @@ inline constexpr std::array<std::uint32_t, 8U> morton3DShiftedSmallYTable{
     const std::uint32_t highZ = coordinateZ >> descriptor.commonCubeBits;
     std::uint32_t firstAxis = 0U;
     std::uint32_t secondAxis = 0U;
-    if (descriptor.residualAxisKind == CompactMorton3DResidualAxisKind::PlaneXZ) {
+    switch (descriptor.residualAxisKind) {
+    case CompactMorton3DResidualAxisKind::Cubic:
+        return lowCode;
+    case CompactMorton3DResidualAxisKind::PlaneXZ:
         firstAxis = highX;
         secondAxis = highZ;
-    } else if (descriptor.residualAxisKind == CompactMorton3DResidualAxisKind::PlaneXY) {
+        break;
+    case CompactMorton3DResidualAxisKind::PlaneXY:
         firstAxis = highX;
         secondAxis = highY;
-    } else {
+        break;
+    case CompactMorton3DResidualAxisKind::PlaneYZ:
         firstAxis = highY;
         secondAxis = highZ;
+        break;
+    default:
+        engine::branchlessMath::markUnreachable();
     }
     const std::uint32_t planeCode = encodeMorton2D(firstAxis & descriptor.secondaryPlaneCoordinateMask,
                                                    secondAxis & descriptor.secondaryPlaneCoordinateMask);
@@ -127,15 +131,23 @@ inline constexpr std::array<std::uint32_t, 8U> morton3DShiftedSmallYTable{
     const SpatialCoordinates2D planeCoordinates = decodeMorton2D(residualCode & descriptor.secondaryPlaneCodeMask);
     const std::uint32_t firstPlaneBits = planeCoordinates.coordinateX << descriptor.commonCubeBits;
     const std::uint32_t secondPlaneBits = planeCoordinates.coordinateY << descriptor.commonCubeBits;
-    if (descriptor.residualAxisKind == CompactMorton3DResidualAxisKind::PlaneXZ) {
+    switch (descriptor.residualAxisKind) {
+    case CompactMorton3DResidualAxisKind::Cubic:
+        return coordinates;
+    case CompactMorton3DResidualAxisKind::PlaneXZ:
         coordinates.coordinateX |= firstPlaneBits;
         coordinates.coordinateZ |= secondPlaneBits;
-    } else if (descriptor.residualAxisKind == CompactMorton3DResidualAxisKind::PlaneXY) {
+        break;
+    case CompactMorton3DResidualAxisKind::PlaneXY:
         coordinates.coordinateX |= firstPlaneBits;
         coordinates.coordinateY |= secondPlaneBits;
-    } else {
+        break;
+    case CompactMorton3DResidualAxisKind::PlaneYZ:
         coordinates.coordinateY |= firstPlaneBits;
         coordinates.coordinateZ |= secondPlaneBits;
+        break;
+    default:
+        engine::branchlessMath::markUnreachable();
     }
     const std::uint32_t trailingValue = residualCode >> descriptor.secondaryPlaneCodeBitCount;
     if (trailingValue != 0U) {

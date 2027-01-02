@@ -10,10 +10,10 @@
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
 
 #include <cstdint>
+#include <flat_set>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/vec3.hpp>
 #include <memory>
-#include <unordered_set>
 #include <vector>
 
 namespace derivean::simulation::history {
@@ -72,7 +72,7 @@ struct LiveSurfaceBolideSystem {
     std::vector<ActiveIncomingBolide> incomingBolides;
     std::vector<ActiveBallisticEjectaVoxel> ejectaVoxels;
     ProcessedBolideEventHistoryChannel processedImpactEventIdentifiers{};
-    std::unordered_set<std::uint64_t> processedImpactEventIdentifierIndex{};
+    std::flat_set<std::uint64_t> processedImpactEventIdentifierIndex{};
     std::shared_ptr<const LiveBolideCraterLedger> craterLedger;
     simulation::history::CausalHistoryLedger* historyLedger = nullptr;
     std::uint64_t visualRevision = 0U;

@@ -18,7 +18,7 @@ bool injectEmergentFissureMeltAcrossSurfaceFlowPatches(
     std::span<LocalSurfaceFlowPatch*> patches, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut,
     double* transferredEnthalpyJoulesOut,
-    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback) {
+    std::flat_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback) {
     if (transferredMassKilogramsOut != nullptr) {
         *transferredMassKilogramsOut = 0.0;
     }
@@ -200,7 +200,7 @@ bool injectEmergentFissureMeltIntoSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut,
     double* transferredEnthalpyJoulesOut,
-    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback) {
+    std::flat_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback) {
     LocalSurfaceFlowPatch* singlePatch = &patch;
     return injectEmergentFissureMeltAcrossSurfaceFlowPatches(std::span{&singlePatch, 1U}, fissure, transaction,
                                                              transferredMassKilogramsOut, transferredEnthalpyJoulesOut,

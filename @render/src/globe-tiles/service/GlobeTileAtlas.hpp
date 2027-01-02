@@ -18,7 +18,6 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::render::world {
@@ -105,7 +104,7 @@ class GlobeTileAtlas final {
     bool quadtreeDirty_ = false;
 
     std::array<GlobeTileAtlasSliceSlot, globeTileAtlasSliceCapacity> sliceSlots_{};
-    std::unordered_map<GlobeTileKey, std::uint32_t, GlobeTileKeyHash> residentSliceByKey_;
+    GlobeTileResidentSliceMap residentSliceByKey_;
     std::deque<BakedGlobeTileData> readyToUploadQueue_;
     std::vector<GlobeTileNodeRecord> cpuQuadtreeNodes_;
     std::vector<StagedGlobeTileSliceUpload> stagedTileUploads_;

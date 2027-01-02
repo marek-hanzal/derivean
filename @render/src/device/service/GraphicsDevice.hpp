@@ -1,4 +1,4 @@
-// Cohesive SDL_GPUDevice RAII service header (268 lines): window claim, swapchain pacing & HDR color-space
+// Cohesive SDL_GPUDevice RAII service header (258 lines): window claim, swapchain pacing & HDR color-space
 // negotiation, depth target, samplers, unified-memory upload ring, and thread-safe single-flight pipeline cache.
 #pragma once
 
@@ -18,7 +18,6 @@
 #include "resource/schema/EmbeddedComputePipelineSpecification.hpp"
 #include "string-identifier/schema/CompileTimeStringIdentifier.hpp"
 #include "string-identifier/schema/StringIdentifier.hpp"
-#include "string-identifier/schema/StringIdentifierHash.hpp"
 #include "unified-memory/service/UnifiedMemoryUploadRing.hpp"
 
 #include <SDL3/SDL.h>
@@ -26,10 +25,10 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <flat_map>
+#include <flat_set>
 #include <functional>
 #include <mutex>
-#include <unordered_map>
-#include <unordered_set>
 
 namespace derivean::render::device {
 
@@ -245,24 +244,15 @@ class GraphicsDevice {
     mutable unifiedMemory::UnifiedMemoryUploadRing unifiedMemoryUploadRing_;
 
     mutable std::mutex shaderDigestCacheMutex_;
-    mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, detail::EmbeddedShaderDigestRecord,
-                               engine::stringIdentifier::StringIdentifierHash>
+    mutable std::flat_map<engine::stringIdentifier::StringIdentifier, detail::EmbeddedShaderDigestRecord>
         shaderDigestCache_;
 
     mutable std::mutex pipelineCacheMutex_;
     mutable std::condition_variable pipelineCacheCondition_;
-    mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, SDL_GPUGraphicsPipeline*,
-                               engine::stringIdentifier::StringIdentifierHash>
-        graphicsPipelineCache_;
-    mutable std::unordered_set<engine::stringIdentifier::StringIdentifier,
-                               engine::stringIdentifier::StringIdentifierHash>
-        inFlightGraphicsPipelineKeys_;
-    mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, SDL_GPUComputePipeline*,
-                               engine::stringIdentifier::StringIdentifierHash>
-        computePipelineCache_;
-    mutable std::unordered_set<engine::stringIdentifier::StringIdentifier,
-                               engine::stringIdentifier::StringIdentifierHash>
-        inFlightComputePipelineKeys_;
+    mutable std::flat_map<engine::stringIdentifier::StringIdentifier, SDL_GPUGraphicsPipeline*> graphicsPipelineCache_;
+    mutable std::flat_set<engine::stringIdentifier::StringIdentifier> inFlightGraphicsPipelineKeys_;
+    mutable std::flat_map<engine::stringIdentifier::StringIdentifier, SDL_GPUComputePipeline*> computePipelineCache_;
+    mutable std::flat_set<engine::stringIdentifier::StringIdentifier> inFlightComputePipelineKeys_;
 };
 
 } // namespace derivean::render::device

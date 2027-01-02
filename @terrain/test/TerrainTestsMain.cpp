@@ -23,6 +23,8 @@ int main(int argumentCount, char** argumentValues) try {
     const bool bijection =
         !shouldRunSuite("spatialLayoutBijection") || (derivean::terrain::test::checkSpatialLayout2DBijection() &&
                                                       derivean::terrain::test::checkSpatialLayout3DBijection());
+    const bool mdspanAndTables = (!shouldRunSuite("spatialMdspan") && !selectedSuites.contains("spatial-mdspan")) ||
+                                 derivean::terrain::test::checkSpatialMdspanAndConstevalTables();
     const bool parity =
         !shouldRunSuite("terrainGridParity") || (derivean::terrain::test::checkClipmapGridBitParity() &&
                                                  derivean::terrain::test::checkBrickPoolAndMesoGridBitParity());
@@ -41,13 +43,14 @@ int main(int argumentCount, char** argumentValues) try {
         (!shouldRunSuite("hotColdSplitting") && !selectedSuites.contains("hot-cold-splitting")) ||
         derivean::terrain::test::checkTerrainHotColdSplittingAndBenchmarks();
 
-    std::printf("Terrain tests | spatialLayoutBijection=%s terrainGridParity=%s spatialLayoutBenchmark=%s "
-                "predictiveStreaming=%s branchlessMath=%s mesoParity=%s hotColdSplitting=%s\n",
-                bijection ? "PASS" : "FAIL", parity ? "PASS" : "FAIL", benchmarks ? "PASS" : "FAIL",
-                predictiveStreaming ? "PASS" : "FAIL", branchlessMath ? "PASS" : "FAIL", mesoParity ? "PASS" : "FAIL",
-                hotColdSplitting ? "PASS" : "FAIL");
-    return (bijection && parity && benchmarks && predictiveStreaming && branchlessMath && mesoParity &&
-            hotColdSplitting)
+    std::printf("Terrain tests | spatialLayoutBijection=%s spatialMdspan=%s terrainGridParity=%s "
+                "spatialLayoutBenchmark=%s predictiveStreaming=%s branchlessMath=%s mesoParity=%s "
+                "hotColdSplitting=%s\n",
+                bijection ? "PASS" : "FAIL", mdspanAndTables ? "PASS" : "FAIL", parity ? "PASS" : "FAIL",
+                benchmarks ? "PASS" : "FAIL", predictiveStreaming ? "PASS" : "FAIL", branchlessMath ? "PASS" : "FAIL",
+                mesoParity ? "PASS" : "FAIL", hotColdSplitting ? "PASS" : "FAIL");
+    return (bijection && mdspanAndTables && parity && benchmarks && predictiveStreaming && branchlessMath &&
+            mesoParity && hotColdSplitting)
                ? 0
                : 1;
 } catch (...) {

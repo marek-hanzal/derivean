@@ -12,8 +12,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <flat_map>
 #include <glm/vec3.hpp>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::seismicMechanics {
@@ -40,11 +40,11 @@ struct ImpactPlumeSourceDescriptor {
 // Withdraws a conserved finite mass, volume, and enthalpy budget from the ruptured physical L_surface cell's
 // subsurface melt donor ledger, depleting remaining inventory monotonically down to exact 0.0 exhaustion.
 [[nodiscard]] ConservedFissureMeltTransaction withdrawSubsurfaceMeltFromDonorLedger(
-    std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
+    std::flat_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
     const AuthoritativeMeltAvailabilitySample& meltAvailability, double fissureFloorAreaSquareMeters);
 
 // Atomically restores an unaccepted ConservedFissureMeltTransaction back into its donor reservoir.
-void rollbackSubsurfaceMeltToDonorLedger(std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
+void rollbackSubsurfaceMeltToDonorLedger(std::flat_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
                                          const ConservedFissureMeltTransaction& transaction);
 
 // Builds a permanent 0.25 m brittle ground fissure at centerDirectionUnit with strictly material-first melt gating.

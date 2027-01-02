@@ -23,7 +23,7 @@ bool injectEmergentFissureMeltIntoPersistentSurfaceFlowStore(
     const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, core::WorkQueue* workQueue,
     double* transferredMassKilogramsOut, double* transferredEnthalpyJoulesOut,
-    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback) {
+    std::flat_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback) {
     if (fissure.meltTransferredToSurfaceFlow || !transaction.authorized ||
         !(transaction.withdrawnVolumeCubicMeters > 0.0) || !(transaction.withdrawnMassKilograms > 0.0)) {
         return false;
@@ -191,7 +191,7 @@ bool injectEmergentFissureMeltIntoPersistentSurfaceFlowStore(
             activePatch->hasActiveNeighborhoodFlow = true;
             if (planetSnapshot != nullptr && hasWorldTileIdentity &&
                 activePatch->neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
-                std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+                AuthoritativeFlowColumnCache columnCache;
                 static_cast<void>(
                     populateNeighborhoodBaseOverlay(*activePatch, *planetSnapshot, columnCache, nullptr, workQueue));
             }

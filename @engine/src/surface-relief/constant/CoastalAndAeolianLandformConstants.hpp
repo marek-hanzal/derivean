@@ -1,6 +1,9 @@
 #pragma once
 
+#include "branchless-math/fn/CompileTimeMathematics.hpp"
+
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace derivean::engine::surfaceExplorer {
@@ -121,25 +124,35 @@ inline constexpr std::array<AeolianDuneScaleParameters, 2U> aeolianDuneScaleCasc
     {6.5, 10'000.0, 0.36, 0.015, 11.0, 1.25, 900.0, 0.70, 0x8D31F6B40E7A529DULL, 0xB742E8059C1D3F6BULL},
 }};
 
-// Precomputed 16-angle unit circle phasors (cos(k*pi/8), sin(k*pi/8)) for branch-free corner phase lookup.
-inline constexpr std::array<std::array<double, 2U>, 16U> duneCornerUnitPhasors{{
-    {1.0, 0.0},
-    {0.9238795325112867, 0.3826834323650898},
-    {0.7071067811865476, 0.7071067811865476},
-    {0.3826834323650898, 0.9238795325112867},
-    {0.0, 1.0},
-    {-0.3826834323650898, 0.9238795325112867},
-    {-0.7071067811865476, 0.7071067811865476},
-    {-0.9238795325112867, 0.3826834323650898},
-    {-1.0, 0.0},
-    {-0.9238795325112867, -0.3826834323650898},
-    {-0.7071067811865476, -0.7071067811865476},
-    {-0.3826834323650898, -0.9238795325112867},
-    {0.0, -1.0},
-    {0.3826834323650898, -0.9238795325112867},
-    {0.7071067811865476, -0.7071067811865476},
-    {0.9238795325112867, -0.3826834323650898},
-}};
+// Pure consteval 16-angle unit circle phasors (cos(k*pi/8), sin(k*pi/8)) in .rodata for branch-free corner lookup.
+namespace detail {
+
+[[nodiscard]] consteval std::array<std::array<double, 2U>, 16U> generateDuneCornerUnitPhasors() noexcept {
+    const auto phasors = branchlessMath::generateUnitCirclePhasorTable<16U>();
+    std::array<std::array<double, 2U>, 16U> table{};
+    for (std::size_t angleIndex = 0U; angleIndex < 16U; ++angleIndex) {
+        table[angleIndex] = {phasors[angleIndex].cosineValue, phasors[angleIndex].sineValue};
+    }
+    return table;
+}
+
+[[nodiscard]] consteval bool verifyDuneCornerUnitPhasors(
+    const std::array<std::array<double, 2U>, 16U>& phasors) noexcept {
+    for (const auto& phasor : phasors) {
+        const double squaredNorm = phasor[0U] * phasor[0U] + phasor[1U] * phasor[1U];
+        if (branchlessMath::constevalAbsoluteDouble(squaredNorm - 1.0) > 1.0e-14) {
+            return false;
+        }
+    }
+    return phasors[0U][0U] == 1.0 && phasors[0U][1U] == 0.0 && phasors[4U][0U] == 0.0 && phasors[4U][1U] == 1.0 &&
+           phasors[8U][0U] == -1.0 && phasors[8U][1U] == 0.0 && phasors[12U][0U] == 0.0 && phasors[12U][1U] == -1.0;
+}
+
+} // namespace detail
+
+inline constexpr std::array<std::array<double, 2U>, 16U> duneCornerUnitPhasors =
+    detail::generateDuneCornerUnitPhasors();
+static_assert(detail::verifyDuneCornerUnitPhasors(duneCornerUnitPhasors));
 
 // Zero-mean 16-entry Perlin (2002) cube-edge gradient directions (uniform norm sqrt(2), scaled by 1/sqrt(2) at exit).
 inline constexpr std::array<std::array<double, 3U>, 16U> perlinEdgeGradientTable{{

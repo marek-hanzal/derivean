@@ -1,9 +1,13 @@
-// Cohesive RAII transient GPU memory pool (279 lines): compiles topology-hashed FrameGraph aliasing schedules,
+// Cohesive RAII transient GPU memory pool (298 lines): compiles topology-hashed FrameGraph aliasing schedules,
 // allocates non-imported SDL_GPUTexture and SDL_GPUBuffer slots once per backing resolution (zero per-frame steady
 // allocations), binds imported external frame handles, and reports logical-vs-aliased VRAM telemetry.
 #include "render-graph/service/TransientGpuResourcePool.hpp"
 
 #include "render-graph/fn/CompileRenderGraphTransientAliasing.hpp"
+
+#include <algorithm>
+#include <span>
+#include <utility>
 
 namespace derivean::render::renderGraph {
 namespace {
@@ -32,6 +36,28 @@ namespace {
         }
     }
     return nullptr;
+}
+
+template <typename BindingType>
+void rebuildActiveResourceSlotMap(std::span<const BindingType> bindings,
+                                  std::flat_map<std::uint32_t, std::uint32_t>& slotMapOut) {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> activeMappings;
+    activeMappings.reserve(bindings.size());
+    for (const BindingType& binding : bindings) {
+        if (binding.lifetime.isActive() && binding.physicalSlotIndex != invalidPhysicalSlotIndex) {
+            activeMappings.emplace_back(binding.resourceIdentifier, binding.physicalSlotIndex);
+        }
+    }
+    std::ranges::sort(activeMappings, {}, &std::pair<std::uint32_t, std::uint32_t>::first);
+    std::vector<std::uint32_t> sortedKeys;
+    std::vector<std::uint32_t> sortedSlots;
+    sortedKeys.reserve(activeMappings.size());
+    sortedSlots.reserve(activeMappings.size());
+    for (const auto& [resourceIdentifier, physicalSlotIndex] : activeMappings) {
+        sortedKeys.push_back(resourceIdentifier);
+        sortedSlots.push_back(physicalSlotIndex);
+    }
+    slotMapOut.replace(std::move(sortedKeys), std::move(sortedSlots));
 }
 
 } // namespace
@@ -232,18 +258,11 @@ bool TransientGpuResourcePool::prepareForGraph(const RenderGraphDefinition& defi
             return false;
         }
 
-        textureIdentifierToSlot_.reserve(compilationResult_.textureBindings.size());
-        for (const CompiledTransientTextureBinding& binding : compilationResult_.textureBindings) {
-            if (binding.lifetime.isActive() && binding.physicalSlotIndex != invalidPhysicalSlotIndex) {
-                textureIdentifierToSlot_.emplace(binding.resourceIdentifier, binding.physicalSlotIndex);
-            }
-        }
-        bufferIdentifierToSlot_.reserve(compilationResult_.bufferBindings.size());
-        for (const CompiledTransientBufferBinding& binding : compilationResult_.bufferBindings) {
-            if (binding.lifetime.isActive() && binding.physicalSlotIndex != invalidPhysicalSlotIndex) {
-                bufferIdentifierToSlot_.emplace(binding.resourceIdentifier, binding.physicalSlotIndex);
-            }
-        }
+        rebuildActiveResourceSlotMap(
+            std::span<const CompiledTransientTextureBinding>{compilationResult_.textureBindings},
+            textureIdentifierToSlot_);
+        rebuildActiveResourceSlotMap(std::span<const CompiledTransientBufferBinding>{compilationResult_.bufferBindings},
+                                     bufferIdentifierToSlot_);
 
         hasCompiledPlan_ = true;
         cachedTopologySignatureHash_ = topologySignatureHash;

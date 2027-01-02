@@ -1,12 +1,12 @@
 #pragma once
 
 #include "planet-run/schema/Snapshot.hpp"
+#include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/schema/AuthoritativeFlowColumnData.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 #include "surface-relief/fn/SampleAuthoritativeSurfaceElevation.hpp"
 
 #include <cstdint>
-#include <map>
 #include <stop_token>
 
 namespace derivean::engine::surfaceFlowPatch {
@@ -20,8 +20,7 @@ void resetPatchToInactive(LocalSurfaceFlowPatch& patch) noexcept;
 [[nodiscard]] bool populateInitialLocalSurfaceFlowPatchCells(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation,
-    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache, bool isCanonicalWorldTile,
-    double tileStrideMeters, double halfExtentMeters, bool allowDryScaffoldInitialization = false,
-    std::stop_token cancellation = {});
+    AuthoritativeFlowColumnCache& columnCache, bool isCanonicalWorldTile, double tileStrideMeters,
+    double halfExtentMeters, bool allowDryScaffoldInitialization = false, std::stop_token cancellation = {});
 
 } // namespace derivean::engine::surfaceFlowPatch

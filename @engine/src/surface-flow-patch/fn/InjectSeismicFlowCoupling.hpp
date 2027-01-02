@@ -8,8 +8,8 @@
 #include "surface-flow-patch/schema/PersistentSurfaceFlowStore.hpp"
 
 #include <cstdint>
+#include <flat_map>
 #include <span>
-#include <unordered_map>
 
 namespace derivean::core {
 class WorkQueue;
@@ -38,15 +38,13 @@ namespace derivean::engine::surfaceFlowPatch {
     std::span<LocalSurfaceFlowPatch*> patches, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut = nullptr,
     double* transferredEnthalpyJoulesOut = nullptr,
-    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback =
-        nullptr);
+    std::flat_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback = nullptr);
 
 [[nodiscard]] bool injectEmergentFissureMeltIntoSurfaceFlowPatch(
     LocalSurfaceFlowPatch& patch, const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, double* transferredMassKilogramsOut = nullptr,
     double* transferredEnthalpyJoulesOut = nullptr,
-    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback =
-        nullptr);
+    std::flat_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback = nullptr);
 
 // Materializes covering dry-crust tile scaffolds inside store when needed and transfers emergent fissure melt once
 // across owning tiles, activating mobile flow (hasActiveMobileFlow = true) with zero lost melt mass.
@@ -55,7 +53,6 @@ namespace derivean::engine::surfaceFlowPatch {
     const seismicMechanics::PersistentSeismicFissureEdit& fissure,
     const seismicMechanics::ConservedFissureMeltTransaction& transaction, core::WorkQueue* workQueue = nullptr,
     double* transferredMassKilogramsOut = nullptr, double* transferredEnthalpyJoulesOut = nullptr,
-    std::unordered_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback =
-        nullptr);
+    std::flat_map<std::uint32_t, seismicMechanics::SubsurfaceMeltDonorReservoir>* donorLedgerForRollback = nullptr);
 
 } // namespace derivean::engine::surfaceFlowPatch

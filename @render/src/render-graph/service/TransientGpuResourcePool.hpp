@@ -8,7 +8,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
+#include <flat_map>
 #include <vector>
 
 namespace derivean::render::renderGraph {
@@ -78,8 +78,8 @@ class TransientGpuResourcePool final {
     std::vector<bool> physicalTextureOwned_{};
     std::vector<SDL_GPUBuffer*> physicalBufferHandles_{};
     std::vector<bool> physicalBufferOwned_{};
-    std::unordered_map<std::uint32_t, std::uint32_t> textureIdentifierToSlot_{};
-    std::unordered_map<std::uint32_t, std::uint32_t> bufferIdentifierToSlot_{};
+    std::flat_map<std::uint32_t, std::uint32_t> textureIdentifierToSlot_{};
+    std::flat_map<std::uint32_t, std::uint32_t> bufferIdentifierToSlot_{};
 
     std::uint32_t poolRecompilationCount_ = 0U;
     std::uint32_t totalGpuAllocationEvents_ = 0U;

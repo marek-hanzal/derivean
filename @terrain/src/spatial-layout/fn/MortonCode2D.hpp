@@ -1,22 +1,44 @@
 #pragma once
 
+#include "spatial-layout/constant/MortonLookupTables.hpp"
 #include "spatial-layout/constant/SpatialLayoutConstants.hpp"
 #include "spatial-layout/schema/SpatialCoordinates2D.hpp"
 
-#include <array>
 #include <cstdint>
 
 namespace derivean::terrain::spatialLayout {
-
-// Compact 16-entry lookup table for 4-bit Morton dilation (covers 0..15 tile coordinates in 128x128 & 64x64 rings).
-inline constexpr std::array<std::uint8_t, 16U> morton2DDilatedNibbleTable{
-    0U, 1U, 4U, 5U, 16U, 17U, 20U, 21U, 64U, 65U, 68U, 69U, 80U, 81U, 84U, 85U,
-};
 
 [[nodiscard]] constexpr std::uint32_t encodeMorton2DNibble(std::uint32_t coordinateX,
                                                            std::uint32_t coordinateY) noexcept {
     return static_cast<std::uint32_t>(morton2DDilatedNibbleTable[coordinateX & 15U]) |
            (static_cast<std::uint32_t>(morton2DDilatedNibbleTable[coordinateY & 15U]) << 1U);
+}
+
+// Fast .rodata byte-table 2D Morton dilation and compaction for 8-bit and 16-bit grid coordinates.
+[[nodiscard]] constexpr std::uint32_t dilateBits2DLookup(std::uint32_t coordinate) noexcept {
+    const std::uint32_t lowByte = static_cast<std::uint32_t>(morton2DDilatedByteTable[coordinate & 0xFFU]);
+    const std::uint32_t highByte = static_cast<std::uint32_t>(morton2DDilatedByteTable[(coordinate >> 8U) & 0xFFU]);
+    return lowByte | (highByte << 16U);
+}
+
+[[nodiscard]] constexpr std::uint32_t compactBits2DLookup(std::uint32_t dilatedBits) noexcept {
+    return static_cast<std::uint32_t>(morton2DCompactedByteTable[dilatedBits & 0xFFU]) |
+           (static_cast<std::uint32_t>(morton2DCompactedByteTable[(dilatedBits >> 8U) & 0xFFU]) << 4U) |
+           (static_cast<std::uint32_t>(morton2DCompactedByteTable[(dilatedBits >> 16U) & 0xFFU]) << 8U) |
+           (static_cast<std::uint32_t>(morton2DCompactedByteTable[(dilatedBits >> 24U) & 0xFFU]) << 12U);
+}
+
+[[nodiscard]] constexpr std::uint32_t encodeMorton2DByteLookup(std::uint32_t coordinateX,
+                                                               std::uint32_t coordinateY) noexcept {
+    return static_cast<std::uint32_t>(morton2DDilatedByteTable[coordinateX & 0xFFU]) |
+           (static_cast<std::uint32_t>(morton2DDilatedByteTable[coordinateY & 0xFFU]) << 1U);
+}
+
+[[nodiscard]] constexpr SpatialCoordinates2D decodeMorton2DLookup(std::uint32_t mortonCode) noexcept {
+    return SpatialCoordinates2D{
+        .coordinateX = compactBits2DLookup(mortonCode),
+        .coordinateY = compactBits2DLookup(mortonCode >> 1U),
+    };
 }
 
 // Branchless 16-bit -> 32-bit bit dilation placing bits k into positions 2k (Morton 1966; Raman & Wise 2008).

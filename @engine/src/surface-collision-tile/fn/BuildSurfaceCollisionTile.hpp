@@ -3,7 +3,9 @@
 #include "surface-collision-tile/schema/SurfaceCollisionPatch.hpp"
 
 #include <Jolt/Core/TempAllocator.h>
+#include <expected>
 #include <glm/vec2.hpp>
+#include <string>
 
 namespace derivean::simulation::crustalImpacts {
 struct RegionalImpactCraterSet;
@@ -28,6 +30,10 @@ void rebuildSurfaceCollisionPatchTiles(
     SurfaceCollisionPatch& patchInOut,
     const simulation::crustalImpacts::RegionalImpactCraterSet* sharedRegionalCraters = nullptr,
     const SingleDelaunayTriangleRegion* sharedSingleTriangle = nullptr);
+[[nodiscard]] std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildSurfaceCollisionPatch(
+    const SurfaceCollisionPatch& patch, JPH::TempAllocator& allocator);
+[[nodiscard]] std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildSurfaceCollisionTile(
+    const SurfaceExplorer& explorer, const SurfaceRelief* relief, double radiusMeters, glm::ivec2 minimumCell);
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch& patch,
                                                                    JPH::TempAllocator& allocator);
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explorer,

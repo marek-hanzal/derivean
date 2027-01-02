@@ -11,9 +11,9 @@
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 
 #include <cstdint>
+#include <flat_map>
+#include <flat_set>
 #include <memory>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 namespace derivean::simulation::history {
@@ -57,6 +57,8 @@ using ProcessedSeismicEventHistoryChannel =
 using SeismicRegionCatchUpHistoryChannel =
     simulation::history::PagedHistoryChannel<SeismicRegionCatchUpRecord, seismicCatchUpRegionHistoryRecordsPerPage>;
 
+using SubsurfaceMeltDonorLedger = std::flat_map<std::uint32_t, SubsurfaceMeltDonorReservoir>;
+
 // Runtime Day-Time physical seismics, permanent brittle ground fissuring, Newmark rockfall boulders, and 3D plumes.
 struct LiveSeismicSystem {
     std::uint64_t sourceRunIdentity = 0U;
@@ -70,8 +72,8 @@ struct LiveSeismicSystem {
     std::vector<ballisticVoxels::ActiveBallisticVoxel> rockfallBoulders;
     std::vector<ActiveVolumetricPlumeTrack> activePlumes;
     ProcessedSeismicEventHistoryChannel processedTectonicEventIdentifiers{};
-    std::unordered_set<std::uint64_t> processedTectonicEventIdentifierIndex{};
-    std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir> subsurfaceMeltDonors;
+    std::flat_set<std::uint64_t> processedTectonicEventIdentifierIndex{};
+    SubsurfaceMeltDonorLedger subsurfaceMeltDonors;
     std::shared_ptr<const LiveSeismicLedger> seismicLedger;
     simulation::history::CausalHistoryLedger* historyLedger = nullptr;
     SeismicGroundMotionSample latestObserverGroundMotion{};

@@ -175,8 +175,8 @@ namespace detail {
     initializeLocalSurfaceFlowPatch(serialPatch, *snapshot, tileCenter, baseClock, nullptr, 0U, false, false);
     LocalSurfaceFlowPatch parallelPatch = serialPatch;
 
-    std::map<std::uint32_t, AuthoritativeFlowColumnData> serialColumns;
-    std::map<std::uint32_t, AuthoritativeFlowColumnData> parallelColumns;
+    AuthoritativeFlowColumnCache serialColumns;
+    AuthoritativeFlowColumnCache parallelColumns;
     const bool serialSucceeded =
         populateNeighborhoodBaseOverlay(serialPatch, *snapshot, serialColumns, nullptr, nullptr);
     const bool parallelSucceeded =

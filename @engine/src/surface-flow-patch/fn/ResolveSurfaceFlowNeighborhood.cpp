@@ -167,7 +167,7 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
     }
 
     const auto authoritativeElevation = surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
-    std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+    AuthoritativeFlowColumnCache columnCache;
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
     const auto directionAtOffset = [&](double eastMeters, double southMeters) noexcept {
@@ -175,7 +175,7 @@ std::vector<WetNeighborDomainTarget> detectWetMooreNeighborDomainsForDryPatch(co
                               dryPatch.southAxisUnit * (southMeters / planetRadiusMeters));
     };
 
-    const auto hasPotentialFluidAtCorner = [&](const glm::dvec2 offsetMeters) noexcept {
+    const auto hasPotentialFluidAtCorner = [&](const glm::dvec2 offsetMeters) {
         const AuthoritativeFlowColumnData sampled = sampleAuthoritativeFlowColumnAtDirection(
             planetSnapshot, directionAtOffset(offsetMeters.x, offsetMeters.y), hint, columnCache);
         return sampled.valid &&

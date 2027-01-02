@@ -182,7 +182,7 @@ inline void finalizeRockfallCarveAndDustPlume(PersistentRockfallCarveEdit& carve
                                               double totalCarvedVolumeCubicMeters) {
     const glm::vec3 exposedScarAlbedo = glm::clamp(scarp.matteAlbedoRgb * 0.78f, glm::vec3{0.05f}, glm::vec3{0.30f});
     carve.columns.reserve(carvedCellHeights.size());
-    for (const auto& [packedKey, removedHeight] : carvedCellHeights) {
+    for (const auto [packedKey, removedHeight] : carvedCellHeights) {
         const float removedFloat = static_cast<float>(removedHeight);
         carve.maximumRemovedHeightMeters = std::max(carve.maximumRemovedHeightMeters, removedFloat);
         carve.columns.push_back(RockfallCarvedVoxelColumn{

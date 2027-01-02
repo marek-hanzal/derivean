@@ -55,7 +55,7 @@ std::expected<LocalSurfaceFlowPatch*, std::string> acquireOrRestoreSurfaceFlowTi
         auto& existingPatch = existingIterator->second.patch;
         if (populateBaseOverlay && existingPatch.hasActiveMobileFlow && existingPatch.usesCubeFaceLattice &&
             existingPatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
-            std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+            AuthoritativeFlowColumnCache columnCache;
             static_cast<void>(populateNeighborhoodBaseOverlay(existingPatch, planetSnapshot, columnCache,
                                                               sharedElevationSampler, workQueue, cancellation));
             if (cancellation.stop_requested()) {
@@ -138,7 +138,7 @@ std::expected<std::vector<LocalSurfaceFlowPatch*>, std::string> acquireOrRestore
             surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
         if (primaryNeedsOverlay) {
             auto& primaryPatch = store.tiles.at(primaryTileKey).patch;
-            std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+            AuthoritativeFlowColumnCache columnCache;
             static_cast<void>(populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache,
                                                               &sharedElevationSampler, workQueue, cancellation));
             if (cancellation.stop_requested()) {

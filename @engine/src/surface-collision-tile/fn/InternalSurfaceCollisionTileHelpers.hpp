@@ -6,7 +6,9 @@
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <glm/vec2.hpp>
+#include <string>
 
 namespace derivean::simulation::crustalImpacts {
 struct RegionalImpactCraterSet;
@@ -50,12 +52,18 @@ struct DynamicCollisionOverlayOverlap {
     const SingleDelaunayTriangleRegion* singleTriangle,
     terrainArchetypes::DirectColumnTriangleCache* triangleCache = nullptr) noexcept;
 
+[[nodiscard]] std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildContinuousSurfaceCollisionTileShape(
+    const SurfaceCollisionTileElevations& elevations);
+
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildContinuousSurfaceCollisionTileShape(
     const SurfaceCollisionTileElevations& elevations);
 
 [[nodiscard]] SurfaceCollisionTile finalizeSurfaceCollisionTile(const SurfaceCollisionTileElevations& elevations,
                                                                 double minimumElevationMeters,
                                                                 double maximumElevationMeters);
+
+[[nodiscard]] std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildSingleSurfaceCollisionTileShape(
+    const SurfaceCollisionTile& tile);
 
 [[nodiscard]] JPH::RefConst<JPH::Shape> buildSingleSurfaceCollisionTileShape(const SurfaceCollisionTile& tile);
 

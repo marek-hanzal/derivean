@@ -176,9 +176,10 @@ AuthoritativeFlowColumnData interpolateAuthoritativeFlowColumnData(
     return result;
 }
 
-AuthoritativeFlowColumnData sampleAuthoritativeFlowColumnAtDirection(
-    const planetRun::Snapshot& planetSnapshot, glm::dvec3 unitDirection, std::uint32_t& triangleHintInOut,
-    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache) {
+AuthoritativeFlowColumnData sampleAuthoritativeFlowColumnAtDirection(const planetRun::Snapshot& planetSnapshot,
+                                                                     glm::dvec3 unitDirection,
+                                                                     std::uint32_t& triangleHintInOut,
+                                                                     AuthoritativeFlowColumnCache& columnCache) {
     const auto* grid = planetSnapshot.surfaceGrid();
     if (grid == nullptr) {
         return {};
@@ -187,15 +188,21 @@ AuthoritativeFlowColumnData sampleAuthoritativeFlowColumnAtDirection(
     const auto location =
         world::voronoiSphere::locateDelaunayBarycentricWithHint(*grid, sphereDirection, triangleHintInOut);
 
+    // Ensure all three triangle vertices are present before taking value addresses (std::flat_map inserts may shift).
+    for (const std::uint32_t columnIndex : location.vertexCellIndices) {
+        if (!columnCache.contains(columnIndex)) {
+            const auto [iterator, inserted] =
+                columnCache.emplace(columnIndex, readAuthoritativeFlowColumnData(planetSnapshot, columnIndex));
+            static_cast<void>(inserted);
+            if (!iterator->second.valid) {
+                return {};
+            }
+        }
+    }
     std::array<const AuthoritativeFlowColumnData*, 3> vertexColumns{};
     for (std::size_t vertexIndex = 0U; vertexIndex < 3U; ++vertexIndex) {
-        const std::uint32_t columnIndex = location.vertexCellIndices[vertexIndex];
-        auto iterator = columnCache.find(columnIndex);
-        if (iterator == columnCache.end()) {
-            iterator =
-                columnCache.emplace(columnIndex, readAuthoritativeFlowColumnData(planetSnapshot, columnIndex)).first;
-        }
-        if (!iterator->second.valid) {
+        const auto iterator = columnCache.find(location.vertexCellIndices[vertexIndex]);
+        if (iterator == columnCache.end() || !iterator->second.valid) {
             return {};
         }
         vertexColumns[vertexIndex] = &iterator->second;

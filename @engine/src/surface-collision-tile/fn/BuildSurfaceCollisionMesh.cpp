@@ -7,7 +7,10 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <expected>
 #include <stdexcept>
+#include <string>
+#include <utility>
 #include <variant>
 
 namespace derivean::engine::surfaceExplorer {
@@ -44,19 +47,29 @@ void appendUniformTile(JPH::TriangleList& triangles, float elevationMeters) {
     }
 }
 
-[[nodiscard]] JPH::RefConst<JPH::Shape> buildMesh(const JPH::TriangleList& triangles) {
+[[nodiscard]] std::expected<JPH::RefConst<JPH::Shape>, std::string> buildMeshExpected(
+    const JPH::TriangleList& triangles) {
     const auto shape = JPH::MeshShapeSettings(triangles).Create();
     if (shape.HasError()) {
-        throw std::runtime_error(shape.GetError().c_str());
+        return std::unexpected(std::string(shape.GetError()));
     }
     return shape.Get();
+}
+
+[[nodiscard]] JPH::RefConst<JPH::Shape> unwrapCollisionShapeOrThrow(
+    std::expected<JPH::RefConst<JPH::Shape>, std::string> builtShape) {
+    if (!builtShape.has_value()) {
+        throw std::runtime_error(builtShape.error());
+    }
+    return std::move(builtShape.value());
 }
 
 } // namespace
 
 namespace detail {
 
-JPH::RefConst<JPH::Shape> buildContinuousSurfaceCollisionTileShape(const SurfaceCollisionTileElevations& elevations) {
+std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildContinuousSurfaceCollisionTileShape(
+    const SurfaceCollisionTileElevations& elevations) {
     constexpr int width = surfaceCollisionTileWidth;
     constexpr int verticesPerSide = surfaceCollisionTileVerticesPerSide;
     constexpr float cellMeters = surfaceCollisionCellMeters;
@@ -87,9 +100,13 @@ JPH::RefConst<JPH::Shape> buildContinuousSurfaceCollisionTileShape(const Surface
 
     const auto shape = JPH::MeshShapeSettings(vertices, triangles).Create();
     if (shape.HasError()) {
-        throw std::runtime_error(shape.GetError().c_str());
+        return std::unexpected(std::string(shape.GetError()));
     }
     return shape.Get();
+}
+
+JPH::RefConst<JPH::Shape> buildContinuousSurfaceCollisionTileShape(const SurfaceCollisionTileElevations& elevations) {
+    return unwrapCollisionShapeOrThrow(tryBuildContinuousSurfaceCollisionTileShape(elevations));
 }
 
 SurfaceCollisionTile finalizeSurfaceCollisionTile(const SurfaceCollisionTileElevations& elevations,
@@ -100,25 +117,37 @@ SurfaceCollisionTile finalizeSurfaceCollisionTile(const SurfaceCollisionTileElev
     return buildContinuousSurfaceCollisionTileShape(elevations);
 }
 
-JPH::RefConst<JPH::Shape> buildSingleSurfaceCollisionTileShape(const SurfaceCollisionTile& tile) {
+std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildSingleSurfaceCollisionTileShape(
+    const SurfaceCollisionTile& tile) {
     if (const auto* mesh = std::get_if<JPH::RefConst<JPH::Shape>>(&tile)) {
         return *mesh;
     }
     JPH::TriangleList triangles;
     appendUniformTile(triangles, std::get<float>(tile));
-    return buildMesh(triangles);
+    return buildMeshExpected(triangles);
+}
+
+JPH::RefConst<JPH::Shape> buildSingleSurfaceCollisionTileShape(const SurfaceCollisionTile& tile) {
+    return unwrapCollisionShapeOrThrow(tryBuildSingleSurfaceCollisionTileShape(tile));
 }
 
 } // namespace detail
 
-JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
-                                                    double radiusMeters, glm::ivec2 minimumCell) {
-    return detail::buildSingleSurfaceCollisionTileShape(
+std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildSurfaceCollisionTile(const SurfaceExplorer& explorer,
+                                                                                   const SurfaceRelief* relief,
+                                                                                   double radiusMeters,
+                                                                                   glm::ivec2 minimumCell) {
+    return detail::tryBuildSingleSurfaceCollisionTileShape(
         readSurfaceCollisionTile(explorer, relief, radiusMeters, minimumCell));
 }
 
-JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch& patch,
-                                                     JPH::TempAllocator& allocator) {
+JPH::RefConst<JPH::Shape> buildSurfaceCollisionTile(const SurfaceExplorer& explorer, const SurfaceRelief* relief,
+                                                    double radiusMeters, glm::ivec2 minimumCell) {
+    return unwrapCollisionShapeOrThrow(tryBuildSurfaceCollisionTile(explorer, relief, radiusMeters, minimumCell));
+}
+
+std::expected<JPH::RefConst<JPH::Shape>, std::string> tryBuildSurfaceCollisionPatch(const SurfaceCollisionPatch& patch,
+                                                                                    JPH::TempAllocator& allocator) {
     constexpr float sideMeters = smallestSurfaceChunkMeters;
     const auto& firstTile = patch.tiles.front().front();
     if (const auto* uniformElevationMeters = std::get_if<float>(&firstTile)) {
@@ -131,24 +160,32 @@ JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch
             constexpr float extentMeters = static_cast<float>(SurfaceCollisionPatch::width) * sideMeters;
             JPH::TriangleList triangles;
             appendHorizontalQuad(triangles, *uniformElevationMeters, 0.0f, 0.0f, extentMeters, extentMeters);
-            return buildMesh(triangles);
+            return buildMeshExpected(triangles);
         }
     }
 
     JPH::StaticCompoundShapeSettings settings;
     for (int south = 0; south < SurfaceCollisionPatch::width; ++south) {
         for (int east = 0; east < SurfaceCollisionPatch::width; ++east) {
+            auto tileShape = detail::tryBuildSingleSurfaceCollisionTileShape(
+                patch.tiles[static_cast<std::size_t>(south)][static_cast<std::size_t>(east)]);
+            if (!tileShape.has_value()) {
+                return std::unexpected(std::move(tileShape.error()));
+            }
             settings.AddShape({static_cast<float>(east) * sideMeters, 0.0f, static_cast<float>(south) * sideMeters},
-                              JPH::Quat::sIdentity(),
-                              detail::buildSingleSurfaceCollisionTileShape(
-                                  patch.tiles[static_cast<std::size_t>(south)][static_cast<std::size_t>(east)]));
+                              JPH::Quat::sIdentity(), tileShape.value());
         }
     }
     const auto shape = settings.Create(allocator);
     if (shape.HasError()) {
-        throw std::runtime_error(shape.GetError().c_str());
+        return std::unexpected(std::string(shape.GetError()));
     }
     return shape.Get();
+}
+
+JPH::RefConst<JPH::Shape> buildSurfaceCollisionPatch(const SurfaceCollisionPatch& patch,
+                                                     JPH::TempAllocator& allocator) {
+    return unwrapCollisionShapeOrThrow(tryBuildSurfaceCollisionPatch(patch, allocator));
 }
 
 } // namespace derivean::engine::surfaceExplorer

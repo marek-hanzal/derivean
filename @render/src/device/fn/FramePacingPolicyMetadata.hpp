@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/CompilerAssumptions.hpp"
 #include "device/schema/FramePacingPolicy.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -19,7 +20,7 @@ namespace derivean::render::device {
     case FramePacingPolicy::QuietLaptop:
         return "quietLaptop";
     }
-    return "adaptive";
+    engine::branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] constexpr std::string_view framePacingPolicyDisplayLabel(FramePacingPolicy policy) noexcept {
@@ -33,7 +34,7 @@ namespace derivean::render::device {
     case FramePacingPolicy::QuietLaptop:
         return "Quiet";
     }
-    return "VRR Auto";
+    engine::branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] constexpr std::optional<FramePacingPolicy> parseFramePacingPolicy(std::string_view identifier) noexcept {
@@ -61,7 +62,7 @@ namespace derivean::render::device {
     case QuietLaptopModeSetting::Disabled:
         return "off";
     }
-    return "auto";
+    engine::branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] constexpr std::string_view quietLaptopModeSettingDisplayLabel(QuietLaptopModeSetting setting) noexcept {
@@ -73,7 +74,7 @@ namespace derivean::render::device {
     case QuietLaptopModeSetting::Disabled:
         return "Off";
     }
-    return "Auto";
+    engine::branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] constexpr std::optional<QuietLaptopModeSetting> parseQuietLaptopModeSetting(
@@ -105,7 +106,7 @@ namespace derivean::render::device {
     case QuietThrottleState::MinimizedSuspended:
         return "minimized";
     }
-    return "active";
+    engine::branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] constexpr std::string_view swapchainPresentModeIdentifier(SDL_GPUPresentMode presentMode) noexcept {

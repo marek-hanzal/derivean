@@ -1,11 +1,11 @@
 #pragma once
 
 #include "planet-run/schema/Snapshot.hpp"
+#include "surface-flow-patch/fn/InterpolateAuthoritativeFlowColumn.hpp"
 #include "surface-flow-patch/schema/AuthoritativeFlowColumnData.hpp"
 #include "surface-flow-patch/schema/LocalSurfaceFlowPatch.hpp"
 
 #include <cstdint>
-#include <map>
 #include <stop_token>
 
 namespace derivean::core {
@@ -22,8 +22,7 @@ namespace derivean::engine::surfaceFlowPatch {
 // neighborhood snapshot window around patch, reusing columnCache and sharedElevationSampler when provided and
 // dispatching disjoint row strips deterministically across workQueue when non-null.
 bool populateNeighborhoodBaseOverlay(
-    LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
-    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache,
+    LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot, AuthoritativeFlowColumnCache& columnCache,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler = nullptr,
     core::WorkQueue* workQueue = nullptr, std::stop_token cancellation = {});
 

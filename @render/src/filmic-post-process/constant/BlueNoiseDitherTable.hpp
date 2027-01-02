@@ -130,8 +130,8 @@ inline constexpr std::array<std::uint32_t, 1024U> blueNoiseDitherPackedWords = {
 
 static_assert(blueNoiseDitherPackedWords.size() * 4U == blueNoiseDitherDimension * blueNoiseDitherDimension);
 
-[[nodiscard]] inline std::array<std::uint8_t, blueNoiseDitherDimension * blueNoiseDitherDimension *
-                                                  blueNoiseDitherTextureBytesPerTexel>
+[[nodiscard]] consteval std::array<std::uint8_t, blueNoiseDitherDimension * blueNoiseDitherDimension *
+                                                     blueNoiseDitherTextureBytesPerTexel>
 buildBlueNoiseDitherRgba8Pixels() noexcept {
     std::array<std::uint8_t, blueNoiseDitherDimension * blueNoiseDitherDimension * blueNoiseDitherTextureBytesPerTexel>
         pixels{};
@@ -148,5 +148,31 @@ buildBlueNoiseDitherRgba8Pixels() noexcept {
     }
     return pixels;
 }
+
+// Compile-time unpacked 64x64 RGBA8 blue-noise texture in .rodata (0 ms startup, 0 stack copy on GPU upload).
+inline constexpr std::array<std::uint8_t,
+                            blueNoiseDitherDimension * blueNoiseDitherDimension * blueNoiseDitherTextureBytesPerTexel>
+    blueNoiseDitherRgba8Pixels = buildBlueNoiseDitherRgba8Pixels();
+
+static_assert([]() consteval {
+    std::array<std::uint16_t, 256U> rankHistogram{};
+    constexpr std::size_t texelCount = blueNoiseDitherDimension * blueNoiseDitherDimension;
+    for (std::size_t texelIndex = 0U; texelIndex < texelCount; ++texelIndex) {
+        const std::size_t pixelOffset = texelIndex * blueNoiseDitherTextureBytesPerTexel;
+        const std::uint8_t sampleByte = blueNoiseDitherRgba8Pixels[pixelOffset];
+        if (blueNoiseDitherRgba8Pixels[pixelOffset + 1U] != sampleByte ||
+            blueNoiseDitherRgba8Pixels[pixelOffset + 2U] != sampleByte ||
+            blueNoiseDitherRgba8Pixels[pixelOffset + 3U] != 255U) {
+            return false;
+        }
+        ++rankHistogram[sampleByte];
+    }
+    for (const std::uint16_t count : rankHistogram) {
+        if (count != 16U) {
+            return false;
+        }
+    }
+    return true;
+}());
 
 } // namespace derivean::render::filmicPostProcess

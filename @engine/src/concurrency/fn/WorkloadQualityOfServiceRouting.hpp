@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/CompilerAssumptions.hpp"
 #include "concurrency/schema/WorkloadQualityOfServiceClass.hpp"
 #include "threading/fn/ApplyThreadQualityOfService.hpp"
 #include "threading/schema/ThreadQualityOfService.hpp"
@@ -24,7 +25,7 @@ namespace derivean::engine::concurrency {
     case WorkloadQualityOfServiceClass::BackgroundDeltaAutosave:
         return core::threading::ThreadQualityOfService::EfficiencyCore;
     }
-    return core::threading::ThreadQualityOfService::Utility;
+    branchlessMath::markUnreachable();
 }
 
 inline void applyWorkloadQualityOfService(WorkloadQualityOfServiceClass workloadClass) noexcept {

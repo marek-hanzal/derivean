@@ -10,10 +10,10 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <flat_set>
 #include <map>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -79,7 +79,7 @@ class PlanetDeltaAutosaveService final {
     std::uint64_t lastSavedGeneration_ = 0U;
 
     std::map<SurfaceChunkKey, DirtySurfaceChunkDelta> chunkDeltas_{};
-    std::set<SurfaceChunkKey> dirtyChunkKeys_{};
+    std::flat_set<SurfaceChunkKey> dirtyChunkKeys_{};
     std::optional<PlayerSessionState> latestPlayerSession_{};
     bool playerSessionDirty_ = false;
 

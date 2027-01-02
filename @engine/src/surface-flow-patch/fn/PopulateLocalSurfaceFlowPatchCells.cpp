@@ -21,9 +21,8 @@ namespace derivean::engine::surfaceFlowPatch {
 bool populateInitialLocalSurfaceFlowPatchCells(
     LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation,
-    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache, bool isCanonicalWorldTile,
-    double tileStrideMeters, double halfExtentMeters, bool allowDryScaffoldInitialization,
-    std::stop_token cancellation) {
+    AuthoritativeFlowColumnCache& columnCache, bool isCanonicalWorldTile, double tileStrideMeters,
+    double halfExtentMeters, bool allowDryScaffoldInitialization, std::stop_token cancellation) {
     const std::uint32_t side = patch.gridSideCells;
     const std::size_t cellCount = static_cast<std::size_t>(side) * static_cast<std::size_t>(side);
     const double spacing = patch.cellSpacingMeters;

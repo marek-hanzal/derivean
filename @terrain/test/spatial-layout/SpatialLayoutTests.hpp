@@ -4,6 +4,7 @@ namespace derivean::terrain::test {
 
 [[nodiscard]] bool checkSpatialLayout2DBijection();
 [[nodiscard]] bool checkSpatialLayout3DBijection();
+[[nodiscard]] bool checkSpatialMdspanAndConstevalTables();
 [[nodiscard]] bool checkClipmapGridBitParity();
 [[nodiscard]] bool checkBrickPoolAndMesoGridBitParity();
 [[nodiscard]] bool runClipmapSpatialBenchmarks();

@@ -35,7 +35,7 @@ double computeBrittleFissureFloorAreaSquareMeters(double momentMagnitude) noexce
 }
 
 ConservedFissureMeltTransaction withdrawSubsurfaceMeltFromDonorLedger(
-    std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
+    std::flat_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
     const AuthoritativeMeltAvailabilitySample& meltAvailability, double fissureFloorAreaSquareMeters) {
     ConservedFissureMeltTransaction transaction{};
     if (!meltAvailability.hasAuthoritativeShallowMelt ||
@@ -117,7 +117,7 @@ ConservedFissureMeltTransaction withdrawSubsurfaceMeltFromDonorLedger(
     return transaction;
 }
 
-void rollbackSubsurfaceMeltToDonorLedger(std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
+void rollbackSubsurfaceMeltToDonorLedger(std::flat_map<std::uint32_t, SubsurfaceMeltDonorReservoir>& donorLedger,
                                          const ConservedFissureMeltTransaction& transaction) {
     if (!transaction.authorized || !(transaction.withdrawnVolumeCubicMeters > 0.0) ||
         !(transaction.withdrawnMassKilograms > 0.0)) {

@@ -1,5 +1,6 @@
 #include "surface-explorer/fn/SurfaceSupport.hpp"
 
+#include "branchless-math/fn/CompileTimeMathematics.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/fn/InternalSurfaceSupportHelpers.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
@@ -13,26 +14,25 @@
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <limits>
-#include <numbers>
 
 namespace derivean::engine::surfaceExplorer {
 namespace {
 
 constexpr int maximumFootprintCornersPerSide = 2 * detail::surfaceFootprintExtentCells + 3;
-constexpr int footprintPerimeterSampleCount = 64;
+constexpr std::size_t footprintPerimeterSampleCount = 64U;
 
-[[nodiscard]] const std::array<glm::dvec2, footprintPerimeterSampleCount>& readUnitCirclePerimeterOffsets() noexcept {
-    static const std::array<glm::dvec2, footprintPerimeterSampleCount> offsets = []() noexcept {
-        std::array<glm::dvec2, footprintPerimeterSampleCount> table{};
-        for (int sampleIndex = 0; sampleIndex < footprintPerimeterSampleCount; ++sampleIndex) {
-            const double angleRadians = (2.0 * std::numbers::pi * static_cast<double>(sampleIndex)) /
-                                        static_cast<double>(footprintPerimeterSampleCount);
-            table[static_cast<std::size_t>(sampleIndex)] = {std::cos(angleRadians), std::sin(angleRadians)};
-        }
-        return table;
-    }();
+[[nodiscard]] consteval std::array<glm::dvec2, footprintPerimeterSampleCount>
+generateUnitCirclePerimeterOffsets() noexcept {
+    const auto phasors = engine::branchlessMath::generateUnitCirclePhasorTable<footprintPerimeterSampleCount>();
+    std::array<glm::dvec2, footprintPerimeterSampleCount> offsets{};
+    for (std::size_t sampleIndex = 0U; sampleIndex < footprintPerimeterSampleCount; ++sampleIndex) {
+        offsets[sampleIndex] = glm::dvec2{phasors[sampleIndex].cosineValue, phasors[sampleIndex].sineValue};
+    }
     return offsets;
 }
+
+inline constexpr std::array<glm::dvec2, footprintPerimeterSampleCount> unitCirclePerimeterOffsets =
+    generateUnitCirclePerimeterOffsets();
 
 struct FootprintCornerGrid {
     int minimumCornerEast = 0;
@@ -115,7 +115,7 @@ void visitFootprintSamplePoints(const FootprintCornerGrid& grid, glm::dvec2 cent
             }
         }
     }
-    for (const glm::dvec2& unitOffset : readUnitCirclePerimeterOffsets()) {
+    for (const glm::dvec2& unitOffset : unitCirclePerimeterOffsets) {
         visit(centerMeters + reachMeters * unitOffset);
     }
 }

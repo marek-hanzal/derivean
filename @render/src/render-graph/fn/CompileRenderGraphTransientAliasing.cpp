@@ -1,4 +1,4 @@
-// Cohesive FrameGraph transient aliasing compiler (335 lines): computes closed intra-frame pass lifetimes
+// Cohesive FrameGraph transient aliasing compiler (334 lines): computes closed intra-frame pass lifetimes
 // [firstPassIndex, lastPassIndex], performs deterministic descending-footprint greedy interval coloring for textures
 // and linear GPU buffers, marks physical-slot ownership-transfer barriers, and validates strictly zero overlaps.
 // Reference: O'Donnell (GDC 2017, FrameGraph: Extensible Rendering Architecture in Frostbite; docs/credits.md).
@@ -11,7 +11,8 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
+#include <flat_map>
+#include <span>
 #include <vector>
 
 namespace derivean::render::renderGraph {
@@ -31,7 +32,7 @@ struct ActiveBufferCandidate {
     std::size_t bindingIndex = 0U;
 };
 
-[[nodiscard]] bool slotHasAnyLifetimeOverlap(const std::vector<TransientResourceLifetime>& occupiedLifetimes,
+[[nodiscard]] bool slotHasAnyLifetimeOverlap(std::span<const TransientResourceLifetime> occupiedLifetimes,
                                              const TransientResourceLifetime& candidateLifetime) noexcept {
     for (const TransientResourceLifetime& occupied : occupiedLifetimes) {
         if (occupied.overlaps(candidateLifetime)) {
@@ -128,10 +129,8 @@ RenderGraphCompilationResult compileRenderGraphTransientAliasing(
     RenderGraphCompilationResult result{};
     result.aliasingEnabled = definition.enableAliasing;
 
-    std::unordered_map<std::uint32_t, TransientResourceLifetime> textureLifetimes;
-    textureLifetimes.reserve(definition.textures.size());
-    std::unordered_map<std::uint32_t, TransientResourceLifetime> bufferLifetimes;
-    bufferLifetimes.reserve(definition.buffers.size());
+    std::flat_map<std::uint32_t, TransientResourceLifetime> textureLifetimes;
+    std::flat_map<std::uint32_t, TransientResourceLifetime> bufferLifetimes;
 
     for (const RenderGraphPassNode& passNode : definition.passes) {
         for (const std::uint32_t textureIdentifier : passNode.readTextureIdentifiers) {

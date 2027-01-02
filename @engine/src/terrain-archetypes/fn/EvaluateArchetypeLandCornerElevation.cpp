@@ -1,5 +1,6 @@
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
 
+#include "branchless-math/fn/CompilerAssumptions.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/constant/RegionalArchetypeCompositionTable.hpp"
 #include "terrain-archetypes/fn/InternalArchetypeMath.hpp"
@@ -153,7 +154,7 @@ void storeCachedPointSample(ArchetypeCachedPointSample* cachedPointOut, Archetyp
         return point.reliefMeters;
     }
     }
-    return 0.0;
+    branchlessMath::markUnreachable();
 }
 
 } // namespace

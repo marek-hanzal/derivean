@@ -128,7 +128,7 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
             primaryPatch.localElapsedSeconds = (*referenceWetTile)->localElapsedSeconds;
             primaryPatch.lastSimulationClock = (*referenceWetTile)->lastSimulationClock;
             if (primaryPatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {
-                std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+                AuthoritativeFlowColumnCache columnCache;
                 static_cast<void>(populateNeighborhoodBaseOverlay(primaryPatch, planetSnapshot, columnCache, nullptr,
                                                                   workQueue, cancellation));
                 if (cancellation.stop_requested()) {
@@ -182,7 +182,7 @@ std::expected<PreparedSurfaceFlowDomain, std::string> buildAndCatchUpSurfaceFlow
         if (!reachableOverlayTargets.empty()) {
             const auto sharedElevationSampler =
                 surfaceExplorer::UnifiedAuthoritativeElevationSampler::create(planetSnapshot);
-            std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+            AuthoritativeFlowColumnCache columnCache;
             for (LocalSurfaceFlowPatch* targetPatch : reachableOverlayTargets) {
                 if (cancellation.stop_requested()) {
                     return std::unexpected("Surface-flow domain catch-up cancelled");

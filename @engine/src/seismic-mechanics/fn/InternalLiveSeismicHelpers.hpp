@@ -6,17 +6,17 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <flat_map>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::engine::seismicMechanics::detail {
 
 struct SeismicHistoryBatchContext {
-    std::unordered_map<std::uint64_t, std::size_t> waveBatchIndexByEventIdentifier;
+    std::flat_map<std::uint64_t, std::size_t> waveBatchIndexByEventIdentifier;
     std::uint32_t eventSequence = 0U;
     bool failed = false;
     std::string errorMessage{};
@@ -27,7 +27,7 @@ struct SeismicStepRollbackSnapshot {
     std::vector<SeismicWaveEvent> activeWaves;
     std::vector<ballisticVoxels::ActiveBallisticVoxel> rockfallBoulders;
     std::vector<ActiveVolumetricPlumeTrack> activePlumes;
-    std::unordered_map<std::uint32_t, SubsurfaceMeltDonorReservoir> subsurfaceMeltDonors;
+    SubsurfaceMeltDonorLedger subsurfaceMeltDonors;
     SeismicGroundMotionSample latestObserverGroundMotion{};
     double latestStrongestMagnitude = 0.0;
     std::uint64_t visualRevision = 0U;

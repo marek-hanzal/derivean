@@ -52,7 +52,7 @@ bool verifySurfaceFlowCancellationAndMesoscaleFilterContract() {
     LocalSurfaceFlowPatch cancelledPatch{};
     cancelledPatch.tileKey = tileKey;
     initializeLocalSurfaceFlowPatch(cancelledPatch, **wetSnapshot, tileCenter, baseClock, nullptr, 0U, false, false);
-    std::map<std::uint32_t, AuthoritativeFlowColumnData> cancelledColumns;
+    AuthoritativeFlowColumnCache cancelledColumns;
     if (populateNeighborhoodBaseOverlay(cancelledPatch, **wetSnapshot, cancelledColumns, nullptr, &workerQueue,
                                         cancelledSource.get_token()) ||
         !cancelledPatch.neighborhoodBaseOverlay.surfaceElevationMeters.empty()) {

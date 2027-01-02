@@ -1,7 +1,9 @@
 #pragma once
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <flat_map>
 
 namespace derivean::render::world {
 
@@ -20,6 +22,12 @@ struct GlobeTileKey {
            (static_cast<std::uint64_t>(key.levelOfDetail) << 32U) | (static_cast<std::uint64_t>(key.tileRow) << 16U) |
            static_cast<std::uint64_t>(key.tileColumn);
 }
+
+[[nodiscard]] constexpr std::strong_ordering operator<=>(const GlobeTileKey& left, const GlobeTileKey& right) noexcept {
+    return packGlobeTileKeyBits(left) <=> packGlobeTileKeyBits(right);
+}
+
+using GlobeTileResidentSliceMap = std::flat_map<GlobeTileKey, std::uint32_t>;
 
 [[nodiscard]] constexpr GlobeTileKey makeParentGlobeTileKey(const GlobeTileKey& key) noexcept {
     if (key.levelOfDetail == 0U) {

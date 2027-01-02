@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/CompilerAssumptions.hpp"
 #include "surface-relief/fn/BuildDiagnosticSurfaceMapLayers.hpp"
 #include "surface-relief/fn/ClimateLithologyDiagnosticPalettes.hpp"
 
@@ -174,7 +175,7 @@ inline constexpr std::array<glm::vec3, 5U> seaIcePaletteStops{{
     case ScalarDiagnosticPalette::BiogenicCarbonate:
         return biogenicCarbonatePaletteStops;
     }
-    return thermalPaletteStops;
+    branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] inline glm::vec3 sampleColorStops(std::span<const glm::vec3> stops, double fraction) noexcept {

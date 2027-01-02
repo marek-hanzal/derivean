@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace derivean::render::world {
@@ -32,7 +31,7 @@ struct ResidentGlobeTileMetadata {
 
 [[nodiscard]] inline bool selectAvailableGlobeTileAtlasSlice(
     const GlobeTileKey& key, const std::array<GlobeTileAtlasSliceSlot, globeTileAtlasSliceCapacity>& sliceSlots,
-    const std::unordered_map<GlobeTileKey, std::uint32_t, GlobeTileKeyHash>& residentSliceByKey,
+    const GlobeTileResidentSliceMap& residentSliceByKey,
     const std::array<bool, globeTileAtlasSliceCapacity>& reservedInBatch, std::uint64_t currentFrame,
     std::uint32_t& sliceIndexOut) noexcept {
     if (key.levelOfDetail == 0U && key.cubeFaceIndex < globeTileCubeFaceCount) {

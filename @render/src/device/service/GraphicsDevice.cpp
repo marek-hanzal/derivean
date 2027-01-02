@@ -254,7 +254,7 @@ void GraphicsDevice::shutdown() noexcept {
     unifiedMemoryUploadRing_.shutdown();
     {
         const std::scoped_lock lock(pipelineCacheMutex_);
-        for (const auto& [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {
+        for (const auto [cacheKey, graphicsPipeline] : graphicsPipelineCache_) {
             static_cast<void>(cacheKey);
             if (graphicsPipeline != nullptr) {
                 SDL_ReleaseGPUGraphicsPipeline(gpuDevice_, graphicsPipeline);
@@ -262,7 +262,7 @@ void GraphicsDevice::shutdown() noexcept {
         }
         graphicsPipelineCache_.clear();
         inFlightGraphicsPipelineKeys_.clear();
-        for (const auto& [cacheKey, computePipeline] : computePipelineCache_) {
+        for (const auto [cacheKey, computePipeline] : computePipelineCache_) {
             static_cast<void>(cacheKey);
             if (computePipeline != nullptr) {
                 SDL_ReleaseGPUComputePipeline(gpuDevice_, computePipeline);

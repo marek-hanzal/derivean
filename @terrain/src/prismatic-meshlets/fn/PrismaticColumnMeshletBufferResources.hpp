@@ -122,10 +122,11 @@ inline void releasePrismaticColumnBufferResources(SDL_GPUDevice* device,
 [[nodiscard]] inline bool uploadStaticPrismaticColumnIndexTable(
     SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer,
     const PrismaticColumnMeshletBufferResources& resources) noexcept {
-    const auto indexTable = buildStaticPrismaticColumnIndexTable();
-    const auto byteCount = static_cast<std::uint32_t>(indexTable.size() * sizeof(std::uint16_t));
+    constexpr auto byteCount =
+        static_cast<std::uint32_t>(staticPrismaticColumnIndexTable.size() * sizeof(std::uint16_t));
     return uploadBytesToPrismaticColumnBuffer(device, commandBuffer, resources.staticIndexTransferBuffer,
-                                              resources.staticIndexBuffer, indexTable.data(), byteCount, false);
+                                              resources.staticIndexBuffer, staticPrismaticColumnIndexTable.data(),
+                                              byteCount, false);
 }
 
 [[nodiscard]] inline bool resetPrismaticColumnIndirectDrawCommand(

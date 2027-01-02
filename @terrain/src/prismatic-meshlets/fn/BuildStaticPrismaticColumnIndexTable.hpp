@@ -10,7 +10,7 @@ namespace derivean::terrain::prismaticMeshlets {
 // Builds the single shared 1,152-index (2,304-byte) uint16 local index buffer for one watertight chamfered 5-7-sided
 // prismatic cooling column: 16 CCW top cap triangles + 11x16x2 CCW beveled wall & V-notch cross-fracture triangles +
 // 8x2 CCW watertight recessed dark joint-floor quads. Shared across production @render and @catalog!
-[[nodiscard]] inline std::array<std::uint16_t, prismaticColumnTotalIndexCount>
+[[nodiscard]] consteval std::array<std::uint16_t, prismaticColumnTotalIndexCount>
 buildStaticPrismaticColumnIndexTable() noexcept {
     std::array<std::uint16_t, prismaticColumnTotalIndexCount> indices{};
     std::uint32_t cursor = 0U;
@@ -57,5 +57,18 @@ buildStaticPrismaticColumnIndexTable() noexcept {
 
     return indices;
 }
+
+// Compile-time precomputed 2,304-byte .rodata index buffer (0 ms startup, 0 stack/heap allocation).
+inline constexpr std::array<std::uint16_t, prismaticColumnTotalIndexCount> staticPrismaticColumnIndexTable =
+    buildStaticPrismaticColumnIndexTable();
+
+static_assert([]() consteval {
+    for (const std::uint16_t vertexIndex : staticPrismaticColumnIndexTable) {
+        if (vertexIndex >= prismaticColumnTotalVertexCount) {
+            return false;
+        }
+    }
+    return staticPrismaticColumnIndexTable.size() == prismaticColumnTotalIndexCount;
+}());
 
 } // namespace derivean::terrain::prismaticMeshlets

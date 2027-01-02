@@ -10,10 +10,12 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <flat_map>
 #include <glm/vec3.hpp>
-#include <map>
 
 namespace derivean::engine::surfaceFlowPatch {
+
+using AuthoritativeFlowColumnCache = std::flat_map<std::uint32_t, AuthoritativeFlowColumnData>;
 
 struct InitialMobileLayerSample {
     double temperatureKelvin = 1.0;
@@ -30,7 +32,7 @@ struct InitialMobileLayerSample {
 // Resolves and barycentrically interpolates the authoritative Voronoi columns enclosing unitDirection.
 [[nodiscard]] AuthoritativeFlowColumnData sampleAuthoritativeFlowColumnAtDirection(
     const planetRun::Snapshot& planetSnapshot, glm::dvec3 unitDirection, std::uint32_t& triangleHintInOut,
-    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache);
+    AuthoritativeFlowColumnCache& columnCache);
 
 // Evaluates initial temperature, liquid mass fraction, and hydrostatic mobile layer depth from column data.
 [[nodiscard]] InitialMobileLayerSample evaluateInitialMobileLayerSample(

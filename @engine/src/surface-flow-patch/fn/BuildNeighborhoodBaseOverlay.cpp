@@ -21,8 +21,8 @@ constexpr std::uint32_t baseOverlayParallelRowsPerStrip = 8U;
 [[nodiscard]] bool populateNeighborhoodBaseOverlayRowRange(
     const LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler& authoritativeElevation,
-    std::map<std::uint32_t, AuthoritativeFlowColumnData>& localColumnCache, std::uint32_t snapshotSide, double spacing,
-    double halfExtent, std::uint32_t beginRow, std::uint32_t endRow, LocalSurfaceFlowBaseOverlayCache& overlayOut,
+    AuthoritativeFlowColumnCache& localColumnCache, std::uint32_t snapshotSide, double spacing, double halfExtent,
+    std::uint32_t beginRow, std::uint32_t endRow, LocalSurfaceFlowBaseOverlayCache& overlayOut,
     const std::stop_token& cancellation) {
     std::uint32_t hint = std::numeric_limits<std::uint32_t>::max();
     std::uint32_t authoritativeElevationHint = std::numeric_limits<std::uint32_t>::max();
@@ -80,8 +80,7 @@ constexpr std::uint32_t baseOverlayParallelRowsPerStrip = 8U;
 } // namespace
 
 bool populateNeighborhoodBaseOverlay(
-    LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot,
-    std::map<std::uint32_t, AuthoritativeFlowColumnData>& columnCache,
+    LocalSurfaceFlowPatch& patch, const planetRun::Snapshot& planetSnapshot, AuthoritativeFlowColumnCache& columnCache,
     const surfaceExplorer::UnifiedAuthoritativeElevationSampler* sharedElevationSampler, core::WorkQueue* workQueue,
     std::stop_token cancellation) {
     if (cancellation.stop_requested()) {
@@ -131,7 +130,7 @@ bool populateNeighborhoodBaseOverlay(
         }
         const std::uint32_t beginRow = static_cast<std::uint32_t>(stripIndex * baseOverlayParallelRowsPerStrip);
         const std::uint32_t endRow = std::min(snapshotSide, beginRow + baseOverlayParallelRowsPerStrip);
-        std::map<std::uint32_t, AuthoritativeFlowColumnData> localColumnCache = columnCache;
+        AuthoritativeFlowColumnCache localColumnCache = columnCache;
         stripSucceeded[stripIndex] = populateNeighborhoodBaseOverlayRowRange(
                                          patch, planetSnapshot, authoritativeElevation, localColumnCache, snapshotSide,
                                          spacing, halfExtent, beginRow, endRow, overlay, cancellation)

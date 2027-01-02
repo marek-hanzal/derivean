@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/CompilerAssumptions.hpp"
 #include "spatial-layout/fn/CompactMorton3D.hpp"
 #include "spatial-layout/fn/MortonCode2D.hpp"
 #include "spatial-layout/fn/MortonCode3D.hpp"
@@ -47,18 +48,38 @@ inline void writeMortonGrid2D(MortonGrid2D<ElementType>& grid, std::uint32_t coo
     grid.cells[encodeMorton2D(coordinateX, coordinateY)] = value;
 }
 
-template <typename ElementType>
-inline void swizzleRowMajorToMorton2D(std::span<const ElementType> rowMajorSource,
-                                      std::span<ElementType> mortonDestination, std::uint32_t sideDimension) noexcept {
+namespace detail {
+
+template <bool ToMorton, typename ElementType>
+inline void copyRowMajorAndMorton2D(std::span<const ElementType> source, std::span<ElementType> destination,
+                                    std::uint32_t sideDimension) noexcept {
+    if (sideDimension == 0U || !std::has_single_bit(sideDimension)) {
+        return;
+    }
+    engine::branchlessMath::assumePowerOfTwoUint32(sideDimension);
     for (std::uint32_t rowIndex = 0U; rowIndex < sideDimension; ++rowIndex) {
         const std::uint32_t mortonRowBits = encodeMorton2DShiftedY(rowIndex);
         const std::size_t rowBaseOffset = static_cast<std::size_t>(rowIndex) * static_cast<std::size_t>(sideDimension);
         std::uint32_t mortonColumnBits = 0U;
         for (std::uint32_t columnIndex = 0U; columnIndex < sideDimension; ++columnIndex) {
-            mortonDestination[mortonRowBits | mortonColumnBits] = rowMajorSource[rowBaseOffset + columnIndex];
+            const std::size_t linearIndex = rowBaseOffset + columnIndex;
+            const std::uint32_t mortonIndex = mortonRowBits | mortonColumnBits;
+            if constexpr (ToMorton) {
+                destination[mortonIndex] = source[linearIndex];
+            } else {
+                destination[linearIndex] = source[mortonIndex];
+            }
             mortonColumnBits = incrementDilatedAxis2D(mortonColumnBits, morton2DCoordinateXMask);
         }
     }
+}
+
+} // namespace detail
+
+template <typename ElementType>
+inline void swizzleRowMajorToMorton2D(std::span<const ElementType> rowMajorSource,
+                                      std::span<ElementType> mortonDestination, std::uint32_t sideDimension) noexcept {
+    detail::copyRowMajorAndMorton2D<true>(rowMajorSource, mortonDestination, sideDimension);
 }
 
 template <typename ElementType, std::uint32_t sideDimension>
@@ -108,15 +129,7 @@ template <typename ElementType>
 inline void unswizzleMorton2DToRowMajor(std::span<const ElementType> mortonSource,
                                         std::span<ElementType> rowMajorDestination,
                                         std::uint32_t sideDimension) noexcept {
-    for (std::uint32_t rowIndex = 0U; rowIndex < sideDimension; ++rowIndex) {
-        const std::uint32_t mortonRowBits = encodeMorton2DShiftedY(rowIndex);
-        const std::size_t rowBaseOffset = static_cast<std::size_t>(rowIndex) * static_cast<std::size_t>(sideDimension);
-        std::uint32_t mortonColumnBits = 0U;
-        for (std::uint32_t columnIndex = 0U; columnIndex < sideDimension; ++columnIndex) {
-            rowMajorDestination[rowBaseOffset + columnIndex] = mortonSource[mortonRowBits | mortonColumnBits];
-            mortonColumnBits = incrementDilatedAxis2D(mortonColumnBits, morton2DCoordinateXMask);
-        }
-    }
+    detail::copyRowMajorAndMorton2D<false>(mortonSource, rowMajorDestination, sideDimension);
 }
 
 template <typename ElementType>

@@ -20,7 +20,6 @@
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
-#include <map>
 #include <utility>
 #include <vector>
 
@@ -95,7 +94,7 @@ void initializeLocalSurfaceFlowPatch(
         return;
     }
 
-    std::map<std::uint32_t, AuthoritativeFlowColumnData> columnCache;
+    AuthoritativeFlowColumnCache columnCache;
     bool anyOverlappingLiquid = false;
     for (const std::uint32_t columnIndex : overlappingColumns) {
         auto iterator = columnCache.find(columnIndex);

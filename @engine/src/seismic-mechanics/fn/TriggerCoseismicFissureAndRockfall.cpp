@@ -10,19 +10,18 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <flat_map>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
 #include <limits>
-#include <map>
-#include <unordered_map>
 #include <utility>
 
 namespace derivean::engine::seismicMechanics {
 namespace {
 
 void recordCarvedBoulderFootprint(PersistentRockfallCarveEdit& carve,
-                                  std::map<std::uint64_t, double>& carvedCellHeights, std::int32_t detachCellX,
+                                  std::flat_map<std::uint64_t, double>& carvedCellHeights, std::int32_t detachCellX,
                                   std::int32_t detachCellY, std::uint8_t spanCells, float voxelEdgeMeters) {
     for (int offsetY = 0; offsetY < static_cast<int>(spanCells); ++offsetY) {
         for (int offsetX = 0; offsetX < static_cast<int>(spanCells); ++offsetX) {
@@ -105,8 +104,8 @@ CoseismicRockfallSpawnResult triggerCoseismicNewmarkRockfall(
         .maximumCellY = std::numeric_limits<std::int32_t>::lowest(),
     };
 
-    std::map<std::uint64_t, double> carvedCellHeights;
-    std::unordered_map<std::uint64_t, double> scheduledTalusAdded;
+    std::flat_map<std::uint64_t, double> carvedCellHeights;
+    std::flat_map<std::uint64_t, double> scheduledTalusAdded;
     std::uint64_t hashState =
         simulation::crustalImpacts::advanceDeterministicImpactHash(planetSeed ^ eventIdentifier ^ 0x40C6FA11ULL);
     const std::size_t boulderCount =

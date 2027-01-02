@@ -1,6 +1,7 @@
 #pragma once
 
 #include "branchless-math/fn/BranchlessSelection.hpp"
+#include "branchless-math/fn/CompilerAssumptions.hpp"
 #include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
 #include "spatial-layout/fn/MortonCode2D.hpp"
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -24,6 +26,11 @@ inline void refineColumnContextRingSlopes(
     std::int32_t targetOriginZ, std::span<const std::array<std::uint64_t, 2U>> solidDirtyRowColumnMasks,
     std::span<std::array<std::uint64_t, 2U>> uploadDirtyRowColumnMasksInOut) noexcept {
     const std::uint32_t side = ring.gridSide;
+    if (side < spatialLayout::tiledGrid2DTileDimension || !std::has_single_bit(side)) {
+        return;
+    }
+    engine::branchlessMath::assumePowerOfTwoUint32(side);
+    engine::branchlessMath::assumeCondition(side >= spatialLayout::tiledGrid2DTileDimension);
     const std::uint32_t mask = side - 1U;
     const std::uint32_t tileMask = (side >> spatialLayout::tiledGrid2DTileDimensionShift) - 1U;
     const std::uint32_t ringTileOffset = ring.bufferBaseCellOffset >> spatialLayout::tiledGrid2DCellsPerTileShift;

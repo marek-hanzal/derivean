@@ -3,7 +3,9 @@
 #include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
 #include <glm/vec2.hpp>
@@ -19,8 +21,9 @@ struct TemporalSubpixelJitterSample {
 };
 
 // Radical inverse in integer base for low-discrepancy Halton (2, 3) sub-pixel sampling (Halton 1960; docs/credits.md).
-[[nodiscard]] inline float evaluateHaltonRadicalInverse(std::uint32_t oneBasedIndex, std::uint32_t primeBase) noexcept {
-    float inverseBase = 1.0f / static_cast<float>(primeBase);
+[[nodiscard]] constexpr float evaluateHaltonRadicalInverse(std::uint32_t oneBasedIndex,
+                                                           std::uint32_t primeBase) noexcept {
+    const float inverseBase = 1.0f / static_cast<float>(primeBase);
     float fraction = inverseBase;
     float radicalValue = 0.0f;
     std::uint32_t remaining = oneBasedIndex;
@@ -32,6 +35,32 @@ struct TemporalSubpixelJitterSample {
     }
     return radicalValue;
 }
+
+[[nodiscard]] consteval std::array<glm::vec2, maximumTemporalJitterPhaseCount>
+generateHaltonSubpixelJitterPixelsTable() noexcept {
+    std::array<glm::vec2, maximumTemporalJitterPhaseCount> table{};
+    for (std::uint32_t phaseIndex = 0U; phaseIndex < maximumTemporalJitterPhaseCount; ++phaseIndex) {
+        const std::uint32_t oneBasedSampleIndex = phaseIndex + 1U;
+        table[phaseIndex] = glm::vec2{
+            evaluateHaltonRadicalInverse(oneBasedSampleIndex, 2U) - 0.5f,
+            evaluateHaltonRadicalInverse(oneBasedSampleIndex, 3U) - 0.5f,
+        };
+    }
+    return table;
+}
+
+// Compile-time precomputed Halton (2, 3) sub-pixel jitter offsets in [-0.5, 0.5] stored strictly in .rodata.
+inline constexpr std::array<glm::vec2, maximumTemporalJitterPhaseCount> haltonSubpixelJitterPixelsTable =
+    generateHaltonSubpixelJitterPixelsTable();
+
+static_assert([]() consteval {
+    for (const glm::vec2& offset : haltonSubpixelJitterPixelsTable) {
+        if (offset.x < -0.5f || offset.x > 0.5f || offset.y < -0.5f || offset.y > 0.5f) {
+            return false;
+        }
+    }
+    return haltonSubpixelJitterPixelsTable[0U].x == 0.0f;
+}());
 
 // Scales Halton cycle length inversely with renderScale^2 (8 at 100%, 14 at 75%, 16 at 60%).
 [[nodiscard]] inline std::uint32_t computeTemporalJitterPhaseCount(float renderScale) noexcept {
@@ -47,11 +76,7 @@ struct TemporalSubpixelJitterSample {
     std::uint32_t internalHeightPixels) noexcept {
     const std::uint32_t phaseCount = computeTemporalJitterPhaseCount(renderScale);
     const std::uint32_t phaseIndex = rawFrameCounter % phaseCount;
-    const std::uint32_t oneBasedSampleIndex = phaseIndex + 1U;
-    const glm::vec2 jitterPixels{
-        evaluateHaltonRadicalInverse(oneBasedSampleIndex, 2U) - 0.5f,
-        evaluateHaltonRadicalInverse(oneBasedSampleIndex, 3U) - 0.5f,
-    };
+    const glm::vec2 jitterPixels = haltonSubpixelJitterPixelsTable[phaseIndex];
     const float inverseInternalWidth =
         internalWidthPixels > 0U ? (1.0f / static_cast<float>(internalWidthPixels)) : 0.0f;
     const float inverseInternalHeight =

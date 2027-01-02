@@ -6,7 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <unordered_map>
+#include <flat_map>
 
 namespace derivean::render::renderGraph {
 
@@ -18,14 +18,12 @@ namespace derivean::render::renderGraph {
     std::uint32_t overlapViolationCount = 0U;
     bool allInvariantsValid = true;
 
-    std::unordered_map<std::uint32_t, const TransientTextureDescriptor*> texturesByIdentifier;
-    texturesByIdentifier.reserve(definition.textures.size());
+    std::flat_map<std::uint32_t, const TransientTextureDescriptor*> texturesByIdentifier;
     for (const TransientTextureDescriptor& descriptor : definition.textures) {
         texturesByIdentifier.emplace(descriptor.resourceIdentifier, &descriptor);
     }
 
-    std::unordered_map<std::uint32_t, const TransientBufferDescriptor*> buffersByIdentifier;
-    buffersByIdentifier.reserve(definition.buffers.size());
+    std::flat_map<std::uint32_t, const TransientBufferDescriptor*> buffersByIdentifier;
     for (const TransientBufferDescriptor& descriptor : definition.buffers) {
         buffersByIdentifier.emplace(descriptor.resourceIdentifier, &descriptor);
     }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "branchless-math/fn/CompilerAssumptions.hpp"
 #include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
 #include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
 
@@ -29,7 +30,7 @@ namespace derivean::render::temporalSuperResolution {
     case TemporalResolutionMode::Auto120FramesPerSecond:
         return "auto120";
     }
-    return "native";
+    engine::branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] constexpr std::string_view temporalResolutionModeLabel(TemporalResolutionMode mode) noexcept {
@@ -43,7 +44,7 @@ namespace derivean::render::temporalSuperResolution {
     case TemporalResolutionMode::Auto120FramesPerSecond:
         return "Auto 120";
     }
-    return "Native";
+    engine::branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] constexpr std::string_view temporalResolutionModeCompactTag(TemporalResolutionMode mode) noexcept {
@@ -57,7 +58,7 @@ namespace derivean::render::temporalSuperResolution {
     case TemporalResolutionMode::Auto120FramesPerSecond:
         return "Auto120";
     }
-    return "Native";
+    engine::branchlessMath::markUnreachable();
 }
 
 [[nodiscard]] constexpr std::optional<TemporalResolutionMode> parseTemporalResolutionMode(
@@ -88,7 +89,7 @@ namespace derivean::render::temporalSuperResolution {
     case TemporalResolutionMode::Auto120FramesPerSecond:
         return TemporalResolutionMode::Native;
     }
-    return TemporalResolutionMode::Auto60FramesPerSecond;
+    engine::branchlessMath::markUnreachable();
 }
 
 } // namespace derivean::render::temporalSuperResolution

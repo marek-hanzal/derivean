@@ -1,9 +1,10 @@
-// Cohesive clipmap dirty-cell evaluator (370 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
+// Cohesive clipmap dirty-cell evaluator (377 lines): evaluates dirty ring cells in parallel via core::WorkQueue,
 // interns deduplicated geological recipes/stratigraphy tables using hot/cold split scratch arrays, updates
 // margins/counters, and emits GPU upload spans.
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
 
 #include "branchless-math/fn/BranchlessBitMath.hpp"
+#include "branchless-math/fn/CompilerAssumptions.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
@@ -20,6 +21,7 @@
 #include "work-queue/service/WorkQueue.hpp"
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -64,6 +66,11 @@ void evaluateRingDirtyCells(ColumnContextClipmapState& clipmapState, std::uint32
                             std::vector<DirtyClipmapBufferSpan>& dirtySpansOut, bool& tablesChangedOut) {
     ToroidalClipmapRingState& ring = clipmapState.rings[ringIndex];
     const std::uint32_t side = ring.gridSide;
+    if (side < spatialLayout::tiledGrid2DTileDimension || !std::has_single_bit(side)) {
+        return;
+    }
+    engine::branchlessMath::assumePowerOfTwoUint32(side);
+    engine::branchlessMath::assumeCondition(side >= spatialLayout::tiledGrid2DTileDimension);
     const std::uint32_t mask = side - 1U;
     const std::int32_t deltaX = targetOriginX - ring.originCellX;
     const std::int32_t deltaZ = targetOriginZ - ring.originCellZ;
