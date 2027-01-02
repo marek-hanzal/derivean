@@ -14,9 +14,9 @@
 namespace derivean::render::world {
 
 // Evaluates physical double-limb grazing Chapman airmass, double-limb horizontal refraction bending angle in SI
-// radians, and 8-band [380, 740] nm CIE 1931 Beer-Lambert spectral transmission (Rayleigh + condensate Mie + stratospheric Chappuis
-// ozone) for sunlight refracted through a planet's terminator atmosphere into its geometric umbra
-// (Danjon 1921; Garcia Munoz & Palle 2011; docs/credits.md). Returns identically zero on airless worlds.
+// radians, and 8-band [380, 740] nm CIE 1931 Beer-Lambert spectral transmission (Rayleigh + condensate Mie +
+// stratospheric Chappuis ozone) for sunlight refracted through a planet's terminator atmosphere into its geometric
+// umbra (Danjon 1921; Garcia Munoz & Palle 2011; docs/credits.md). Returns identically zero on airless worlds.
 [[nodiscard]] inline PlanetaryUmbralRefraction computePlanetaryUmbralRefraction(
     double surfaceAtmosphericPressureScale, double atmosphericScaleHeightMeters, double planetRadiusMeters,
     const AtmosphericOpticalUniforms& suppliedOptics) noexcept {

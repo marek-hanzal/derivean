@@ -430,10 +430,10 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
             // Dense 56-bar mid-distance (~1.5-3.5 km) dark-crust aerial perspective regression probes:
             // under 3-channel (680/550/440 nm) RGB Rayleigh optics, 56-bar CO2/magma-ocean paths aliased into a
             // greenish/olive-teal band (G/R ~ 0.71 on 2405 K magma ocean dark basalt slabs and G/R ~ 1.15-1.30 on
-            // sunlit 56-bar CO2). Full-spectrum 8-band [380, 740] nm CIE 1931 Rayleigh optics must preserve warm amber/ochre hues.
-            // Pair the 2405 K magma probe with foreground incandescent magma cracks (< 400 m) so physical auto-exposure
-            // meters the authentic Year-0 magma-ocean range (~-4.3 EV) while rows 103..107 view pure chilled 285 K
-            // dark basalt slabs at 1.5-3.5 km distance.
+            // sunlit 56-bar CO2). Full-spectrum 8-band [380, 740] nm CIE 1931 Rayleigh optics must preserve warm
+            // amber/ochre hues. Pair the 2405 K magma probe with foreground incandescent magma cracks (< 400 m) so
+            // physical auto-exposure meters the authentic Year-0 magma-ocean range (~-4.3 EV) while rows 103..107 view
+            // pure chilled 285 K dark basalt slabs at 1.5-3.5 km distance.
             const auto midDistanceHorizonExplorer = makeTestSurfaceExplorer(true, 45.0, 0.0, 0.0);
             const auto darkBasaltRelief = buildSyntheticSurfaceRelief(
                 midDistanceHorizonExplorer, planetRadiusMeters, 2.0, 32U, 1U,
