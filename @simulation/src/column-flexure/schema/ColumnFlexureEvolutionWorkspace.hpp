@@ -2,6 +2,7 @@
 
 #include "column-flexure/schema/SphericalFlexureWorkspace.hpp"
 #include "column-flexure/schema/TrenchFlexuralLoadWorkspace.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -34,6 +35,40 @@ struct ColumnFlexureEvolutionWorkspace {
     std::vector<double> chunkSolidAngleSums;
     std::vector<double> chunkMinimumDeflection;
     std::vector<double> chunkMaximumDeflection;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t) noexcept {
+        scratchMemory::borrowPooledVector(phaseFieldDamage, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(elasticThicknessMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(baseFlexuralRigidityNewtonMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(flexuralRigidityNewtonMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(membraneStiffnessNewtonsPerCubicMeter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(submarineFoundationStiffnessNewtonsPerCubicMeter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(unrelaxedLoadPascals, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(airyDownwardDeflectionMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(nextRelaxedCrustalMassPerAreaKilogramsPerSquareMeter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(trenchDownwardForceNewtons, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(rightHandSideNewtons, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(downwardDeflectionMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(rawFlexuralOffsetMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellHasTrenchLoad, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(phaseFieldDamage);
+        scratchMemory::returnPooledVector(elasticThicknessMeters);
+        scratchMemory::returnPooledVector(baseFlexuralRigidityNewtonMeters);
+        scratchMemory::returnPooledVector(flexuralRigidityNewtonMeters);
+        scratchMemory::returnPooledVector(membraneStiffnessNewtonsPerCubicMeter);
+        scratchMemory::returnPooledVector(submarineFoundationStiffnessNewtonsPerCubicMeter);
+        scratchMemory::returnPooledVector(unrelaxedLoadPascals);
+        scratchMemory::returnPooledVector(airyDownwardDeflectionMeters);
+        scratchMemory::returnPooledVector(nextRelaxedCrustalMassPerAreaKilogramsPerSquareMeter);
+        scratchMemory::returnPooledVector(trenchDownwardForceNewtons);
+        scratchMemory::returnPooledVector(rightHandSideNewtons);
+        scratchMemory::returnPooledVector(downwardDeflectionMeters);
+        scratchMemory::returnPooledVector(rawFlexuralOffsetMeters);
+        scratchMemory::returnPooledVector(cellHasTrenchLoad);
+    }
 
     void resize(std::uint32_t cellCount, std::size_t chunkCount) {
         trenchLoadWorkspace.resize(cellCount);

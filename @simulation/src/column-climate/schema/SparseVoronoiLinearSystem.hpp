@@ -1,5 +1,7 @@
 #pragma once
 
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
+
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -38,6 +40,32 @@ struct SparseVoronoiSolverWorkspace {
     std::vector<double> jacobiScratch;
     std::vector<double> chunkPrimarySums;
     std::vector<double> chunkSecondarySums;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t) noexcept {
+        scratchMemory::borrowPooledVector(inverseDiagonal, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(residual, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(shadowResidual, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(searchDirection, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(preconditionedDirection, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(matrixTimesDirection, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(intermediateResidual, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(preconditionedIntermediate, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(matrixTimesIntermediate, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(jacobiScratch, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(inverseDiagonal);
+        scratchMemory::returnPooledVector(residual);
+        scratchMemory::returnPooledVector(shadowResidual);
+        scratchMemory::returnPooledVector(searchDirection);
+        scratchMemory::returnPooledVector(preconditionedDirection);
+        scratchMemory::returnPooledVector(matrixTimesDirection);
+        scratchMemory::returnPooledVector(intermediateResidual);
+        scratchMemory::returnPooledVector(preconditionedIntermediate);
+        scratchMemory::returnPooledVector(matrixTimesIntermediate);
+        scratchMemory::returnPooledVector(jacobiScratch);
+    }
 };
 
 // Convergence diagnostics returned by solveSparseVoronoiLinearSystem.

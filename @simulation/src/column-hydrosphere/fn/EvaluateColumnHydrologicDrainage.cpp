@@ -1,3 +1,5 @@
+// Cohesive steady-state planetary hydrologic drainage snapshot evaluator (265 lines): Budyko evaporative index,
+// sub-boiling evaporation, advective moisture transport, cryosphere equilibrium, and catchment drainage routing.
 #include "column-hydrosphere/fn/EvaluateColumnHydrologicDrainage.hpp"
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
@@ -14,6 +16,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -92,11 +95,21 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
     const bool hasWaterInventory =
         (totalSpatialWaterMass > 0.0) || (condensedBufferMass > 0.0) || (atmosphericVaporMass > 0.0);
 
-    std::vector<std::uint8_t> subBoilingMask(cellCount, 0U);
-    std::vector<double> potentialEvaporation(cellCount, 0.0);
-    std::vector<double> grossPrecipitation(cellCount, 0.0);
-    std::vector<double> netRunoffSurplus(cellCount, 0.0);
-    std::vector<double> aridityIndex(cellCount, 0.0);
+    scratchMemory::ScopedPooledVector<std::uint8_t> subBoilingMaskScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> potentialEvaporationScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> grossPrecipitationScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> netRunoffSurplusScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> aridityIndexScratch(cellCount);
+    auto& subBoilingMask = subBoilingMaskScratch.get();
+    auto& potentialEvaporation = potentialEvaporationScratch.get();
+    auto& grossPrecipitation = grossPrecipitationScratch.get();
+    auto& netRunoffSurplus = netRunoffSurplusScratch.get();
+    auto& aridityIndex = aridityIndexScratch.get();
+    subBoilingMask.assign(cellCount, 0U);
+    potentialEvaporation.assign(cellCount, 0.0);
+    grossPrecipitation.assign(cellCount, 0.0);
+    netRunoffSurplus.assign(cellCount, 0.0);
+    aridityIndex.assign(cellCount, 0.0);
 
     bool hasActiveHydrology = false;
     if (atmosphereActive) {
@@ -118,7 +131,9 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
         const double baseAerodynamicWindFactor =
             detail::computeEvaporationAerodynamicWindFactor(columns.atmosphere.surfacePressurePascals);
 
-        std::vector<double> wetEvaporationFlux(cellCount, 0.0);
+        scratchMemory::ScopedPooledVector<double> wetEvaporationFluxScratch(cellCount);
+        auto& wetEvaporationFlux = wetEvaporationFluxScratch.get();
+        wetEvaporationFlux.assign(cellCount, 0.0);
         world::CompensatedSum subBoilingAreaSum{};
         world::CompensatedSum wetEvaporationVolumeRateSum{};
         world::CompensatedSum potentialEvaporationWeightedSum{};
@@ -167,7 +182,9 @@ ColumnHydrologicDrainageSnapshot evaluateColumnHydrologicDrainage(
                 totalWetEvaporationVolumeRate + totalSubBoilingArea * globalVaporSupplyFlux;
             if (totalSteadyVolumeRate > 0.0) {
                 hasActiveHydrology = true;
-                std::vector<double> evaporativeMassFlux(cellCount, 0.0);
+                scratchMemory::ScopedPooledVector<double> evaporativeMassFluxScratch(cellCount);
+                auto& evaporativeMassFlux = evaporativeMassFluxScratch.get();
+                evaporativeMassFlux.assign(cellCount, 0.0);
                 for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                     if (subBoilingMask[cellIndex] != 0U) {
                         evaporativeMassFlux[cellIndex] =

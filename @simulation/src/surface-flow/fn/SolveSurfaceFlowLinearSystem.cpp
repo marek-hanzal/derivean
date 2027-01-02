@@ -81,7 +81,7 @@ std::expected<std::uint32_t, std::string> solveSurfaceFlowLinearSystem(
         return solveStiffSurfaceFlowWithAlgebraicMultigrid(
             diagonalEntriesSquareMeters, workspace.compressedRowOffsets, workspace.compressedNeighborCells,
             workspace.compressedNeighborWeights, rightHandSideCubicMeters, relativeTolerance, maximumIterations,
-            workspace.deltaDepthMeters, cancellation);
+            workspace.deltaDepthMeters, cancellation, activeWorkQueue);
     }
 
     const std::size_t chunkCount = (cellCount + parallelCellChunkSize - 1U) / parallelCellChunkSize;

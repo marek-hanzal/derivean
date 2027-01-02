@@ -12,6 +12,8 @@
 #include "column-hydrosphere/fn/EvaluateJonswapSeaStateLaws.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -66,10 +68,10 @@ void evaluatePlanetaryOceanCirculationInto(const planetColumns::PlanetColumns& c
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     planetColumns::DeterministicChunkBuffer<std::uint32_t> chunkActiveOceanCounts(cellChunkCount, 0U);
     std::uint32_t* activeCountPointer = chunkActiveOceanCounts.data();
-    thread_local std::vector<double> threadLocalWaterDepthMeters;
-    thread_local std::vector<core::Vector3Double> threadLocalSurfaceWindStressPascals;
-    auto& waterDepthMeters = threadLocalWaterDepthMeters;
-    auto& surfaceWindStressPascals = threadLocalSurfaceWindStressPascals;
+    scratchMemory::ScopedPooledVector<double> waterDepthScratch(cellCount);
+    scratchMemory::ScopedPooledVector<core::Vector3Double> surfaceWindStressScratch(cellCount);
+    auto& waterDepthMeters = waterDepthScratch.get();
+    auto& surfaceWindStressPascals = surfaceWindStressScratch.get();
     waterDepthMeters.assign(cellCount, 0.0);
     surfaceWindStressPascals.assign(cellCount, core::Vector3Double{});
 
@@ -126,7 +128,9 @@ void evaluatePlanetaryOceanCirculationInto(const planetColumns::PlanetColumns& c
     }
 
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
-    thread_local detail::CachedStommelOceanOperator threadLocalStommelOperator{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<detail::CachedStommelOceanOperator>
+        threadLocalStommelOperatorScratch{};
+    auto& threadLocalStommelOperator = threadLocalStommelOperatorScratch.get();
     detail::assembleStommelOceanSystemAndMultigrid(grid, *dualTopology, field.activeOceanMask, surfaceWindStressPascals,
                                                    planetaryRotationRateRadiansPerSecond, cellChunkSize,
                                                    activeWorkQueue, threadLocalStommelOperator);
@@ -176,7 +180,9 @@ void evaluatePlanetaryOceanCirculationInto(const planetColumns::PlanetColumns& c
 void evaluatePlanetaryOceanCirculationInto(const planetColumns::PlanetColumns& columns,
                                            PlanetaryOceanCirculationField& fieldOut, double elapsedSeconds,
                                            core::WorkQueue* workQueue, double planetaryRotationRateRadiansPerSecond) {
-    thread_local TwoDimensionalSurfaceWindField threadLocalSurfaceWindField{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<TwoDimensionalSurfaceWindField>
+        threadLocalSurfaceWindFieldScratch{};
+    auto& threadLocalSurfaceWindField = threadLocalSurfaceWindFieldScratch.get();
     evaluateTwoDimensionalSurfaceWindInto(columns, threadLocalSurfaceWindField, elapsedSeconds, workQueue, false,
                                           planetaryRotationRateRadiansPerSecond);
     evaluatePlanetaryOceanCirculationInto(columns, threadLocalSurfaceWindField, fieldOut, workQueue,

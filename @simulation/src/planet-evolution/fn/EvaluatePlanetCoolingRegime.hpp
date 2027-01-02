@@ -32,14 +32,13 @@ inline constexpr double maximumCoupledPhysicalStepSeconds = 5.0e6 * chronology::
 inline constexpr double maximumRapidAtmosphereCoupledStepSeconds = 1.0e6 * chronology::secondsPerJulianYear;
 
 // Fused parallel deterministic chunked scan replacing 5 separate serial full-planet cooling-regime passes.
-[[nodiscard]] PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(
-    const planetColumns::PlanetColumns& columns, core::WorkQueue* workQueue = nullptr) noexcept;
+[[nodiscard]] PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(const planetColumns::PlanetColumns& columns,
+                                                                            core::WorkQueue* workQueue = nullptr);
 
 [[nodiscard]] CrustCoolingTimescales estimateCrustCoolingTimescales(const planetColumns::PlanetColumns& columns,
-                                                                    core::WorkQueue* workQueue = nullptr) noexcept;
+                                                                    core::WorkQueue* workQueue = nullptr);
 
-[[nodiscard]] ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(
-    const planetColumns::PlanetColumns& columns) noexcept;
+[[nodiscard]] ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(const planetColumns::PlanetColumns& columns);
 
 [[nodiscard]] bool hasActiveFluidLidSolidification(const planetColumns::PlanetColumns& columns) noexcept;
 
@@ -47,10 +46,18 @@ inline constexpr double maximumRapidAtmosphereCoupledStepSeconds = 1.0e6 * chron
 
 [[nodiscard]] bool hasActiveAtmospherePath(const planetColumns::PlanetColumns& columns) noexcept;
 
+[[nodiscard]] time::ExactSeconds computeNextCoupledSubstepEndFromSummary(
+    const planetColumns::PlanetColumns& columns, const PlanetCoolingRegimeSummary& regimeSummary,
+    const time::ExactSeconds& substepCursor, const time::ExactSeconds& intervalEnd) noexcept;
+
 [[nodiscard]] time::ExactSeconds computeNextCoupledSubstepEnd(const planetColumns::PlanetColumns& columns,
                                                               const time::ExactSeconds& substepCursor,
                                                               const time::ExactSeconds& intervalEnd,
                                                               bool atmospherePathActiveAtStart) noexcept;
+
+[[nodiscard]] bool shouldUseSubwindowedThermalBolidePathFromSummary(
+    const planetColumns::PlanetColumns& columns, const PlanetCoolingRegimeSummary& regimeSummary,
+    const time::PhysicalInterval& substepInterval) noexcept;
 
 [[nodiscard]] bool shouldUseSubwindowedThermalBolidePath(const planetColumns::PlanetColumns& columns,
                                                          const time::PhysicalInterval& substepInterval,

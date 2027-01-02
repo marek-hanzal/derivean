@@ -33,14 +33,9 @@ struct CellAdvectionTransferTotals {
     double outgoingSpreadFelsicKilograms = 0.0;
     double incomingSpreadFelsicKilograms = 0.0;
     double maximumIncidentRiftOpeningFactor = 0.0;
-    double coarseSiliciclasticDeltaKilograms = 0.0;
-    double fineSiliciclasticDeltaKilograms = 0.0;
     double soilRegolithDeltaKilograms = 0.0;
     double vegetationCarbonDeltaKilograms = 0.0;
-    double crustCarbonateDeltaKilograms = 0.0;
     double biogenicCarbonateDeltaKilograms = 0.0;
-    double lithificationSedimentDeltaKilograms = 0.0;
-    double evaporiteVolumeDeltaCubicMeters = 0.0;
     double maficEdificeVolumeDeltaCubicMeters = 0.0;
     double felsicEdificeVolumeDeltaCubicMeters = 0.0;
     double glacialErosionVolumeDeltaCubicMeters = 0.0;

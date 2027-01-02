@@ -12,8 +12,10 @@ struct LateralClimateSurfaceScan {
     double seaLevelReferenceMeters = 0.0;
     double surfaceLiquidWaterAreaFraction = 0.0;
     double meanLiquidWaterTemperatureKelvin = 288.0;
+    double meanCommittedPrecipitableWaterKilogramsPerSquareMeter = 0.0;
     double boilingThresholdKelvin = 0.0;
     bool hasCondensedSurfaceWater = false;
+    bool hasMeanCommittedPrecipitableWater = false;
 };
 
 } // namespace derivean::simulation::columnClimate

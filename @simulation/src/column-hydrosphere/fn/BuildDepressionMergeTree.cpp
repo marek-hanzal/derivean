@@ -3,6 +3,7 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/DepressionMergeTreeInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <algorithm>
 #include <array>
@@ -55,7 +56,8 @@ void buildDepressionMergeTreeInto(const world::voronoiSphere::VoronoiSphereGrid&
         return (leftElevation < rightElevation) || (leftElevation == rightElevation && leftCell < rightCell);
     };
 
-    thread_local detail::DepressionMergeTreeBuildWorkspace workspace{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<detail::DepressionMergeTreeBuildWorkspace> workspaceScratch{};
+    auto& workspace = workspaceScratch.get();
     detail::sortAllowedCellIndicesByElevation(cellCount, tree.unloadedElevationMeters, allowedCellMask,
                                               workspace.elevationSortKeys, tree.sortedCellIndices);
 

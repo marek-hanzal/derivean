@@ -1,4 +1,4 @@
-// Cohesive column boiling-mask and localized flash-vaporization pass (327 lines): evaluates pressure-dependent
+// Cohesive column boiling-mask and localized flash-vaporization pass (319 lines): evaluates pressure-dependent
 // IAPWS-95 boiling/sublimation mask and transfers local vaporization and stranded sea-ice fusion latent heat.
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
 
@@ -13,6 +13,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -64,15 +65,6 @@ double computeEffectiveLocalBoilingThresholdKelvin(const planetColumns::PlanetCo
 }
 
 namespace {
-
-struct BoilingMaskScratch {
-    std::vector<double> localCoolingJoules;
-    std::vector<double> boiledColumnWater;
-    std::vector<double> boiledColumnIce;
-    std::vector<double> priorWaterMass;
-    std::vector<double> priorSurfaceIceMass;
-    std::vector<double> localMeltCoolingJoules;
-};
 
 void vaporizeEntireInventoryIntoSuperheatedAtmosphere(
     planetColumns::PlanetColumns& columns, std::span<const double> boiledColumnWaterMassKilograms,
@@ -209,9 +201,11 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         }
         if (scan.allMoltenOrSupercritical) {
             if (scan.totalBoiledMassKilograms > 0.0 || drainedBufferMass > 0.0) {
-                thread_local BoilingMaskScratch threadLocalScratch{};
-                auto& boiledColumnWater = threadLocalScratch.boiledColumnWater;
-                auto& boiledColumnIce = threadLocalScratch.boiledColumnIce;
+                scratchMemory::ScopedPooledVector<double> boiledColumnWaterScratch(cellCount);
+                scratchMemory::ScopedPooledVector<double> boiledColumnIceScratch(cellCount);
+                scratchMemory::ScopedPooledVector<double> localCoolingJoulesScratch(cellCount);
+                auto& boiledColumnWater = boiledColumnWaterScratch.get();
+                auto& boiledColumnIce = boiledColumnIceScratch.get();
                 boiledColumnWater.assign(cellCount, 0.0);
                 boiledColumnIce.assign(cellCount, 0.0);
                 for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -232,7 +226,7 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
                 routedColumnWaterMassOut.assign(cellCount, 0.0);
                 vaporizeEntireInventoryIntoSuperheatedAtmosphere(columns, boiledColumnWater, boiledColumnIce,
                                                                  scan.totalBoiledMassKilograms, drainedBufferMass,
-                                                                 threadLocalScratch.localCoolingJoules, workQueue);
+                                                                 localCoolingJoulesScratch.get(), workQueue);
                 evaluation.boiledWaterMassKilograms = scan.totalBoiledMassKilograms;
                 evaluation.drainedBufferMassKilograms = drainedBufferMass;
                 evaluation.boiledEntireInventoryToVapor = true;
@@ -241,9 +235,10 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
         }
         // Subcritical solid planet superheated above ambient pressure: close via exact Dalton saturation equilibrium
         // so only the true vapor deficit boils off with exact crust latent cooling (zero supersaturation).
-        thread_local BoilingMaskScratch threadLocalEquilibrationScratch{};
-        auto& priorWaterMass = threadLocalEquilibrationScratch.priorWaterMass;
-        auto& priorSurfaceIceMass = threadLocalEquilibrationScratch.priorSurfaceIceMass;
+        scratchMemory::ScopedPooledVector<double> priorWaterMassScratch(hasRoutingElevations ? cellCount : 0U);
+        scratchMemory::ScopedPooledVector<double> priorSurfaceIceMassScratch(hasRoutingElevations ? cellCount : 0U);
+        auto& priorWaterMass = priorWaterMassScratch.get();
+        auto& priorSurfaceIceMass = priorSurfaceIceMassScratch.get();
         if (hasRoutingElevations) {
             priorWaterMass.assign(columns.waterMassKilograms.begin(), columns.waterMassKilograms.end());
             priorSurfaceIceMass.assign(columns.surfaceIceMassKilograms.begin(), columns.surfaceIceMassKilograms.end());
@@ -287,8 +282,8 @@ HydrologicBoilingEvaluation evaluateHydrologicBoilingMask(planetColumns::PlanetC
     // Local flash-boiling of grounded continental ice on locally molten/superheated columns: convert grounded ice
     // into routedColumnWaterMass / condensate and exchange exact local fusion latent heat with those boiling columns.
     if (scan.subBoilingColumnCount > 0U && scan.totalBoiledMassKilograms > 0.0) {
-        thread_local BoilingMaskScratch threadLocalFlashScratch{};
-        auto& localMeltCoolingJoules = threadLocalFlashScratch.localMeltCoolingJoules;
+        scratchMemory::ScopedPooledVector<double> localMeltCoolingScratch(cellCount);
+        auto& localMeltCoolingJoules = localMeltCoolingScratch.get();
         localMeltCoolingJoules.assign(cellCount, 0.0);
         bool anyGroundedIceFlashed = false;
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {

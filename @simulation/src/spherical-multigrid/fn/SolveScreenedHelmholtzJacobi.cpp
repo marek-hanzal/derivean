@@ -2,6 +2,8 @@
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 
 #include <algorithm>
@@ -36,12 +38,18 @@ std::uint32_t solveWeightedHelmholtzJacobiConjugateGradient(const CompactScalarL
     const std::size_t helmholtzChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, helmholtzChunkSize);
 
-    thread_local ScalarJacobiScratch jacobiScratch{};
-    auto& inverseDiagonal = jacobiScratch.inverseDiagonal;
-    auto& residual = jacobiScratch.residual;
-    auto& preconditioned = jacobiScratch.preconditioned;
-    auto& search = jacobiScratch.search;
-    auto& action = jacobiScratch.action;
+    scratchMemory::ScopedPooledVector<double> inverseDiagonalScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> residualScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> preconditionedScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> searchScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> actionScratch(cellCount);
+    thread_local scratchMemory::ManagedThreadLocalScratch<ScalarJacobiScratch> jacobiScratchHolder{};
+    auto& jacobiScratch = jacobiScratchHolder.get();
+    auto& inverseDiagonal = inverseDiagonalScratch.get();
+    auto& residual = residualScratch.get();
+    auto& preconditioned = preconditionedScratch.get();
+    auto& search = searchScratch.get();
+    auto& action = actionScratch.get();
     auto& chunkPrimarySums = jacobiScratch.chunkPrimarySums;
     auto& chunkSecondarySums = jacobiScratch.chunkSecondarySums;
     inverseDiagonal.resize(cellCount);

@@ -68,11 +68,17 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
             for (std::uint32_t stage = 0U; stage < stageCount; ++stage) {
                 const double stageMobility = computeCrustRecyclingMobility(columns.brittleDamage[cellIndex],
                                                                            fixedBaseCrust + remainingExcessMeters);
-                const double midpointExcess =
-                    remainingExcessMeters * std::pow(baseRetention, 0.5 * stageMobility * stageExponentScale);
+                const double halfStageExponent = 0.5 * stageMobility * stageExponentScale;
+                const double midpointExcess = (halfStageExponent > 0.0)
+                                                  ? (remainingExcessMeters * std::pow(baseRetention, halfStageExponent))
+                                                  : remainingExcessMeters;
                 const double midpointMobility =
                     computeCrustRecyclingMobility(columns.brittleDamage[cellIndex], fixedBaseCrust + midpointExcess);
-                remainingExcessMeters *= std::pow(baseRetention, midpointMobility * stageExponentScale);
+                const double fullStageExponent = midpointMobility * stageExponentScale;
+                if (fullStageExponent > 0.0) {
+                    remainingExcessMeters *=
+                        (fullStageExponent == 1.0) ? baseRetention : std::pow(baseRetention, fullStageExponent);
+                }
             }
         }
         const double removedExcessMeters = std::max(0.0, excessThickness - remainingExcessMeters);

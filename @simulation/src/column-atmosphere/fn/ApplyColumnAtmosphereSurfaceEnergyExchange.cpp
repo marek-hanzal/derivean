@@ -1,9 +1,10 @@
-// Cohesive surface crust-atmosphere thermal energy exchange helpers (283 lines): owns uniform global, arbitrary
+// Cohesive surface crust-atmosphere thermal energy exchange helpers (287 lines): owns uniform global, arbitrary
 // weighted localized, and exact per-column crust thermal energy transfer with strict positivity and 1T == NT parity.
 #include "column-atmosphere/fn/ColumnAtmosphereSurfaceCoupling.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -178,9 +179,10 @@ double transferCrustThermalEnergyWithWeights(planetColumns::PlanetColumns& colum
     }
 
     // Water-filling remainder redistribution when one or more cold columns clamp at their CMB internal energy floor.
-    thread_local std::vector<double> threadLocalColumnWithdrawnEnergy;
-    threadLocalColumnWithdrawnEnergy.assign(cellCount, 0.0);
-    double* const columnWithdrawnEnergy = threadLocalColumnWithdrawnEnergy.data();
+    scratchMemory::ScopedPooledVector<double> columnWithdrawnEnergyScratch(cellCount);
+    auto& columnWithdrawnEnergyVector = columnWithdrawnEnergyScratch.get();
+    columnWithdrawnEnergyVector.assign(cellCount, 0.0);
+    double* const columnWithdrawnEnergy = columnWithdrawnEnergyVector.data();
     double remainingWithdrawal = requestedWithdrawal;
     for (int redistributionPass = 0; redistributionPass < 32; ++redistributionPass) {
         if (!(remainingWithdrawal > 1.0e-15 * requestedWithdrawal)) {

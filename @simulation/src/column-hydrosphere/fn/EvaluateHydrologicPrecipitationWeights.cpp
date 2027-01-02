@@ -8,6 +8,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -68,7 +69,8 @@ double computeGrossPrecipitationWeights(
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
 
-    thread_local std::vector<double> evaporativeMassFlux;
+    scratchMemory::ScopedPooledVector<double> evaporativeMassFluxScratch(cellCount);
+    auto& evaporativeMassFlux = evaporativeMassFluxScratch.get();
     evaporativeMassFlux.assign(cellCount, 0.0);
     const double nonNegativeCondensateFlux = std::max(0.0, globalCondensateFluxKilogramsPerSquareMeterPerSecond);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
@@ -121,14 +123,15 @@ void distributeAtmosphericPrecipitationMass(
     double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
     core::WorkQueue* workQueue, double steadyPrecipitationVolumeRateCubicMetersPerSecond,
     HydrosphereErosionClimateContext* erosionClimateOut, columnClimate::StepClimateTransferCache* stepClimateCache,
-    double stepDurationSeconds) {
+    double stepDurationSeconds, bool borrowSurfaceWindFieldPointer) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
     const double globalCondensateFluxRate =
         globalCondensateMassKilograms /
         (std::max(totalSubBoilingArea, 1.0) * std::max(stepDurationSeconds, atmosphericMoistureResidenceTimeSeconds));
 
-    thread_local std::vector<double> grossPrecipitationWeight;
+    scratchMemory::ScopedPooledVector<double> grossPrecipitationWeightScratch(cellCount);
+    auto& grossPrecipitationWeight = grossPrecipitationWeightScratch.get();
     double grossToEvaporationRatio = 1.0;
     const double totalGrossWeight = computeGrossPrecipitationWeights(
         columns, surfaceWindField, unloadedBedrockElevationMeters, subBoilingMask,
@@ -146,7 +149,12 @@ void distributeAtmosphericPrecipitationMass(
         erosionClimateOut->equilibriumSnowIceFraction.assign(cellCount, 0.0F);
         erosionClimateOut->equilibriumGlacierFraction.assign(cellCount, 0.0F);
         erosionClimateOut->snowfallMassBalanceMetersPerSecond.assign(cellCount, 0.0);
-        erosionClimateOut->surfaceWindField = surfaceWindField;
+        if (borrowSurfaceWindFieldPointer) {
+            erosionClimateOut->activeSurfaceWindField = &surfaceWindField;
+        } else {
+            erosionClimateOut->activeSurfaceWindField = nullptr;
+            erosionClimateOut->surfaceWindField = surfaceWindField;
+        }
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (subBoilingMask[cellIndex] == 0U) {
                 continue;
@@ -186,7 +194,8 @@ void distributeAtmosphericPrecipitationMass(
     // sources (0.0 net rain), leaving arid sub-zero basins bone dry while conserving 100% of condensed water mass.
     const bool uniformInsolation = columns.parameters.uniformInsolationControl;
     const double meanPrecipitationFlux = totalPrecipitableWaterMassKilograms / totalSubBoilingArea;
-    thread_local std::vector<double> netPrecipitationWeight;
+    scratchMemory::ScopedPooledVector<double> netPrecipitationWeightScratch(cellCount);
+    auto& netPrecipitationWeight = netPrecipitationWeightScratch.get();
     netPrecipitationWeight.assign(cellCount, 0.0);
     world::CompensatedSum netWeightSum{};
     if (!uniformInsolation && meanPotentialEvaporationMetersPerSecond > 0.0) {

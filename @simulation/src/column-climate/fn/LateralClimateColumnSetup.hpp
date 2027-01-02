@@ -14,6 +14,7 @@
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -65,8 +66,9 @@ inline void prepareLateralClimateColumnParameters(
     parametersOut.crustTemperatureKelvin.assign(cellCount, 288.0);
     parametersOut.potentialTemperatureKelvin.assign(cellCount, 288.0);
 
-    thread_local HumidityRadiativeContrastState threadLocalHumidityContrast{};
-    auto& humidityContrast = threadLocalHumidityContrast;
+    thread_local scratchMemory::ManagedThreadLocalScratch<HumidityRadiativeContrastState>
+        threadLocalHumidityContrastScratch{};
+    auto& humidityContrast = threadLocalHumidityContrastScratch.get();
     prepareHumidityRadiativeContrastState(columns, surfaceScan, inputs.atmosphereActive, humidityContrast, workQueue);
     const bool applyCloudShortwaveAnomaly = humidityContrast.active && (inputs.solarConstantWattsPerSquareMeter > 0.0);
 

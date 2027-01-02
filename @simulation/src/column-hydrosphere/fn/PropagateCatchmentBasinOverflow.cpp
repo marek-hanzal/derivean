@@ -3,11 +3,11 @@
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMergeInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <limits>
 #include <vector>
 
@@ -81,8 +81,12 @@ void propagateCatchmentBasinOverflow(const planetColumns::PlanetColumns& columns
         return;
     }
 
-    std::vector<std::uint8_t> nodeHasStandingWater(nodeCount, 0U);
-    std::vector<world::CompensatedSum> nodeDeficitSums(nodeCount);
+    scratchMemory::ScopedPooledVector<std::uint8_t> nodeHasStandingWaterScratch(nodeCount);
+    scratchMemory::ScopedPooledVector<world::CompensatedSum> nodeDeficitSumsScratch(nodeCount);
+    auto& nodeHasStandingWater = nodeHasStandingWaterScratch.get();
+    auto& nodeDeficitSums = nodeDeficitSumsScratch.get();
+    nodeHasStandingWater.assign(nodeCount, 0U);
+    nodeDeficitSums.assign(nodeCount, world::CompensatedSum{});
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const std::uint32_t owner = mergeTree.cellOwnerNodeIndices[cellIndex];
         if (owner == invalidDepressionNodeIndex) {
@@ -98,7 +102,9 @@ void propagateCatchmentBasinOverflow(const planetColumns::PlanetColumns& columns
         }
     }
 
-    std::vector<double> nodeEvaporativeDeficit(nodeCount, 0.0);
+    scratchMemory::ScopedPooledVector<double> nodeEvaporativeDeficitScratch(nodeCount);
+    auto& nodeEvaporativeDeficit = nodeEvaporativeDeficitScratch.get();
+    nodeEvaporativeDeficit.assign(nodeCount, 0.0);
     for (std::uint32_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         const double deficit = world::combined(nodeDeficitSums[nodeIndex]);
         nodeEvaporativeDeficit[nodeIndex] = deficit;
@@ -109,9 +115,15 @@ void propagateCatchmentBasinOverflow(const planetColumns::PlanetColumns& columns
         }
     }
 
-    std::vector<double> nodePendingArea(nodeCount, 0.0);
-    std::vector<double> nodePendingDischarge(nodeCount, 0.0);
-    std::vector<std::uint32_t> nodeActivePitCell(nodeCount, invalidHydrologicCellIndex);
+    scratchMemory::ScopedPooledVector<double> nodePendingAreaScratch(nodeCount);
+    scratchMemory::ScopedPooledVector<double> nodePendingDischargeScratch(nodeCount);
+    scratchMemory::ScopedPooledVector<std::uint32_t> nodeActivePitCellScratch(nodeCount);
+    auto& nodePendingArea = nodePendingAreaScratch.get();
+    auto& nodePendingDischarge = nodePendingDischargeScratch.get();
+    auto& nodeActivePitCell = nodeActivePitCellScratch.get();
+    nodePendingArea.assign(nodeCount, 0.0);
+    nodePendingDischarge.assign(nodeCount, 0.0);
+    nodeActivePitCell.assign(nodeCount, invalidHydrologicCellIndex);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         if (isStandingWater[cellIndex] == 0U && mergeTree.downslopeReceiverCellIndices[cellIndex] == cellIndex) {
             const std::uint32_t leaf = mergeTree.pitCellToLeafNodeIndices[cellIndex];
@@ -123,9 +135,15 @@ void propagateCatchmentBasinOverflow(const planetColumns::PlanetColumns& columns
         }
     }
 
-    std::vector<std::uint8_t> nodeQueued(nodeCount, 0U);
-    std::vector<std::uint32_t> nextChildOffset(nodeCount, 0U);
-    std::deque<std::uint32_t> overflowQueue;
+    scratchMemory::ScopedPooledVector<std::uint8_t> nodeQueuedScratch(nodeCount);
+    scratchMemory::ScopedPooledVector<std::uint32_t> nextChildOffsetScratch(nodeCount);
+    scratchMemory::ScopedPooledVector<std::uint32_t> overflowQueueScratch(nodeCount);
+    auto& nodeQueued = nodeQueuedScratch.get();
+    auto& nextChildOffset = nextChildOffsetScratch.get();
+    auto& overflowQueue = overflowQueueScratch.get();
+    nodeQueued.assign(nodeCount, 0U);
+    nextChildOffset.assign(nodeCount, 0U);
+    std::size_t overflowQueueHead = 0U;
     const auto maybeEnqueue = [&](std::uint32_t candidate) {
         if (mergeTree.nodes[candidate].parentNodeIndex != invalidDepressionNodeIndex &&
             nodeHasStandingWater[candidate] == 0U && nodePendingDischarge[candidate] > 0.0 &&
@@ -138,9 +156,8 @@ void propagateCatchmentBasinOverflow(const planetColumns::PlanetColumns& columns
         maybeEnqueue(nodeIndex);
     }
 
-    while (!overflowQueue.empty()) {
-        const std::uint32_t nodeIndex = overflowQueue.front();
-        overflowQueue.pop_front();
+    while (overflowQueueHead < overflowQueue.size()) {
+        const std::uint32_t nodeIndex = overflowQueue[overflowQueueHead++];
         nodeQueued[nodeIndex] = 0U;
         if (findActiveBasinOwner(activeOwnerOut, nodeIndex) != nodeIndex) {
             continue;

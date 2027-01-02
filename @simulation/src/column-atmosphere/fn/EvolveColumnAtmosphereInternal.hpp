@@ -65,6 +65,8 @@ void exchangeMantleVolatileEnthalpy(planetColumns::PlanetColumns& columns, Globa
 
 struct AtmospherePhaseClosureWorkspace;
 
+[[nodiscard]] AtmospherePhaseClosureWorkspace& acquireThreadLocalAtmospherePhaseClosureWorkspace() noexcept;
+
 [[nodiscard]] double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(
     const planetColumns::PlanetColumns& columns, const PlanetAtmosphereState& atmosphere,
     const GlobalColumnSurfaceSummary& surface, double gravityMetersPerSecondSquared,

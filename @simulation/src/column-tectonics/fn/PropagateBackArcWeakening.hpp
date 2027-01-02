@@ -156,6 +156,9 @@ inline bool propagateOverridingBackArcWeakening(const planetColumns::PlanetColum
     // Synchronous read-only double-buffered geodesic propagation into overriding-plate interior cells within
     // backArcWeakeningOuterDistanceMeters (~350 km), strictly excluding dense subducting oceanic plates and breaking
     // inner-plateau ties by strictly smaller geodesic distance to the trench midpoint (invariant under slot ordering).
+    const double outerWeakeningAngleRadians = backArcWeakeningOuterDistanceMeters / planetRadiusMeters;
+    const double outerWeakeningCosine =
+        (outerWeakeningAngleRadians < std::numbers::pi) ? std::cos(outerWeakeningAngleRadians) : -1.0;
     for (std::uint32_t hop = 0U; hop < propagationHopCount; ++hop) {
         const double* currentWeakening = workspace.cellBackArcWeakening.data();
         const double* currentSourceStrength = workspace.cellBackArcSourceStrength.data();
@@ -193,6 +196,9 @@ inline bool propagateOverridingBackArcWeakening(const planetColumns::PlanetColum
                             const auto& trenchMidpoint = currentMidpoints[neighborIndex];
                             const double cosineAngle =
                                 std::clamp(core::computeDotProduct(cellDirection, trenchMidpoint), -1.0, 1.0);
+                            if (cosineAngle <= outerWeakeningCosine) {
+                                continue;
+                            }
                             const double geodesicDistanceMeters = planetRadiusMeters * std::acos(cosineAngle);
                             if (!(geodesicDistanceMeters < backArcWeakeningOuterDistanceMeters)) {
                                 continue;

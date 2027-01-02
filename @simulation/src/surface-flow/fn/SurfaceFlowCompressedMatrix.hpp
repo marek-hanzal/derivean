@@ -16,6 +16,9 @@ namespace derivean::simulation::surfaceFlow::detail {
 
 void sortCompressedRowEntries(std::uint32_t* neighborCells, double* neighborWeights, std::size_t count) noexcept;
 
+void ensureCachedCompressedTopology(const SurfaceFlowGraph& graph, SurfaceFlowWorkspace& workspace,
+                                    core::WorkQueue* workQueue);
+
 [[nodiscard]] double sumSurfaceFlowChunkPartials(std::span<const double> chunkPartials) noexcept;
 
 void ensurePreparedCompressedMatrix(const SurfaceFlowGraph& graph, std::span<const double> edgeWeights,

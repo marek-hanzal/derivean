@@ -1,4 +1,4 @@
-// Cohesive atmospheric moisture advection-diffusion solver (262 lines): assembles the column-diagonally-dominant
+// Cohesive atmospheric moisture advection-diffusion solver (267 lines): assembles the column-diagonally-dominant
 // M-matrix over sub-boiling columns, parallelizes warm-start scaling and multigrid BiCGSTAB, and closes H2O mass.
 #include "column-climate/fn/EvaluateAdvectiveMoistureTransport.hpp"
 
@@ -11,6 +11,8 @@
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 #include "column-climate/schema/SparseVoronoiLinearSystem.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -82,8 +84,9 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
     const bool isotropicControl = columns.parameters.uniformInsolationControl || !columns.parameters.enableAtmosphere ||
                                   !(columns.atmosphere.surfacePressurePascals > 0.0);
-    thread_local detail::PreparedMoistureTransportFields threadLocalPrepared{};
-    auto& prepared = threadLocalPrepared;
+    thread_local scratchMemory::ManagedThreadLocalScratch<detail::PreparedMoistureTransportFields>
+        threadLocalPreparedScratch{};
+    auto& prepared = threadLocalPreparedScratch.get();
     detail::prepareMoistureTransportFields(columns, *dualTopology, surfaceWindField, bedrockElevationMeters,
                                            subBoilingMask, isotropicControl, prepared, activeWorkQueue);
     result.hasActiveStomatalRecycling = prepared.hasActiveStomatalRecycling;
@@ -102,8 +105,8 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
     //   M_{ii} = A_i * lambda_i + sum_{active e} (K * L_e / d_e + max(outward_e, 0)) > 0
     //   M_{ij} = -(K * L_e / d_e + max(-outward_e, 0)) <= 0
     // Every active column j satisfies sum_i M_{ij} == A_j * lambda_j identically, even for strongly divergent winds.
-    thread_local SparseVoronoiLinearSystem threadLocalMoistureSystem{};
-    auto& moistureSystem = threadLocalMoistureSystem;
+    thread_local scratchMemory::ManagedThreadLocalScratch<SparseVoronoiLinearSystem> threadLocalMoistureSystemScratch{};
+    auto& moistureSystem = threadLocalMoistureSystemScratch.get();
     moistureSystem.rows.resize(cellCount);
     moistureSystem.rightHandSide.assign(cellCount, 0.0);
 
@@ -202,7 +205,9 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
         }
     }
 
-    thread_local SparseVoronoiMultigridHierarchy threadLocalMoistureMultigrid{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<SparseVoronoiMultigridHierarchy>
+        threadLocalMoistureMultigridScratch{};
+    auto& threadLocalMoistureMultigrid = threadLocalMoistureMultigridScratch.get();
     const bool hasMultigrid = buildSparseVoronoiMultigridHierarchy(
         moistureSystem, grid.subdivisionLevel, threadLocalMoistureMultigrid, 1.0, {}, activeWorkQueue);
     static_cast<void>(solveSparseVoronoiLinearSystem(
@@ -210,8 +215,8 @@ AtmosphericMoistureTransportResult evaluateAdvectiveMoistureTransport(
         detail::moistureTransportSolverRelativeTolerance, detail::moistureTransportSolverMaximumIterations,
         hasMultigrid ? &threadLocalMoistureMultigrid : nullptr));
 
-    thread_local std::vector<double> threadLocalNetPrecipitationRate;
-    auto& netPrecipitationRate = threadLocalNetPrecipitationRate;
+    scratchMemory::ScopedPooledVector<double> netPrecipitationRateScratch(cellCount);
+    auto& netPrecipitationRate = netPrecipitationRateScratch.get();
     netPrecipitationRate.assign(cellCount, 0.0);
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, activeWorkQueue,

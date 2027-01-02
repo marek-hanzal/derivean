@@ -11,6 +11,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -21,12 +22,19 @@
 
 namespace derivean::simulation::columnClimate::detail {
 
+[[nodiscard]] inline LateralClimateSurfaceScan& acquireThreadLocalLateralClimateSurfaceScan() noexcept {
+    thread_local scratchMemory::ManagedThreadLocalScratch<LateralClimateSurfaceScan> sharedSurfaceScan{};
+    return sharedSurfaceScan.get();
+}
+
 struct SurfaceScanChunkTotals {
     double totalAreaSquareMeters = 0.0;
     double liquidWaterAreaSquareMeters = 0.0;
     double weightedLiquidTemperature = 0.0;
     double deepOceanSolidAngle = 0.0;
     double weightedOceanSurfaceElevation = 0.0;
+    double weightedCommittedMoisture = 0.0;
+    std::uint32_t positiveCommittedMoistureCellCount = 0U;
 };
 
 inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumns& columns, bool atmosphereActive,
@@ -51,6 +59,11 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
     planetColumns::DeterministicChunkBuffer<SurfaceScanChunkTotals> chunkTotalsBuffer(chunkCount);
     SurfaceScanChunkTotals* chunkTotals = chunkTotalsBuffer.data();
     constexpr double waterDensity = planetColumns::referenceWaterDensityKilogramsPerCubicMeter;
+    const bool sampleCommittedMoisture =
+        !columns.parameters.uniformInsolationControl &&
+        (columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.size() == cellCount);
+    const float* committedMoistureData =
+        sampleCommittedMoisture ? columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.data() : nullptr;
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
@@ -60,6 +73,8 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
             world::CompensatedSum weightedLiquidTemperatureSum{};
             world::CompensatedSum oceanSolidAngleSum{};
             world::CompensatedSum weightedOceanLevelSum{};
+            world::CompensatedSum weightedMoistureSum{};
+            std::uint32_t positiveMoistureCount = 0U;
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const double area = std::max(grid.cellAreasSquareMeters[index], 0.0);
                 const double waterDepth = (area > 0.0 && columns.waterMassKilograms[index] > 0.0)
@@ -69,6 +84,15 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
                 scan.waterDepthMeters[index] = waterDepth;
                 scan.surfaceBoundaryHeightMeters[index] = boundaryHeight;
                 world::accumulate(totalAreaSum, area);
+                if (committedMoistureData != nullptr) {
+                    const float rawMoisture = committedMoistureData[index];
+                    const double localMoisture =
+                        (std::isfinite(rawMoisture) && rawMoisture > 0.0F) ? static_cast<double>(rawMoisture) : 0.0;
+                    if (localMoisture > 0.0) {
+                        ++positiveMoistureCount;
+                    }
+                    world::accumulate(weightedMoistureSum, area * localMoisture);
+                }
 
                 const double temperature = columns.surfaceTemperatureKelvin[index];
                 const bool subBoiling =
@@ -90,6 +114,8 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
                 .weightedLiquidTemperature = world::combined(weightedLiquidTemperatureSum),
                 .deepOceanSolidAngle = world::combined(oceanSolidAngleSum),
                 .weightedOceanSurfaceElevation = world::combined(weightedOceanLevelSum),
+                .weightedCommittedMoisture = world::combined(weightedMoistureSum),
+                .positiveCommittedMoistureCellCount = positiveMoistureCount,
             };
         });
 
@@ -98,22 +124,32 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
     world::CompensatedSum weightedLiquidTemperatureSum{};
     world::CompensatedSum oceanSolidAngleSum{};
     world::CompensatedSum weightedOceanLevelSum{};
+    world::CompensatedSum totalMoistureSum{};
+    std::uint32_t totalPositiveMoistureCount = 0U;
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         world::accumulate(totalAreaSum, chunkTotals[chunkIndex].totalAreaSquareMeters);
         world::accumulate(liquidAreaSum, chunkTotals[chunkIndex].liquidWaterAreaSquareMeters);
         world::accumulate(weightedLiquidTemperatureSum, chunkTotals[chunkIndex].weightedLiquidTemperature);
         world::accumulate(oceanSolidAngleSum, chunkTotals[chunkIndex].deepOceanSolidAngle);
         world::accumulate(weightedOceanLevelSum, chunkTotals[chunkIndex].weightedOceanSurfaceElevation);
+        world::accumulate(totalMoistureSum, chunkTotals[chunkIndex].weightedCommittedMoisture);
+        totalPositiveMoistureCount += chunkTotals[chunkIndex].positiveCommittedMoistureCellCount;
     }
 
     const double totalArea = world::combined(totalAreaSum);
     const double liquidArea = world::combined(liquidAreaSum);
     const double deepOceanSolidAngle = world::combined(oceanSolidAngleSum);
+    const double totalMoisture = world::combined(totalMoistureSum);
     scan.surfaceLiquidWaterAreaFraction = totalArea > 0.0 ? std::clamp(liquidArea / totalArea, 0.0, 1.0) : 0.0;
     scan.meanLiquidWaterTemperatureKelvin =
         liquidArea > 0.0 ? (world::combined(weightedLiquidTemperatureSum) / liquidArea) : meanSurfaceTemperatureKelvin;
     scan.seaLevelReferenceMeters =
         deepOceanSolidAngle > 0.0 ? (world::combined(weightedOceanLevelSum) / deepOceanSolidAngle) : 0.0;
+    scan.meanCommittedPrecipitableWaterKilogramsPerSquareMeter =
+        (totalPositiveMoistureCount > 0U && totalArea > 0.0 && totalMoisture > 0.0 && std::isfinite(totalMoisture))
+            ? (totalMoisture / totalArea)
+            : 0.0;
+    scan.hasMeanCommittedPrecipitableWater = true;
 }
 
 [[nodiscard]] inline LateralClimateSurfaceScan scanLateralClimateSurfaceState(

@@ -7,6 +7,7 @@
 #include "column-mantle/schema/MantleEvolutionScratch.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 
 #include <algorithm>
@@ -133,7 +134,8 @@ std::expected<ColumnMantleStepSummary, std::string> evolveColumnMantle(planetCol
 
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 
-    thread_local MantleEvolutionScratch evolutionScratch{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<MantleEvolutionScratch> evolutionScratchHolder{};
+    MantleEvolutionScratch& evolutionScratch = evolutionScratchHolder.get();
     auto& chunkWeightedTemperature = evolutionScratch.chunkWeightedTemperature;
     auto& chunkSolidAngle = evolutionScratch.chunkSolidAngle;
     auto& temperatureAnomalyKelvin = evolutionScratch.temperatureAnomalyKelvin;

@@ -1,4 +1,4 @@
-// Cohesive grounded continental ice sheet solver (468 lines): Vialov (1958) / Cuffey & Paterson (2010) bed-slope
+// Cohesive grounded continental ice sheet solver (464 lines): Vialov (1958) / Cuffey & Paterson (2010) bed-slope
 // plastic and Arrhenius Glen n = 3 Shallow Ice Approximation equilibrium thickness, Bassis & Walker (2012)
 // marine-margin calving boundary, Hock (2003) degree-day melt, exact eustatic ocean withdrawal/return, and local
 // Feistel & Wagner (2006) fusion latent-heat exchange.
@@ -11,6 +11,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -25,11 +26,6 @@ struct ContinentalIceScanTotals {
     double desiredGrowthMass = 0.0;
     double desiredMeltMass = 0.0;
     double availableOceanLiquidMass = 0.0;
-};
-
-struct ContinentalIceWorkspace {
-    std::vector<double> desiredDeltaIceMass;
-    std::vector<double> localFusionEnergyJoules;
 };
 
 [[nodiscard]] double computeContinentalIceEquilibriumThicknessMeters(
@@ -225,10 +221,9 @@ ContinentalIceStepResult evaluateColumnContinentalIceSheets(planetColumns::Plane
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
-    thread_local ContinentalIceWorkspace threadLocalWorkspace{};
-    ContinentalIceWorkspace* const workspacePointer = &threadLocalWorkspace;
-    workspacePointer->desiredDeltaIceMass.assign(cellCount, 0.0);
-    double* const desiredDeltaIceMass = workspacePointer->desiredDeltaIceMass.data();
+    scratchMemory::ScopedPooledVector<double> desiredDeltaIceMassScratch(cellCount);
+    desiredDeltaIceMassScratch.get().assign(cellCount, 0.0);
+    double* const desiredDeltaIceMass = desiredDeltaIceMassScratch.get().data();
     planetColumns::DeterministicChunkBuffer<ContinentalIceScanTotals> chunkScanBuffer(chunkCount);
     ContinentalIceScanTotals* chunkScans = chunkScanBuffer.data();
 
@@ -344,8 +339,9 @@ ContinentalIceStepResult evaluateColumnContinentalIceSheets(planetColumns::Plane
         }
     }
 
-    workspacePointer->localFusionEnergyJoules.assign(cellCount, 0.0);
-    double* const localFusionEnergyJoules = workspacePointer->localFusionEnergyJoules.data();
+    scratchMemory::ScopedPooledVector<double> localFusionEnergyScratch(cellCount);
+    localFusionEnergyScratch.get().assign(cellCount, 0.0);
+    double* const localFusionEnergyJoules = localFusionEnergyScratch.get().data();
     planetColumns::DeterministicChunkBuffer<double> chunkAccumulatedBuffer(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkMeltedBuffer(chunkCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkTotalIceBuffer(chunkCount, 0.0);
@@ -411,8 +407,8 @@ ContinentalIceStepResult evaluateColumnContinentalIceSheets(planetColumns::Plane
 
     // Apply exact local fusion latent heat strictly inside growing/melting continental columns.
     if (columns.parameters.enableAtmosphere) {
-        const double appliedEnergy = columnAtmosphere::transferLocalColumnCrustThermalEnergy(
-            columns, workspacePointer->localFusionEnergyJoules, workQueue);
+        const double appliedEnergy =
+            columnAtmosphere::transferLocalColumnCrustThermalEnergy(columns, localFusionEnergyScratch.get(), workQueue);
         columns.atmosphere.volatileAndAtmosphereInternalEnergyJoules -= appliedEnergy;
         result.fusionLatentEnergyIntoCrustJoules = appliedEnergy;
     }

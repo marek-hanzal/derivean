@@ -1,5 +1,5 @@
 // Cohesive overriding-plate arc emplacement at physical Syracuse & Abers (2006) geodesic trench-to-arc distance,
-// lower-crustal anatexis, and joint magmatic total-crust ceiling evaluation (350 lines).
+// lower-crustal anatexis, and joint magmatic total-crust ceiling evaluation (360 lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 
 namespace derivean::simulation::columnTectonics::detail {
 namespace {
@@ -83,14 +84,21 @@ struct OverridingArcCandidate {
     return forearcRamp * rearArcRetention * std::exp(-0.5 * normalizedOffset * normalizedOffset);
 }
 
-[[nodiscard]] double computeMinimumGeodesicDistanceToTrenchMidpointsMeters(
-    const core::Vector3Double& candidateDirection, const std::array<core::Vector3Double, 6U>& trenchMidpoints,
-    std::uint8_t midpointCount, double planetRadiusMeters) noexcept {
+[[nodiscard]] double computeMaximumCosineToTrenchMidpoints(const core::Vector3Double& candidateDirection,
+                                                           const std::array<core::Vector3Double, 6U>& trenchMidpoints,
+                                                           std::uint8_t midpointCount) noexcept {
     double maximumCosine = -1.0;
     for (std::uint8_t index = 0U; index < midpointCount; ++index) {
         maximumCosine = std::max(maximumCosine, core::computeDotProduct(candidateDirection, trenchMidpoints[index]));
     }
-    return planetRadiusMeters * std::acos(std::clamp(maximumCosine, -1.0, 1.0));
+    return std::clamp(maximumCosine, -1.0, 1.0);
+}
+
+[[nodiscard]] double computeMinimumGeodesicDistanceToTrenchMidpointsMeters(
+    const core::Vector3Double& candidateDirection, const std::array<core::Vector3Double, 6U>& trenchMidpoints,
+    std::uint8_t midpointCount, double planetRadiusMeters) noexcept {
+    return planetRadiusMeters *
+           std::acos(computeMaximumCosineToTrenchMidpoints(candidateDirection, trenchMidpoints, midpointCount));
 }
 
 } // namespace
@@ -189,13 +197,15 @@ void routeCellSubductionArcMagma(const planetColumns::PlanetColumns& columns,
             if (!(nextOverridingWeight > 0.0)) {
                 continue;
             }
-            const double nextDistanceFromTrenchMeters = computeMinimumGeodesicDistanceToTrenchMidpointsMeters(
-                grid.cellDirections[nextCell], trenchMidpoints, trenchMidpointCount, planetRadiusMeters);
-            const double nextDistanceFromSelfMeters =
-                planetRadiusMeters *
-                std::acos(std::clamp(core::computeDotProduct(grid.cellDirections[nextCell], selfDirection), -1.0, 1.0));
-            if (!(nextDistanceFromSelfMeters > nextDistanceFromTrenchMeters) ||
-                nextDistanceFromTrenchMeters >= trenchToArcMaximumDistanceMeters) {
+            const double nextMaximumTrenchCosine = computeMaximumCosineToTrenchMidpoints(
+                grid.cellDirections[nextCell], trenchMidpoints, trenchMidpointCount);
+            const double nextSelfCosine =
+                std::clamp(core::computeDotProduct(grid.cellDirections[nextCell], selfDirection), -1.0, 1.0);
+            const double maximumArcAngleRadians = trenchToArcMaximumDistanceMeters / planetRadiusMeters;
+            const double trenchToArcMaximumCosine =
+                (maximumArcAngleRadians < std::numbers::pi) ? std::cos(maximumArcAngleRadians) : -1.0;
+            // acos is strictly decreasing on [-1, 1]: dist(next, self) > dist(next, trench) <=> cosSelf < cosTrench.
+            if (!(nextSelfCosine < nextMaximumTrenchCosine) || nextMaximumTrenchCosine <= trenchToArcMaximumCosine) {
                 continue;
             }
             visitedCells[visitedCount] = nextCell;

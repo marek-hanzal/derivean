@@ -64,10 +64,16 @@ void applyFusedScalarPreSmoothAndResidual(const ScalarMatrixView& matrix, std::s
 // Factors the coarsest level of a scalar multigrid hierarchy with dense Cholesky decomposition.
 void factorCoarsestScalarHierarchyCholesky(ScalarMultigridHierarchy& hierarchy);
 
-// Builds a strictly SPD geometric 2D spherical Voronoi multigrid hierarchy with exact 5/6-neighbor coarse Laplacians
-// and barycentric P1^T restricted cell masses for screened Helmholtz operators.
+// Builds or updates in-place a strictly SPD geometric 2D spherical Voronoi multigrid hierarchy with cached sorted
+// 5/6-neighbor coarse Laplacians and barycentric P1^T restricted cell masses for screened Helmholtz operators.
+void rebuildGeometricScalarHelmholtzHierarchyInto(const ScalarMatrixView& finestMatrix,
+                                                  std::uint32_t finestSubdivisionLevel, double lengthSquared,
+                                                  std::span<const double> finestCellMassWeights,
+                                                  ScalarMultigridHierarchy& hierarchyInOut,
+                                                  core::WorkQueue* workQueue = nullptr);
+
 [[nodiscard]] ScalarMultigridHierarchy buildGeometricScalarHelmholtzHierarchy(
     const ScalarMatrixView& finestMatrix, std::uint32_t finestSubdivisionLevel, double lengthSquared,
-    std::span<const double> finestCellMassWeights);
+    std::span<const double> finestCellMassWeights, core::WorkQueue* workQueue = nullptr);
 
 } // namespace derivean::simulation::sphericalMultigrid::detail

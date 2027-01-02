@@ -4,6 +4,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <array>
@@ -209,9 +210,10 @@ void populateDualEdgeFluxesFromStreamfunction(const world::voronoiSphere::Vorono
                                               std::span<const std::uint8_t> activeCellMask, double fluxScaleFactor,
                                               std::vector<double>& edgeFluxOut, core::WorkQueue* workQueue) {
     const std::size_t triangleCount = grid.triangles.size();
-    thread_local std::vector<double> threadLocalTriangleStreamfunction;
-    threadLocalTriangleStreamfunction.assign(triangleCount, 0.0);
-    double* triangleStreamfunctionData = threadLocalTriangleStreamfunction.data();
+    scratchMemory::ScopedPooledVector<double> triangleStreamfunctionScratch(triangleCount);
+    auto& triangleStreamfunction = triangleStreamfunctionScratch.get();
+    triangleStreamfunction.assign(triangleCount, 0.0);
+    double* triangleStreamfunctionData = triangleStreamfunction.data();
     const bool useMask = activeCellMask.size() == grid.totalCellCount;
     const std::size_t triangleChunkSize = planetColumns::chooseDeterministicColumnChunkSize(triangleCount);
     planetColumns::dispatchDeterministicChunks(

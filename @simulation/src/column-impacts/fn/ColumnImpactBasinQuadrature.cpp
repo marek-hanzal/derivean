@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 
 namespace derivean::simulation::columnImpacts::detail {
 
@@ -38,6 +39,10 @@ BasinQuadratureSummary sampleResolvedBasinFootprintQuadrature(const planetColumn
     BasinQuadratureSummary summary{};
     const double rimRadiusMeters = std::max(preparedGeometry.rimRadiusMeters, 1.0);
     const double accretionCutoffMeters = 1.5 * rimRadiusMeters;
+    const double maximumDepositAngleRadians =
+        planetRadiusMeters > 0.0 ? (accretionCutoffMeters / planetRadiusMeters) : std::numbers::pi;
+    const double maximumDepositCosine =
+        (maximumDepositAngleRadians < std::numbers::pi) ? std::cos(maximumDepositAngleRadians) : -1.0;
 
     for (const std::uint32_t cellIndex : footprintCells) {
         const auto& cellCenter = grid.cellDirections[cellIndex];
@@ -107,6 +112,9 @@ BasinQuadratureSummary sampleResolvedBasinFootprintQuadrature(const planetColumn
 
         const double dotCenter =
             std::clamp(core::computeDotProduct(cellCenter, preparedGeometry.centerDirection), -1.0, 1.0);
+        if (dotCenter < maximumDepositCosine) {
+            continue;
+        }
         const double geodesicDistanceMeters = planetRadiusMeters * std::acos(dotCenter);
         if (geodesicDistanceMeters <= accretionCutoffMeters) {
             const double normalized = geodesicDistanceMeters / accretionCutoffMeters;

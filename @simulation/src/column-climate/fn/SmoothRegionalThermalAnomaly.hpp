@@ -9,6 +9,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -66,8 +67,8 @@ struct WindTemperatureSpanChunk {
     scan.surfaceBoundaryHeightMeters.assign(cellCount, 0.0);
     scan.seaLevelReducedTemperatureKelvin.assign(cellCount, 0.0);
     scan.diabaticWindForcingTemperatureKelvin.assign(cellCount, 0.0);
-    thread_local std::vector<double> threadLocalWaterDepthMeters;
-    auto& waterDepthMetersByCell = threadLocalWaterDepthMeters;
+    scratchMemory::ScopedPooledVector<double> waterDepthScratch(cellCount);
+    auto& waterDepthMetersByCell = waterDepthScratch.get();
     waterDepthMetersByCell.assign(cellCount, 0.0);
     const bool atmosphereActive =
         columns.parameters.enableAtmosphere && columns.atmosphere.surfacePressurePascals > 0.0;
@@ -207,8 +208,8 @@ struct WindTemperatureSpanChunk {
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     zonalProfileOut =
         computeZonalMeanTemperatureProfile(grid, surfaceTemperatureKelvin, meanSurfaceTemperatureKelvin, workQueue);
-    thread_local std::vector<double> threadLocalRawThermalAnomaly;
-    auto& rawThermalAnomaly = threadLocalRawThermalAnomaly;
+    scratchMemory::ScopedPooledVector<double> rawThermalAnomalyScratch(cellCount);
+    auto& rawThermalAnomaly = rawThermalAnomalyScratch.get();
     rawThermalAnomaly.assign(cellCount, 0.0);
     planetColumns::DeterministicChunkBuffer<double> chunkMaximumAnomaly(chunkCount, 0.0);
     double* maximumAnomalyPointer = chunkMaximumAnomaly.data();

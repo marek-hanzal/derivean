@@ -59,9 +59,14 @@ template <bool IsConst, typename LayerType>
         .evaporiteMassPerArea = layer.evaporiteMassPerAreaKilogramsPerSquareMeter.data(),
         .surfaceIronMassPerArea = layer.surfaceIronMassPerAreaKilogramsPerSquareMeter.data(),
         .poreFluidMassPerArea = layer.poreFluidMassPerAreaKilogramsPerSquareMeter.data(),
-        .dissolvedCarbonateSoluteFraction = layer.dissolvedCarbonateSoluteFraction.data(),
-        .dissolvedSilicaAndIronSoluteFraction = layer.dissolvedSilicaAndIronSoluteFraction.data(),
-        .dissolvedHaliteSaltsSoluteFraction = layer.dissolvedHaliteSaltsSoluteFraction.data(),
+        .dissolvedCarbonateSoluteFraction =
+            layer.dissolvedCarbonateSoluteFraction.empty() ? nullptr : layer.dissolvedCarbonateSoluteFraction.data(),
+        .dissolvedSilicaAndIronSoluteFraction = layer.dissolvedSilicaAndIronSoluteFraction.empty()
+                                                    ? nullptr
+                                                    : layer.dissolvedSilicaAndIronSoluteFraction.data(),
+        .dissolvedHaliteSaltsSoluteFraction = layer.dissolvedHaliteSaltsSoluteFraction.empty()
+                                                  ? nullptr
+                                                  : layer.dissolvedHaliteSaltsSoluteFraction.data(),
         .dissolvedCarbonateSoluteMassPerArea = layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter.data(),
         .dissolvedSilicaAndIronSoluteMassPerArea =
             layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter.data(),
@@ -124,9 +129,15 @@ inline void writeStratigraphicHorizonUnitViaPointers(const StratigraphicLayerAdv
     layer.evaporiteMassPerArea[columnIndex] = unit.evaporiteMassPerAreaKilogramsPerSquareMeter;
     layer.surfaceIronMassPerArea[columnIndex] = unit.surfaceIronMassPerAreaKilogramsPerSquareMeter;
     layer.poreFluidMassPerArea[columnIndex] = unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
-    layer.dissolvedCarbonateSoluteFraction[columnIndex] = unit.dissolvedCarbonateSoluteFraction;
-    layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = unit.dissolvedSilicaAndIronSoluteFraction;
-    layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = unit.dissolvedHaliteSaltsSoluteFraction;
+    if (layer.dissolvedCarbonateSoluteFraction != nullptr) {
+        layer.dissolvedCarbonateSoluteFraction[columnIndex] = unit.dissolvedCarbonateSoluteFraction;
+    }
+    if (layer.dissolvedSilicaAndIronSoluteFraction != nullptr) {
+        layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = unit.dissolvedSilicaAndIronSoluteFraction;
+    }
+    if (layer.dissolvedHaliteSaltsSoluteFraction != nullptr) {
+        layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = unit.dissolvedHaliteSaltsSoluteFraction;
+    }
     layer.dissolvedCarbonateSoluteMassPerArea[columnIndex] =
         unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
     layer.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex] =
@@ -156,11 +167,20 @@ inline void copyStratigraphicHorizonSlotViaPointers(const StratigraphicLayerAdve
     destination.evaporiteMassPerArea[columnIndex] = source.evaporiteMassPerArea[columnIndex];
     destination.surfaceIronMassPerArea[columnIndex] = source.surfaceIronMassPerArea[columnIndex];
     destination.poreFluidMassPerArea[columnIndex] = source.poreFluidMassPerArea[columnIndex];
-    destination.dissolvedCarbonateSoluteFraction[columnIndex] = source.dissolvedCarbonateSoluteFraction[columnIndex];
-    destination.dissolvedSilicaAndIronSoluteFraction[columnIndex] =
-        source.dissolvedSilicaAndIronSoluteFraction[columnIndex];
-    destination.dissolvedHaliteSaltsSoluteFraction[columnIndex] =
-        source.dissolvedHaliteSaltsSoluteFraction[columnIndex];
+    if (destination.dissolvedCarbonateSoluteFraction != nullptr && source.dissolvedCarbonateSoluteFraction != nullptr) {
+        destination.dissolvedCarbonateSoluteFraction[columnIndex] =
+            source.dissolvedCarbonateSoluteFraction[columnIndex];
+    }
+    if (destination.dissolvedSilicaAndIronSoluteFraction != nullptr &&
+        source.dissolvedSilicaAndIronSoluteFraction != nullptr) {
+        destination.dissolvedSilicaAndIronSoluteFraction[columnIndex] =
+            source.dissolvedSilicaAndIronSoluteFraction[columnIndex];
+    }
+    if (destination.dissolvedHaliteSaltsSoluteFraction != nullptr &&
+        source.dissolvedHaliteSaltsSoluteFraction != nullptr) {
+        destination.dissolvedHaliteSaltsSoluteFraction[columnIndex] =
+            source.dissolvedHaliteSaltsSoluteFraction[columnIndex];
+    }
     destination.dissolvedCarbonateSoluteMassPerArea[columnIndex] =
         source.dissolvedCarbonateSoluteMassPerArea[columnIndex];
     destination.dissolvedSilicaAndIronSoluteMassPerArea[columnIndex] =

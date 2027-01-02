@@ -1,7 +1,10 @@
 #include "surface-flow/fn/SurfaceFlowAlgebraicMultigrid.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/SurfaceFlowAlgebraicMultigridInternal.hpp"
+#include "surface-flow/fn/SurfaceFlowCompressedMatrix.hpp"
+#include "surface-flow/fn/SurfaceFlowDispatch.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,13 +16,21 @@
 namespace derivean::simulation::surfaceFlow {
 namespace {
 
-[[nodiscard]] double compensatedDotProduct(std::span<const double> firstVector,
-                                           std::span<const double> secondVector) noexcept {
-    world::CompensatedSum total{};
-    for (std::size_t index = 0U; index < firstVector.size(); ++index) {
-        world::accumulate(total, firstVector[index] * secondVector[index]);
-    }
-    return world::combined(total);
+[[nodiscard]] double compensatedDotProduct(std::span<const double> firstVector, std::span<const double> secondVector,
+                                           std::vector<double>& chunkPartials, core::WorkQueue* workQueue) {
+    const std::size_t count = firstVector.size();
+    const std::size_t chunkCount = (count + parallelCellChunkSize - 1U) / parallelCellChunkSize;
+    chunkPartials.resize(chunkCount);
+    dispatchSurfaceFlowChunks(count, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+        const std::size_t begin = chunkIndex * parallelCellChunkSize;
+        const std::size_t end = std::min(begin + parallelCellChunkSize, count);
+        world::CompensatedSum localDot{};
+        for (std::size_t index = begin; index < end; ++index) {
+            world::accumulate(localDot, firstVector[index] * secondVector[index]);
+        }
+        chunkPartials[chunkIndex] = world::combined(localDot);
+    });
+    return detail::sumSurfaceFlowChunkPartials(chunkPartials);
 }
 
 } // namespace
@@ -28,7 +39,7 @@ std::expected<std::uint32_t, std::string> solveStiffSurfaceFlowWithAlgebraicMult
     std::span<const double> diagonalEntriesSquareMeters, std::span<const std::size_t> compressedRowOffsets,
     std::span<const std::uint32_t> compressedNeighborCells, std::span<const double> compressedNeighborWeights,
     std::span<const double> rightHandSideCubicMeters, double relativeTolerance, std::uint32_t maximumIterations,
-    std::span<double> deltaDepthOutMeters, std::stop_token cancellation) {
+    std::span<double> deltaDepthOutMeters, std::stop_token cancellation, core::WorkQueue* workQueue) {
     const std::size_t cellCount = diagonalEntriesSquareMeters.size();
     std::vector<std::uint32_t> fullToActive(cellCount, detail::unassignedAggregateIndex);
     std::vector<std::uint32_t> activeToFull;
@@ -92,10 +103,12 @@ std::expected<std::uint32_t, std::string> solveStiffSurfaceFlowWithAlgebraicMult
     std::vector<double> residual = activeRightHandSide;
     std::vector<double> preconditioned(activeCount, 0.0);
     std::vector<double> matrixProduct(activeCount, 0.0);
+    std::vector<double> chunkPartials;
+    core::WorkQueue* activeWorkQueue = (activeCount >= 8192U) ? workQueue : nullptr;
 
     detail::applyAlgebraicMultigridCycle(levels, 0U, residual, preconditioned);
     std::vector<double> searchDirection = preconditioned;
-    const double initialResidualDot = compensatedDotProduct(residual, preconditioned);
+    const double initialResidualDot = compensatedDotProduct(residual, preconditioned, chunkPartials, activeWorkQueue);
     if (!std::isfinite(initialResidualDot) || initialResidualDot < 0.0) {
         return std::unexpected("Surface-flow AMG linear solver encountered non-finite initial residual magnitude");
     }
@@ -115,16 +128,9 @@ std::expected<std::uint32_t, std::string> solveStiffSurfaceFlowWithAlgebraicMult
         if (cancellation.stop_requested()) {
             return std::unexpected("Surface-flow linear solver cancelled");
         }
-        world::CompensatedSum curvatureSum{};
-        for (std::size_t node = 0U; node < activeCount; ++node) {
-            double product = finest.diagonalEntries[node] * searchDirection[node];
-            for (std::size_t slot = finest.rowOffsets[node]; slot < finest.rowOffsets[node + 1U]; ++slot) {
-                product -= finest.neighborWeights[slot] * searchDirection[finest.neighborNodes[slot]];
-            }
-            matrixProduct[node] = product;
-            world::accumulate(curvatureSum, searchDirection[node] * product);
-        }
-        const double curvature = world::combined(curvatureSum);
+        const double curvature = detail::multiplyCompressedSystemMatrixAndDot(
+            finest.diagonalEntries, finest.rowOffsets, finest.neighborNodes, finest.neighborWeights, searchDirection,
+            matrixProduct, &chunkPartials, activeWorkQueue);
         if (!std::isfinite(curvature) || !(curvature > 0.0)) {
             return std::unexpected("Surface-flow linear solver encountered non-positive symmetric definite curvature");
         }
@@ -132,13 +138,17 @@ std::expected<std::uint32_t, std::string> solveStiffSurfaceFlowWithAlgebraicMult
         if (!std::isfinite(stepLength)) {
             return std::unexpected("Surface-flow linear solver produced non-finite step length");
         }
-        for (std::size_t node = 0U; node < activeCount; ++node) {
-            solution[node] += stepLength * searchDirection[node];
-            residual[node] -= stepLength * matrixProduct[node];
-        }
+        dispatchSurfaceFlowChunks(activeCount, parallelCellChunkSize, activeWorkQueue, [&](std::size_t chunkIndex) {
+            const std::size_t begin = chunkIndex * parallelCellChunkSize;
+            const std::size_t end = std::min(begin + parallelCellChunkSize, activeCount);
+            for (std::size_t node = begin; node < end; ++node) {
+                solution[node] += stepLength * searchDirection[node];
+                residual[node] -= stepLength * matrixProduct[node];
+            }
+        });
         std::ranges::fill(preconditioned, 0.0);
         detail::applyAlgebraicMultigridCycle(levels, 0U, residual, preconditioned);
-        const double nextResidualDot = compensatedDotProduct(residual, preconditioned);
+        const double nextResidualDot = compensatedDotProduct(residual, preconditioned, chunkPartials, activeWorkQueue);
         if (!std::isfinite(nextResidualDot) || nextResidualDot < 0.0) {
             return std::unexpected("Surface-flow linear solver encountered invalid preconditioned residual");
         }
@@ -149,9 +159,13 @@ std::expected<std::uint32_t, std::string> solveStiffSurfaceFlowWithAlgebraicMult
             return iteration + 1U;
         }
         const double directionScale = nextResidualDot / residualPreconditionedDot;
-        for (std::size_t node = 0U; node < activeCount; ++node) {
-            searchDirection[node] = preconditioned[node] + directionScale * searchDirection[node];
-        }
+        dispatchSurfaceFlowChunks(activeCount, parallelCellChunkSize, activeWorkQueue, [&](std::size_t chunkIndex) {
+            const std::size_t begin = chunkIndex * parallelCellChunkSize;
+            const std::size_t end = std::min(begin + parallelCellChunkSize, activeCount);
+            for (std::size_t node = begin; node < end; ++node) {
+                searchDirection[node] = preconditioned[node] + directionScale * searchDirection[node];
+            }
+        });
         residualPreconditionedDot = nextResidualDot;
     }
 

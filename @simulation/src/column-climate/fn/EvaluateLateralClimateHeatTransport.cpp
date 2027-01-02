@@ -16,6 +16,8 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -56,14 +58,16 @@ void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns&
 
     core::WorkQueue* activeWorkQueue =
         (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
-    thread_local LateralClimateSurfaceScan scratchSurfaceScan{};
+    auto& scratchSurfaceScan = detail::acquireThreadLocalLateralClimateSurfaceScan();
     const LateralClimateSurfaceScan& surfaceScan = detail::resolveLateralClimateSurfaceScanAndSnow(
         columns, inputs, forcing, scratchSurfaceScan, workQueue, activeWorkQueue);
 
     const double specificHeatAir = computeAtmosphericMixtureSpecificHeatJoulesPerKilogramKelvin(columns.atmosphere);
-    thread_local detail::LateralClimateColumnParameters threadLocalColumnParameters{};
-    auto& columnParameters = threadLocalColumnParameters;
-    thread_local std::vector<double> scratchCommittedWarmStart{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<detail::LateralClimateColumnParameters>
+        threadLocalColumnParametersScratch{};
+    auto& columnParameters = threadLocalColumnParametersScratch.get();
+    scratchMemory::ScopedPooledVector<double> scratchCommittedWarmStartScoped(cellCount);
+    auto& scratchCommittedWarmStart = scratchCommittedWarmStartScoped.get();
     std::span<const double> warmStartPotential{};
     static_cast<void>(detail::resolveWarmStartPotentialTemperature(columns, workspace, scratchCommittedWarmStart,
                                                                    warmStartPotential));
@@ -72,7 +76,9 @@ void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns&
         forcing.localGreenhouseFactor, forcing.elevationLapseCoolingKelvin, columnParameters, activeWorkQueue);
 
     const auto dualTopology = acquireVoronoiDualEdgeTopology(grid);
-    thread_local detail::LateralClimateEdgeTransportWeights edgeWeights{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<detail::LateralClimateEdgeTransportWeights>
+        edgeWeightsScratch{};
+    auto& edgeWeights = edgeWeightsScratch.get();
     detail::prepareLateralClimateEdgeTransportWeightsInto(columns, *dualTopology, surfaceWindField,
                                                           oceanCirculationField, surfaceScan, hasAtmosphereTransport,
                                                           specificHeatAir, edgeWeights, activeWorkQueue);
@@ -80,8 +86,10 @@ void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns&
     const std::size_t cellChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
 
-    thread_local LateralClimateHeatTransportWorkspace threadLocalWorkspace{};
-    LateralClimateHeatTransportWorkspace& activeWorkspace = workspace != nullptr ? *workspace : threadLocalWorkspace;
+    thread_local scratchMemory::ManagedThreadLocalScratch<LateralClimateHeatTransportWorkspace>
+        threadLocalWorkspaceScratch{};
+    LateralClimateHeatTransportWorkspace& activeWorkspace =
+        workspace != nullptr ? *workspace : threadLocalWorkspaceScratch.get();
     detail::prepareLateralClimateWorkspaceForSolve(activeWorkspace, cellCount, edgeCount);
     auto& newtonSystem = activeWorkspace.newtonSystem;
     auto& baseTransportDiagonal = activeWorkspace.baseTransportDiagonal;

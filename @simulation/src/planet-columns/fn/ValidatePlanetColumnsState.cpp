@@ -90,6 +90,9 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
         !hasColumnCount(stratigraphy.exposedSurface.exposedCementationFraction)) {
         return std::unexpected("PlanetColumns stratigraphy state array sizes do not match carrier grid");
     }
+    const auto hasOptionalColumnCount = [&](const auto& array) noexcept {
+        return array.empty() || array.size() == cellCount;
+    };
     for (const auto& layer : stratigraphy.layers) {
         if (!hasColumnCount(layer.maficSilicateMassPerAreaKilogramsPerSquareMeter) ||
             !hasColumnCount(layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter) ||
@@ -99,9 +102,9 @@ std::expected<void, std::string> validatePlanetColumnsScalarsAndLedgers(const Pl
             !hasColumnCount(layer.evaporiteMassPerAreaKilogramsPerSquareMeter) ||
             !hasColumnCount(layer.surfaceIronMassPerAreaKilogramsPerSquareMeter) ||
             !hasColumnCount(layer.poreFluidMassPerAreaKilogramsPerSquareMeter) ||
-            !hasColumnCount(layer.dissolvedCarbonateSoluteFraction) ||
-            !hasColumnCount(layer.dissolvedSilicaAndIronSoluteFraction) ||
-            !hasColumnCount(layer.dissolvedHaliteSaltsSoluteFraction) ||
+            !hasOptionalColumnCount(layer.dissolvedCarbonateSoluteFraction) ||
+            !hasOptionalColumnCount(layer.dissolvedSilicaAndIronSoluteFraction) ||
+            !hasOptionalColumnCount(layer.dissolvedHaliteSaltsSoluteFraction) ||
             !hasColumnCount(layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter) ||
             !hasColumnCount(layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter) ||
             !hasColumnCount(layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) ||

@@ -1,4 +1,4 @@
-// Cohesive coupled visco-plastic Picard + Anderson AA(4) thin-viscous-sheet plate velocity solver loop (255 lines).
+// Cohesive coupled visco-plastic Picard + Anderson AA(4) thin-viscous-sheet plate velocity solver loop (256 lines).
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -7,6 +7,7 @@
 #include "column-tectonics/fn/ComputeSlabPullLoad.hpp"
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,8 +17,8 @@
 namespace derivean::simulation::columnTectonics {
 
 PlateVelocityWorkspace& detail::acquireThreadLocalPlateVelocityWorkspace() noexcept {
-    thread_local PlateVelocityWorkspace workspace{};
-    return workspace;
+    thread_local scratchMemory::ManagedThreadLocalScratch<PlateVelocityWorkspace> workspaceScratch{};
+    return workspaceScratch.get();
 }
 
 void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& columns,

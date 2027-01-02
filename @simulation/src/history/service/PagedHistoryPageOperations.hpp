@@ -1,5 +1,6 @@
-// Cohesive paged history directory with copy-on-write sealed pages (354 lines): preserves lock-free atomic page
-// reads, O(1) sealed-page sharing across PlanetColumns snapshots, ASan tail poisoning, and exact detach-on-write.
+// Cohesive paged history directory with copy-on-write sealed pages (442 lines): preserves lock-free atomic page
+// reads, O(1) sealed-page sharing across PlanetColumns snapshots, in-place recycled copy assignment, ASan tail
+// poisoning, and exact detach-on-write.
 #pragma once
 
 #include "history/constant/HistoryConstants.hpp"
@@ -76,6 +77,9 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
             if constexpr (std::is_trivially_copyable_v<Record>) {
                 if (other.totalCount_ == 0U) {
                     truncateToCount(0U);
+                    return *this;
+                }
+                if (assignTriviallyCopyableInPlace(other)) {
                     return *this;
                 }
             }
@@ -251,6 +255,90 @@ template <typename Record, std::size_t RecordsPerPage> class PagedHistoryPageDir
             pageBuckets_[bucketIndex].store(bucket, std::memory_order_release);
         }
         return bucket;
+    }
+
+    [[nodiscard]] bool assignTriviallyCopyableInPlace(const PagedHistoryPageDirectory& other) noexcept {
+        const std::size_t sourceCount = other.totalCount_;
+        const std::size_t fullSealedPages = sourceCount / RecordsPerPage;
+        const std::size_t tailRecordCount = sourceCount % RecordsPerPage;
+        const std::size_t requiredPageCount = fullSealedPages + (tailRecordCount > 0U ? 1U : 0U);
+        if (requiredPageCount > maximumAddressablePages) {
+            return false;
+        }
+        try {
+            if (pageOwners_.capacity() < requiredPageCount) {
+                pageOwners_.reserve(requiredPageCount);
+            }
+        } catch (...) {
+            return false;
+        }
+        for (std::size_t pageIndex = 0U; pageIndex < requiredPageCount; ++pageIndex) {
+            std::size_t unusedOffset = 0U;
+            if (ensureBucketForPage(pageIndex, unusedOffset) == nullptr) {
+                return false;
+            }
+        }
+        // If the partial tail page must be newly allocated or detached from a shared owner, allocate its private
+        // backing page up front before mutating any page slot so OOM leaves *this intact.
+        SharedPagePointer freshTailPage;
+        const bool needTailPage = (tailRecordCount > 0U);
+        const bool canReuseExistingTailPage =
+            needTailPage && (fullSealedPages < allocatedPageCount_) && (pageOwners_[fullSealedPages].use_count() == 1);
+        if (needTailPage && !canReuseExistingTailPage) {
+            void* rawMemory = ::operator new(pageByteCount, std::align_val_t{pageAlignmentBytes}, std::nothrow);
+            if (rawMemory == nullptr) {
+                return false;
+            }
+            poisonMemoryRegion(rawMemory, pageByteCount);
+            try {
+                freshTailPage = SharedPagePointer(static_cast<Record*>(rawMemory), AlignedPageDeleter{});
+            } catch (...) {
+                unpoisonMemoryRegion(rawMemory, pageByteCount);
+                ::operator delete(rawMemory, std::align_val_t{pageAlignmentBytes});
+                return false;
+            }
+        }
+
+        for (std::size_t pageIndex = 0U; pageIndex < fullSealedPages; ++pageIndex) {
+            if (pageIndex < pageOwners_.size() && pageOwners_[pageIndex].get() == other.pageOwners_[pageIndex].get()) {
+                continue;
+            }
+            if (!attachSharedSealedPage(pageIndex, other.pageOwners_[pageIndex])) {
+                return false;
+            }
+        }
+
+        if (needTailPage) {
+            const std::size_t copyBytes = tailRecordCount * sizeof(Record);
+            const Record* sourceRecords = other.loadPageRecords(fullSealedPages);
+            if (canReuseExistingTailPage) {
+                // Synchronize-with prior cross-thread shared_ptr releases before mutating or poisoning in place.
+                std::atomic_thread_fence(std::memory_order_acquire);
+                Record* destinationRecords = loadPageRecords(fullSealedPages);
+                unpoisonMemoryRegion(destinationRecords, copyBytes);
+                std::memcpy(destinationRecords, sourceRecords, copyBytes);
+                if (copyBytes < pageByteCount) {
+                    poisonMemoryRegion(reinterpret_cast<std::byte*>(destinationRecords) + copyBytes,
+                                       pageByteCount - copyBytes);
+                }
+            } else {
+                Record* destinationRecords = freshTailPage.get();
+                unpoisonMemoryRegion(destinationRecords, copyBytes);
+                std::memcpy(destinationRecords, sourceRecords, copyBytes);
+                if (!attachSharedSealedPage(fullSealedPages, freshTailPage)) {
+                    return false;
+                }
+            }
+        }
+
+        for (std::size_t pageIndex = requiredPageCount; pageIndex < allocatedPageCount_; ++pageIndex) {
+            if (pageOwners_[pageIndex].use_count() == 1) {
+                std::atomic_thread_fence(std::memory_order_acquire);
+                poisonMemoryRegion(loadPageRecords(pageIndex), pageByteCount);
+            }
+        }
+        totalCount_ = sourceCount;
+        return true;
     }
 
     [[nodiscard]] bool attachSharedSealedPage(std::size_t pageIndex, const SharedPagePointer& sharedPage) noexcept {

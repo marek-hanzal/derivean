@@ -13,6 +13,7 @@ inline void resetHydrosphereErosionClimateContext(HydrosphereErosionClimateConte
     context.equilibriumGlacierFraction.clear();
     context.snowfallMassBalanceMetersPerSecond.clear();
     columnClimate::clearTwoDimensionalSurfaceWindField(context.surfaceWindField);
+    context.activeSurfaceWindField = nullptr;
     context.valid = false;
 }
 

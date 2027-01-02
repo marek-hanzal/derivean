@@ -5,6 +5,7 @@
 #include "column-climate/schema/PlanetaryOceanCirculationField.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
@@ -90,8 +91,8 @@ inline void evaluateOceanEkmanUpwellingAndHeatConvergence(const world::voronoiSp
     const double ekmanFriction =
         2.0 * std::abs(planetaryRotationRateRadiansPerSecond) * std::sin(ekmanEquatorialDampingLatitudeRadians);
 
-    thread_local std::vector<core::Vector3Double> threadLocalEkmanTransport;
-    auto& ekmanTransportSquareMetersPerSecond = threadLocalEkmanTransport;
+    scratchMemory::ScopedPooledVector<core::Vector3Double> ekmanTransportScratch(cellCount);
+    auto& ekmanTransportSquareMetersPerSecond = ekmanTransportScratch.get();
     ekmanTransportSquareMetersPerSecond.assign(cellCount, core::Vector3Double{});
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
@@ -115,8 +116,8 @@ inline void evaluateOceanEkmanUpwellingAndHeatConvergence(const world::voronoiSp
             }
         });
 
-    thread_local std::vector<double> threadLocalEkmanEdgeVolumeFlux;
-    auto& ekmanEdgeVolumeFlux = threadLocalEkmanEdgeVolumeFlux;
+    scratchMemory::ScopedPooledVector<double> ekmanEdgeVolumeFluxScratch(edgeCount);
+    auto& ekmanEdgeVolumeFlux = ekmanEdgeVolumeFluxScratch.get();
     ekmanEdgeVolumeFlux.assign(edgeCount, 0.0);
     planetColumns::dispatchDeterministicChunks(
         edgeCount, edgeChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {

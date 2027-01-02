@@ -108,7 +108,9 @@ inline void prepareHumidityRadiativeContrastState(const planetColumns::PlanetCol
     if (!(couplingWeight > 0.0)) {
         return;
     }
-    const double meanPrecipitableWater = computeAreaWeightedMeanCommittedPrecipitableWater(columns, workQueue);
+    const double meanPrecipitableWater = surfaceScan.hasMeanCommittedPrecipitableWater
+                                             ? surfaceScan.meanCommittedPrecipitableWaterKilogramsPerSquareMeter
+                                             : computeAreaWeightedMeanCommittedPrecipitableWater(columns, workQueue);
     if (!(meanPrecipitableWater > 0.0)) {
         return;
     }

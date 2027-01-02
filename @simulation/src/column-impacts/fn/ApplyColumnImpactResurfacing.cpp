@@ -120,7 +120,9 @@ void applyCellSurfaceResurfacingAndRelaxation(planetColumns::PlanetColumns& colu
 
     // Per-band transmitted fluence, band-radius-scaled aeolian abrasion (~R_band^-2), semigroup-invariant
     // fluvial/glacial/coastal denudation (Craddock & Howard 2002; Howard 2007), and Solomon-Comer-Head viscoelastic
-    // relaxation on large mesoscale bands (Band 0: 4-30 km, Band 1: 1.2-4 km).
+    // relaxation on large mesoscale bands (Band 0: 4-30 km, Band 1: 1.2-4 km) sharing one prepared geotherm/Moho state.
+    PreparedColumnCraterRelaxationState preparedRelaxation =
+        prepareColumnCraterRelaxationState(columns, cellIndex, parameters.gravityMetersPerSecondSquared);
     for (std::uint32_t bandIndex = 0U; bandIndex < crustalImpacts::mesoscaleBandCount; ++bandIndex) {
         const double bandAddedFluence = parameters.stepBandFluencePerSquareKilometer[bandIndex] * competence;
         const double bandAeolianOpticalIncrement =
@@ -131,9 +133,8 @@ void applyCellSurfaceResurfacingAndRelaxation(planetColumns::PlanetColumns& colu
                                                        minimumCraterDenudationReliefScaleMeters))
                 : 0.0;
         const double bandViscousOpticalIncrement =
-            bandIndex <= 1U ? (computeColumnCraterViscousRelaxationRatePerSecond(
-                                   columns, cellIndex, parameters.bandCharacteristicDiameterMeters[bandIndex],
-                                   parameters.gravityMetersPerSecondSquared) *
+            bandIndex <= 1U ? (computePreparedColumnCraterViscousRelaxationRatePerSecond(
+                                   preparedRelaxation, parameters.bandCharacteristicDiameterMeters[bandIndex]) *
                                parameters.durationSeconds)
                             : 0.0;
         const double updatedBandFluence = state.bandFluencePerSquareKilometer[bandIndex] + bandAddedFluence;

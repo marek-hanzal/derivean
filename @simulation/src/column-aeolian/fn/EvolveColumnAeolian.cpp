@@ -10,6 +10,8 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -80,8 +82,9 @@ std::expected<ColumnAeolianStepSummary, std::string> evolveColumnAeolian(
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, edgeChunkSize);
 
-    thread_local ColumnAeolianWorkspace threadLocalWorkspace{};
-    ColumnAeolianWorkspace& workspace = threadLocalWorkspace;
+    thread_local scratchMemory::ManagedThreadLocalScratch<ColumnAeolianWorkspace> threadLocalWorkspaceScratch{};
+    ColumnAeolianWorkspace& workspace = threadLocalWorkspaceScratch.get();
+    scratchMemory::ScopedPooledWorkspace<ColumnAeolianWorkspace> pooledWorkspace(workspace, cellCount, edgeCount);
     detail::resizeColumnAeolianWorkspace(workspace, cellCount, edgeCount, cellChunkCount, edgeChunkCount);
 
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);

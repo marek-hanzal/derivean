@@ -4,6 +4,7 @@
 #include "column-hydrosphere/fn/RouteBasinFillSpillMergeInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -147,7 +148,8 @@ ColumnHydrosphereStepSummary routeBasinFillSpillMerge(planetColumns::PlanetColum
     const double effectiveVolumeFactor = 1.0 - effectiveLoadFactor;
 
     // 1. Route initial per-column water mass down steepest descent into leaf pits in effective isostatic volume units.
-    thread_local detail::BasinFillSpillMergeWorkspace workspace{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<detail::BasinFillSpillMergeWorkspace> workspaceScratch{};
+    auto& workspace = workspaceScratch.get();
     workspace.nodeEffectiveWaterVolume.assign(nodeCount, 0.0);
     workspace.leafVolumeSums.assign(nodeCount, world::CompensatedSum{});
     auto& nodeEffectiveWaterVolume = workspace.nodeEffectiveWaterVolume;

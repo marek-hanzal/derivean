@@ -1,3 +1,4 @@
+// Cohesive safeguarded bracketed Newton-secant-bisection hydrostatic water-load elevation refresh (267 lines).
 #pragma once
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -129,20 +130,37 @@ inline void refreshSubcycleWaterLoadedElevation(planetColumns::PlanetColumns& co
         double previousBracketWidth = highSeaLevel - lowSeaLevel;
         std::uint32_t consecutiveNonBisectionSteps = 0U;
 
+        planetColumns::DeterministicChunkBuffer<double> chunkCandidateVolume(chunkCount, 0.0);
+        planetColumns::DeterministicChunkBuffer<double> chunkCandidateWetArea(chunkCount, 0.0);
+        double* candidateVolumeData = chunkCandidateVolume.data();
+        double* candidateWetAreaData = chunkCandidateWetArea.data();
+        const double* dryElevationData = dryElevationScratch.data();
+        const double* cellAreaData = grid.cellAreasSquareMeters.data();
+        core::WorkQueue* newtonWorkQueue = (cellCount >= 4096U) ? workQueue : nullptr;
+
         for (std::uint32_t iteration = 0U; iteration < maximumSeaLevelIterations; ++iteration) {
-            world::CompensatedSum volumeSum{};
-            world::CompensatedSum wetAreaSum{};
-            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                const double freeboardGap = candidateSeaLevel - dryElevationScratch[cellIndex];
-                if (freeboardGap > 0.0) {
-                    const double cellArea = grid.cellAreasSquareMeters[cellIndex];
-                    world::accumulate(volumeSum, cellArea * (freeboardGap * inverseFreeboardFactor));
-                    world::accumulate(wetAreaSum, cellArea);
-                }
-            }
-            const double candidateVolume = world::combined(volumeSum);
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, chunkSize, newtonWorkQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    world::CompensatedSum volumeSum{};
+                    world::CompensatedSum wetAreaSum{};
+                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                        const double freeboardGap = candidateSeaLevel - dryElevationData[cellIndex];
+                        if (freeboardGap > 0.0) {
+                            const double cellArea = cellAreaData[cellIndex];
+                            world::accumulate(volumeSum, cellArea * (freeboardGap * inverseFreeboardFactor));
+                            world::accumulate(wetAreaSum, cellArea);
+                        }
+                    }
+                    candidateVolumeData[chunkIndex] = world::combined(volumeSum);
+                    candidateWetAreaData[chunkIndex] = world::combined(wetAreaSum);
+                });
+            const double candidateVolume =
+                planetColumns::sumDeterministicChunkTotals(std::span<const double>(candidateVolumeData, chunkCount));
             const double residualVolume = candidateVolume - authoritativeWaterVolumeCubicMeters;
-            const double volumeSlope = world::combined(wetAreaSum) * inverseFreeboardFactor;
+            const double volumeSlope =
+                planetColumns::sumDeterministicChunkTotals(std::span<const double>(candidateWetAreaData, chunkCount)) *
+                inverseFreeboardFactor;
             if (residualVolume < 0.0) {
                 lowSeaLevel = candidateSeaLevel;
                 lowVolume = candidateVolume;

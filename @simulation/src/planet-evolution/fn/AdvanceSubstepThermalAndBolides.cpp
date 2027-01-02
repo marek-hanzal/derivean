@@ -94,14 +94,19 @@ std::expected<time::PhysicalInterval, std::string> advanceSubstepThermalAndBolid
     const planetColumns::PlanetColumnBalance& substepStartBalance, const PlanetStepInputs& inputs,
     columnImpacts::ColumnImpactStepSummary& impactSummaryInOut,
     columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
-    std::vector<double>& newlyCreatedArrivalTimesInOut, columnClimate::StepClimateTransferCache* stepClimateCache) {
+    std::vector<double>& newlyCreatedArrivalTimesInOut, columnClimate::StepClimateTransferCache* stepClimateCache,
+    const PlanetCoolingRegimeSummary* precomputedStartRegime) {
     const time::ExactSeconds substepEnd = substepInterval.beginSeconds + substepInterval.durationSeconds;
     const time::ExactSeconds substepHalfDuration =
         time::scaleExactSecondsByFraction(substepInterval.durationSeconds, 1U, 2U);
     const time::ExactSeconds substepMidpoint = substepInterval.beginSeconds + substepHalfDuration;
     time::PhysicalInterval deferredSecondThermalHalf{};
 
-    if (!shouldUseSubwindowedThermalBolidePath(columns, substepInterval, atmospherePathActiveAtStart)) {
+    const bool useSubwindowedPath =
+        (precomputedStartRegime != nullptr)
+            ? shouldUseSubwindowedThermalBolidePathFromSummary(columns, *precomputedStartRegime, substepInterval)
+            : shouldUseSubwindowedThermalBolidePath(columns, substepInterval, atmospherePathActiveAtStart);
+    if (!useSubwindowedPath) {
         if (substepHalfDuration > time::ExactSeconds{0}) {
             const time::PhysicalInterval firstThermalHalf{
                 .beginSeconds = substepInterval.beginSeconds,

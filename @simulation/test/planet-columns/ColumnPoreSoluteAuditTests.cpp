@@ -94,8 +94,12 @@ void runColumnPoreSoluteAuditChecks(int& failures) {
     invalidCap.stratigraphy.layers[porousUnitIndex].dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[0U] =
         invalidCap.stratigraphy.layers[porousUnitIndex].poreFluidMassPerAreaKilogramsPerSquareMeter[0U] * 0.10;
     auto invalidCombined = singleColumns;
-    invalidCombined.stratigraphy.layers[porousUnitIndex].dissolvedHaliteSaltsSoluteFraction[0U] = 0.60F;
-    invalidCombined.stratigraphy.layers[porousUnitIndex].dissolvedCarbonateSoluteFraction[0U] = 0.45F;
+    const double porousFluidMass =
+        invalidCombined.stratigraphy.layers[porousUnitIndex].poreFluidMassPerAreaKilogramsPerSquareMeter[0U];
+    invalidCombined.stratigraphy.layers[porousUnitIndex]
+        .dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[0U] = porousFluidMass * 0.60;
+    invalidCombined.stratigraphy.layers[porousUnitIndex]
+        .dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[0U] = porousFluidMass * 0.45;
     auto invalidDry = singleColumns;
     invalidDry.stratigraphy.layers[porousUnitIndex].poreFluidMassPerAreaKilogramsPerSquareMeter[0U] = 0.0;
     invalidDry.stratigraphy.layers[porousUnitIndex].dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[0U] =

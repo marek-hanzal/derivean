@@ -1,4 +1,4 @@
-// Cohesive root planetary evolution step driver (259 lines): manages recycled in-place buffer advancement, coupled
+// Cohesive root planetary evolution step driver (275 lines): manages recycled in-place buffer advancement, coupled
 // multi-substep orchestration, and full-interval conservation closure with atomic rollback on violation.
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 
@@ -10,6 +10,7 @@
 #include "column-mantle/fn/EvolveColumnMantle.hpp"
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
+#include "planet-columns/fn/CopyPlanetColumns.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-evolution/fn/AdvancePlanetColumnsHelpers.hpp"
 #include "planet-evolution/fn/AdvanceSubstepSurfaceEvolution.hpp"
@@ -19,6 +20,8 @@
 #include "planet-evolution/fn/ReconcileStepImpactCraters.hpp"
 #include "planet-evolution/fn/RecordPlanetStepSummaries.hpp"
 #include "planet-evolution/schema/PlanetStepScratchWorkspace.hpp"
+#include "scratch-memory/fn/ReleaseSimulationScratchMemory.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -36,7 +39,7 @@ std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::P
     const planetColumns::PlanetColumnBalance committedBalance = *validatedCommitted;
     planetColumns::PlanetColumnBalance substepStartBalance = committedBalance;
 
-    result.columns = committedColumns;
+    planetColumns::copyPlanetColumnsInto(committedColumns, result.columns, inputs.workQueue);
     result.balance = {};
     result.impacts = {};
     result.mantle = {};
@@ -49,7 +52,18 @@ std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::P
     result.erosion = {};
     result.aeolian = {};
 
-    thread_local detail::PlanetStepScratchWorkspace scratch{};
+    constexpr double deepTimeScratchRetentionThresholdSeconds = 86'400.0;
+    const double stepDurationSeconds = interval.durationSeconds.toDouble();
+    thread_local bool hasDeepTimeScratchAllocated = false;
+    if (stepDurationSeconds <= deepTimeScratchRetentionThresholdSeconds && hasDeepTimeScratchAllocated) {
+        scratchMemory::releaseSimulationScratchMemory(inputs.workQueue);
+        hasDeepTimeScratchAllocated = false;
+    } else if (stepDurationSeconds > deepTimeScratchRetentionThresholdSeconds) {
+        hasDeepTimeScratchAllocated = true;
+    }
+
+    thread_local scratchMemory::ManagedThreadLocalScratch<detail::PlanetStepScratchWorkspace> scratchHolder{};
+    detail::PlanetStepScratchWorkspace& scratch = scratchHolder.get();
     scratch.surfaceResurfacing.cellStepResurfacingFraction.clear();
     scratch.surfaceResurfacing.cellStepEruptiveBurialMeters.clear();
     scratch.newlyCreatedMacroCraters.firstNewMacroCraterIndex = 0U;
@@ -59,9 +73,12 @@ std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::P
     std::uint32_t executedSubstepCount = 0U;
 
     while (substepCursor < intervalEnd) {
-        const bool atmospherePathActiveAtStart = detail::hasActiveAtmospherePath(result.columns);
-        const time::ExactSeconds substepEnd = detail::computeNextCoupledSubstepEnd(
-            result.columns, substepCursor, intervalEnd, atmospherePathActiveAtStart);
+        // Single fused parallel cooling-regime scan replaces 6 separate serial full-planet scans per substep.
+        const detail::PlanetCoolingRegimeSummary startRegime =
+            detail::evaluatePlanetCoolingRegimeSummary(result.columns, inputs.workQueue);
+        const bool atmospherePathActiveAtStart = startRegime.hasActiveAtmospherePath;
+        const time::ExactSeconds substepEnd =
+            detail::computeNextCoupledSubstepEndFromSummary(result.columns, startRegime, substepCursor, intervalEnd);
         const time::PhysicalInterval substepInterval{
             .beginSeconds = substepCursor,
             .durationSeconds = substepEnd - substepCursor,
@@ -76,8 +93,7 @@ std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::P
         constexpr double asthenosphericRelaxationCaptureHorizonSeconds =
             100.0 * columnFlexure::asthenosphericFlexuralRelaxationTimescaleSeconds;
         scratch.bedrockSnapshot.captured = false;
-        if (substepDurationSeconds < asthenosphericRelaxationCaptureHorizonSeconds &&
-            !detail::hasActiveFluidLidSolidification(result.columns)) {
+        if (substepDurationSeconds < asthenosphericRelaxationCaptureHorizonSeconds && !startRegime.hasActiveFluidLid) {
             detail::captureQuasiStaticBedrockSnapshotInto(result.columns, inputs.workQueue, scratch.bedrockSnapshot);
         }
 
@@ -89,7 +105,7 @@ std::expected<void, std::string> advancePlanetColumnsInto(const planetColumns::P
         auto deferredSecondThermalHalf = detail::advanceSubstepThermalAndBolides(
             result.columns, substepInterval, substepBolides, atmospherePathActiveAtStart, substepStartBalance, inputs,
             result.impacts, result.atmosphere, scratch.newlyCreatedMacroCraters.arrivalTimesSeconds,
-            &scratch.stepClimateCache);
+            &scratch.stepClimateCache, &startRegime);
         if (!deferredSecondThermalHalf) {
             return std::unexpected(std::move(deferredSecondThermalHalf.error()));
         }

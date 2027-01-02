@@ -6,6 +6,7 @@
 #include "crustal-impacts/schema/PhysicalBolideImpactEvent.hpp"
 #include "planet-columns/schema/PlanetColumnBalance.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 #include "planet-evolution/schema/PlanetStepInputs.hpp"
 #include "sample-time/schema/PhysicalInterval.hpp"
 
@@ -25,6 +26,7 @@ namespace derivean::simulation::planetEvolution::detail {
     columnImpacts::ColumnImpactStepSummary& impactSummaryInOut,
     columnAtmosphere::ColumnAtmosphereStepSummary& atmosphereSummaryInOut,
     std::vector<double>& newlyCreatedArrivalTimesInOut,
-    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr);
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr,
+    const PlanetCoolingRegimeSummary* precomputedStartRegime = nullptr);
 
 } // namespace derivean::simulation::planetEvolution::detail

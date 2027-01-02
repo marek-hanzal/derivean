@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/schema/Vector3Double.hpp"
 
 #include <cstdint>
@@ -45,6 +46,62 @@ struct MantleTransportWorkspace {
     std::vector<double> chunkMaximumAbsoluteBoundarySource;
     std::vector<double> chunkMaximumAbsoluteAnomaly;
     std::vector<std::uint8_t> chunkNeedsPositivityLimiting;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t minimumEdgeCapacity) noexcept {
+        scratchMemory::borrowPooledVector(plateVelocityVectorsMetersPerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(specificEnthalpyJoulesPerKilogram, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(edgeMantleFluxSquareMetersPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgePlateFluxSquareMetersPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgePlateConvergenceAreaRateSquareMetersPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgePlateSpeedPerimeterScaleSquareMetersPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeMantleMassRateKilogramsPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgePlateCouetteMassRateKilogramsPerSecond, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeMantleMassExchangeKilograms, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeAdvectionMassExchangeKilograms, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeEnergyFluxJoules, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(cellMantleDivergencePerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellPlateDivergencePerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellPlateConvergencePerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellMaximumAdvectiveRatePerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellAdvectionFluxScale, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellEnergyDeltaJoules, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellEnergyPositivityScale, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellOverturningCoolingScale, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellInsulatingLidBlanketingFactor, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBoundaryLayerSourceSpecificEnthalpy, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellBoundaryLayerPotentialSpecificEnthalpy, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellMassWeightsSquareMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(enthalpyAnomalyInputJoulesPerKilogram, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(diffusedEnthalpyAnomalyJoulesPerKilogram, minimumColumnCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(plateVelocityVectorsMetersPerSecond);
+        scratchMemory::returnPooledVector(specificEnthalpyJoulesPerKilogram);
+        scratchMemory::returnPooledVector(edgeMantleFluxSquareMetersPerSecond);
+        scratchMemory::returnPooledVector(edgePlateFluxSquareMetersPerSecond);
+        scratchMemory::returnPooledVector(edgePlateConvergenceAreaRateSquareMetersPerSecond);
+        scratchMemory::returnPooledVector(edgePlateSpeedPerimeterScaleSquareMetersPerSecond);
+        scratchMemory::returnPooledVector(edgeMantleMassRateKilogramsPerSecond);
+        scratchMemory::returnPooledVector(edgePlateCouetteMassRateKilogramsPerSecond);
+        scratchMemory::returnPooledVector(edgeMantleMassExchangeKilograms);
+        scratchMemory::returnPooledVector(edgeAdvectionMassExchangeKilograms);
+        scratchMemory::returnPooledVector(edgeEnergyFluxJoules);
+        scratchMemory::returnPooledVector(cellMantleDivergencePerSecond);
+        scratchMemory::returnPooledVector(cellPlateDivergencePerSecond);
+        scratchMemory::returnPooledVector(cellPlateConvergencePerSecond);
+        scratchMemory::returnPooledVector(cellMaximumAdvectiveRatePerSecond);
+        scratchMemory::returnPooledVector(cellAdvectionFluxScale);
+        scratchMemory::returnPooledVector(cellEnergyDeltaJoules);
+        scratchMemory::returnPooledVector(cellEnergyPositivityScale);
+        scratchMemory::returnPooledVector(cellOverturningCoolingScale);
+        scratchMemory::returnPooledVector(cellInsulatingLidBlanketingFactor);
+        scratchMemory::returnPooledVector(cellBoundaryLayerSourceSpecificEnthalpy);
+        scratchMemory::returnPooledVector(cellBoundaryLayerPotentialSpecificEnthalpy);
+        scratchMemory::returnPooledVector(cellMassWeightsSquareMeters);
+        scratchMemory::returnPooledVector(enthalpyAnomalyInputJoulesPerKilogram);
+        scratchMemory::returnPooledVector(diffusedEnthalpyAnomalyJoulesPerKilogram);
+    }
 };
 
 } // namespace derivean::simulation::columnMantle

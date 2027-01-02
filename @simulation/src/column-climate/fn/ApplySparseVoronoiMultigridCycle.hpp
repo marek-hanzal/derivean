@@ -26,6 +26,7 @@ void applySparseVoronoiMultigridCycle(const SparseVoronoiLinearSystem& finestSys
                                       SparseVoronoiMultigridHierarchy& hierarchy,
                                       std::span<const double> finestInverseDiagonal,
                                       std::span<const double> rightHandSide, std::span<double> solutionOut,
-                                      std::size_t chunkSize, core::WorkQueue* activeWorkQueue);
+                                      std::size_t chunkSize, core::WorkQueue* activeWorkQueue,
+                                      bool* allFiniteOut = nullptr);
 
 } // namespace derivean::simulation::columnClimate

@@ -62,8 +62,8 @@ namespace derivean::simulation::columnAtmosphere {
     const double reducedDistance =
         std::max(0.0, (waterCriticalPointTemperatureKelvin - clampedTemperature) /
                           (waterCriticalPointTemperatureKelvin - waterBoilingPointTemperatureKelvin));
-    const double offsetPower = std::pow(waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent);
-    const double normalization =
+    static const double offsetPower = std::pow(waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent);
+    static const double normalization =
         std::pow(1.0 + waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent) - offsetPower;
     const double scaledPower =
         std::pow(reducedDistance + waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent) - offsetPower;

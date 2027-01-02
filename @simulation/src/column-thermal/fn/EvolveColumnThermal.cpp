@@ -3,6 +3,8 @@
 #include "column-climate/fn/StepClimateCacheHelpers.hpp"
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -47,8 +49,10 @@ std::expected<void, std::string> evolveColumnThermal(planetColumns::PlanetColumn
 
     const std::uint32_t count = columns.columnCount();
     const double beginSeconds = interval.beginSeconds.toDouble();
-    thread_local std::vector<double> scratchLatitudeFactors;
-    thread_local ThermalEvolutionContext context{};
+    scratchMemory::ScopedPooledVector<double> latitudeFactorsScratch(count);
+    auto& scratchLatitudeFactors = latitudeFactorsScratch.get();
+    thread_local scratchMemory::ManagedThreadLocalScratch<ThermalEvolutionContext> contextScratch{};
+    ThermalEvolutionContext& context = contextScratch.get();
     detail::prepareThermalColumnRadiativeInputsInto(columns, beginSeconds, durationSeconds, scratchLatitudeFactors,
                                                     context, workQueue, stepClimateCache);
 

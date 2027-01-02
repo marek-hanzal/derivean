@@ -1,4 +1,4 @@
-// Cohesive finite-volume crustal advection transfer accumulator (374 lines): couples Pass-1 tectonic rock/surface
+// Cohesive finite-volume crustal advection transfer accumulator (344 lines): couples Pass-1 tectonic rock/surface
 // advection and trench offscraping/core-iron subduction with Pass-2 Bird (1991) lower-crustal Poiseuille flow and
 // intensive relaxed-crust material-derivative advection in one owner so edge conservation signs stay provably matched.
 #pragma once
@@ -28,13 +28,9 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
     const bool hasAnyActiveOrogen = substepFlags.hasAnyActiveOrogen;
     const bool hasAnySurfaceIron = substepFlags.hasAnySurfaceIron;
     const bool hasAnyEdgeSubduction = substepFlags.hasAnyEdgeSubduction;
-    const bool hasCoarseFine = (globalActiveLithologyMask & lithologyCoarseFineBit) != 0U;
     const bool hasSoil = (globalActiveLithologyMask & lithologySoilBit) != 0U;
     const bool hasVegetation = (globalActiveLithologyMask & lithologyVegetationBit) != 0U;
-    const bool hasCarbonate = (globalActiveLithologyMask & lithologyCarbonateBit) != 0U;
     const bool hasBiogenicCarbonate = (globalActiveLithologyMask & lithologyBiogenicCarbonateBit) != 0U;
-    const bool hasSedimentOrCarbonate = hasCoarseFine || hasCarbonate;
-    const bool hasEvaporite = (globalActiveLithologyMask & lithologyEvaporiteBit) != 0U;
     const bool hasEdifice = (globalActiveLithologyMask & lithologyEdificeBit) != 0U;
     const bool hasGlacial = (globalActiveLithologyMask & lithologyGlacialBit) != 0U;
 
@@ -50,15 +46,6 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
         if (donorLithologyMask == 0U || !(transferredSilicateMass > 0.0)) {
             return;
         }
-        double movedCoarse = 0.0;
-        double movedFine = 0.0;
-        double movedCarbonate = 0.0;
-        if (hasCoarseFine && (donorLithologyMask & lithologyCoarseFineBit) != 0U) {
-            movedCoarse = transferredSilicateMass * donorLithology.coarsePerSilicateMass;
-            movedFine = transferredSilicateMass * donorLithology.finePerSilicateMass;
-            totals.coarseSiliciclasticDeltaKilograms += deltaSign * movedCoarse;
-            totals.fineSiliciclasticDeltaKilograms += deltaSign * movedFine;
-        }
         if (hasSoil && (donorLithologyMask & lithologySoilBit) != 0U) {
             totals.soilRegolithDeltaKilograms +=
                 deltaSign * (transferredSilicateMass * donorLithology.soilPerSilicateMass);
@@ -67,26 +54,9 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
             totals.vegetationCarbonDeltaKilograms +=
                 deltaSign * (transferredSilicateMass * donorLithology.vegetationCarbonPerSilicateMass);
         }
-        if (hasCarbonate && (donorLithologyMask & lithologyCarbonateBit) != 0U) {
-            movedCarbonate = transferredSilicateMass * donorLithology.carbonatePerSilicateMass;
-            totals.crustCarbonateDeltaKilograms += deltaSign * movedCarbonate;
-            if (hasBiogenicCarbonate && (donorLithologyMask & lithologyBiogenicCarbonateBit) != 0U) {
-                const double movedBiogenicCarbonate =
-                    std::min(movedCarbonate, transferredSilicateMass * donorLithology.biogenicCarbonatePerSilicateMass);
-                totals.biogenicCarbonateDeltaKilograms += deltaSign * movedBiogenicCarbonate;
-            }
-        }
-        if (hasSedimentOrCarbonate && ((donorLithologyMask & lithologyCoarseFineBit) != 0U ||
-                                       (donorLithologyMask & lithologyCarbonateBit) != 0U)) {
-            const double movedSediment =
-                movedCoarse + movedFine + planetColumns::computeStoichiometricCarbonateMassKilograms(movedCarbonate);
-            totals.lithificationSedimentDeltaKilograms +=
-                deltaSign * (movedSediment * donorLithology.sedimentLithificationFraction);
-        }
-        if (hasEvaporite && (donorLithologyMask & lithologyEvaporiteBit) != 0U) {
-            totals.evaporiteVolumeDeltaCubicMeters +=
-                deltaSign *
-                (transferredSilicateMass * donorLithology.evaporiteVolumePerSilicateMassCubicMetersPerKilogram);
+        if (hasBiogenicCarbonate && (donorLithologyMask & lithologyBiogenicCarbonateBit) != 0U) {
+            totals.biogenicCarbonateDeltaKilograms +=
+                deltaSign * (transferredSilicateMass * donorLithology.biogenicCarbonatePerSilicateMass);
         }
         if (hasEdifice && (donorLithologyMask & lithologyEdificeBit) != 0U) {
             totals.maficEdificeVolumeDeltaCubicMeters +=

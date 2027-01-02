@@ -6,6 +6,8 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -156,8 +158,11 @@ void transportMantleThermalEnergy(planetColumns::PlanetColumns& columns,
                                   double convectionDepthMeters, double stokesVelocityFactor, double durationSeconds,
                                   ColumnMantleStepSummary& summary, core::WorkQueue* workQueue) {
     // Reusable heap capacity cache overwritten completely on every transportMantleThermalEnergy call (zero cross-run
-    // physical state leakage; avoids temporary allocations and page faults on L6).
-    thread_local MantleTransportWorkspace transportWorkspace{};
+    // physical state leakage; borrows pooled vectors across sequential subsystems to minimize peak RAM on L6/L7).
+    thread_local scratchMemory::ManagedThreadLocalScratch<MantleTransportWorkspace> transportWorkspaceScratch{};
+    MantleTransportWorkspace& transportWorkspace = transportWorkspaceScratch.get();
+    scratchMemory::ScopedPooledWorkspace<MantleTransportWorkspace> pooledWorkspace(
+        transportWorkspace, columns.columnCount(), columns.edgeCount());
     MantleAdvectionContext context =
         initializeMantleTransportContext(columns, mantleVelocityVectors, mantleDepthMeters, convectionDepthMeters,
                                          stokesVelocityFactor, transportWorkspace, workQueue);

@@ -35,12 +35,21 @@ void copyStratigraphicHorizonLayerRange(const StratigraphicHorizonLayer& source,
                    destination.surfaceIronMassPerAreaKilogramsPerSquareMeter, beginIndex, elementCount);
     copySliceRange(source.poreFluidMassPerAreaKilogramsPerSquareMeter,
                    destination.poreFluidMassPerAreaKilogramsPerSquareMeter, beginIndex, elementCount);
-    copySliceRange(source.dissolvedCarbonateSoluteFraction, destination.dissolvedCarbonateSoluteFraction, beginIndex,
-                   elementCount);
-    copySliceRange(source.dissolvedSilicaAndIronSoluteFraction, destination.dissolvedSilicaAndIronSoluteFraction,
-                   beginIndex, elementCount);
-    copySliceRange(source.dissolvedHaliteSaltsSoluteFraction, destination.dissolvedHaliteSaltsSoluteFraction,
-                   beginIndex, elementCount);
+    if (source.dissolvedCarbonateSoluteFraction.size() >= beginIndex + elementCount &&
+        destination.dissolvedCarbonateSoluteFraction.size() >= beginIndex + elementCount) {
+        copySliceRange(source.dissolvedCarbonateSoluteFraction, destination.dissolvedCarbonateSoluteFraction,
+                       beginIndex, elementCount);
+    }
+    if (source.dissolvedSilicaAndIronSoluteFraction.size() >= beginIndex + elementCount &&
+        destination.dissolvedSilicaAndIronSoluteFraction.size() >= beginIndex + elementCount) {
+        copySliceRange(source.dissolvedSilicaAndIronSoluteFraction, destination.dissolvedSilicaAndIronSoluteFraction,
+                       beginIndex, elementCount);
+    }
+    if (source.dissolvedHaliteSaltsSoluteFraction.size() >= beginIndex + elementCount &&
+        destination.dissolvedHaliteSaltsSoluteFraction.size() >= beginIndex + elementCount) {
+        copySliceRange(source.dissolvedHaliteSaltsSoluteFraction, destination.dissolvedHaliteSaltsSoluteFraction,
+                       beginIndex, elementCount);
+    }
     copySliceRange(source.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter,
                    destination.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter, beginIndex, elementCount);
     copySliceRange(source.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter,

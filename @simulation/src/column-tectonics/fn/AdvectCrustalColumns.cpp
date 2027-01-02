@@ -8,6 +8,7 @@
 #include "planet-columns/fn/ColumnHydration.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -110,7 +111,7 @@ void advectAndDifferentiateCrustalColumnsWithWorkspace(
 
     {
         const ScopedDeferExposedSurfaceRefresh deferExposedGuard(columns.stratigraphy);
-        std::uint8_t candidateLithologyMask = 0xFFU;
+        std::uint8_t candidateLithologyMask = allActiveOverlayLithologyBits;
         for (std::uint32_t substep = 0U; substep < substepCount; ++substep) {
             const detail::CrustalAdvectionSubstepFlags substepFlags = detail::computeCrustalAdvectionFluxesSubstep(
                 columns, *compactGeometry, edgeRiftOpeningFactor, substepDuration, gravity, felsicBuoyancyDensity,
@@ -169,9 +170,9 @@ void advectAndDifferentiateCrustalColumns(planetColumns::PlanetColumns& columns,
                                           std::span<const double> edgeConvergenceMetersPerSecond,
                                           std::span<const double> edgeYieldFraction) {
     // Thread-local persistent workspace eliminates ~24 MB heap allocation + page-fault churn on every tectonic step.
-    thread_local CrustalAdvectionWorkspace reusableWorkspace{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<CrustalAdvectionWorkspace> reusableWorkspaceScratch{};
     advectAndDifferentiateCrustalColumnsWithWorkspace(columns, edgeNormalVelocityMetersPerSecond, durationSeconds,
-                                                      substepCount, summary, reusableWorkspace, workQueue,
+                                                      substepCount, summary, reusableWorkspaceScratch.get(), workQueue,
                                                       edgeRiftOpeningFactor, surfaceResurfacingOut, elapsedSeconds,
                                                       edgeConvergenceMetersPerSecond, edgeYieldFraction);
 }

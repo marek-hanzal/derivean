@@ -6,6 +6,7 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -59,9 +60,10 @@ double removeWeightedHotColumnBasaltForVaporization(planetColumns::PlanetColumns
         return maximumRemovable;
     };
 
-    thread_local std::vector<double> threadLocalColumnRemoved;
-    threadLocalColumnRemoved.assign(cellCount, 0.0);
-    double* const columnRemoved = threadLocalColumnRemoved.data();
+    scratchMemory::ScopedPooledVector<double> columnRemovedScratch(cellCount);
+    auto& columnRemovedVector = columnRemovedScratch.get();
+    columnRemovedVector.assign(cellCount, 0.0);
+    double* const columnRemoved = columnRemovedVector.data();
     double remainingRemoval = requestedRemoval;
     for (int pass = 0; pass < 16 && remainingRemoval > 1.0e-15 * requestedRemoval; ++pass) {
         planetColumns::dispatchDeterministicChunks(

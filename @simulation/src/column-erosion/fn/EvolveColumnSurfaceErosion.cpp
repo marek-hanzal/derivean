@@ -9,6 +9,8 @@
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -95,8 +97,9 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
     const std::size_t cellChunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
     const std::size_t edgeChunkCount = planetColumns::computeDeterministicChunkCount(edgeCount, edgeChunkSize);
 
-    thread_local ColumnErosionWorkspace threadLocalWorkspace{};
-    ColumnErosionWorkspace& workspace = threadLocalWorkspace;
+    thread_local scratchMemory::ManagedThreadLocalScratch<ColumnErosionWorkspace> threadLocalWorkspaceScratch{};
+    ColumnErosionWorkspace& workspace = threadLocalWorkspaceScratch.get();
+    scratchMemory::ScopedPooledWorkspace<ColumnErosionWorkspace> pooledWorkspace(workspace, cellCount, edgeCount);
     workspace.resize(cellCount, edgeCount, cellChunkCount, edgeChunkCount);
 
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
@@ -155,9 +158,10 @@ std::expected<ColumnErosionStepSummary, std::string> evolveColumnSurfaceErosion(
 
     if (atmosphereActive && edgeCount > 0U) {
         const double midpointElapsedSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
+        const auto& resolvedWindField = climateContext.resolvedSurfaceWindField();
         const columnClimate::TwoDimensionalSurfaceWindField* cachedWindField =
-            (climateContext.valid && climateContext.surfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount)
-                ? &climateContext.surfaceWindField
+            (climateContext.valid && resolvedWindField.windSpeedTenMetersPerSecond.size() == cellCount)
+                ? &resolvedWindField
                 : nullptr;
         const CoastalAbrasionStepResult coastal =
             evaluateCoastalWaveAbrasion(columns, *compactGeometry, midpointElapsedSeconds, durationSeconds,

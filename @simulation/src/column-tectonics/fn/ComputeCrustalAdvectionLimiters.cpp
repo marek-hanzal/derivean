@@ -25,12 +25,9 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
     const bool hasAnyActiveOrogen = substepFlags.hasAnyActiveOrogen;
     const bool hasAnySurfaceIron = substepFlags.hasAnySurfaceIron;
     const bool hasAnyEdgeSubduction = substepFlags.hasAnyEdgeSubduction;
-    const bool scanCoarseFine = (candidateLithologyMask & lithologyCoarseFineBit) != 0U;
     const bool scanSoil = (candidateLithologyMask & lithologySoilBit) != 0U;
     const bool scanVegetation = (candidateLithologyMask & lithologyVegetationBit) != 0U;
-    const bool scanCarbonate = (candidateLithologyMask & lithologyCarbonateBit) != 0U;
     const bool scanBiogenic = (candidateLithologyMask & lithologyBiogenicCarbonateBit) != 0U;
-    const bool scanEvaporite = (candidateLithologyMask & lithologyEvaporiteBit) != 0U;
     const bool scanEdifice = (candidateLithologyMask & lithologyEdificeBit) != 0U;
     const bool scanGlacial = (candidateLithologyMask & lithologyGlacialBit) != 0U;
 
@@ -105,17 +102,14 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                 const double mantleMass = columns.mantleMassKilograms[cellIndex];
                 const double inverseSilicateMass = silicateMass > 0.0 ? (1.0 / silicateMass) : 0.0;
 
-                const double coarseMass = scanCoarseFine ? columns.coarseSiliciclasticMassKilograms[cellIndex] : 0.0;
-                const double fineMass = scanCoarseFine ? columns.fineSiliciclasticMassKilograms[cellIndex] : 0.0;
                 const double soilMass = scanSoil ? columns.soilRegolithMassKilograms[cellIndex] : 0.0;
                 const double vegetationMass = scanVegetation ? columns.vegetationCarbonMassKilograms[cellIndex] : 0.0;
-                const double carbonateMass =
-                    scanCarbonate ? columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] : 0.0;
-                const double biogenicCarbonateMass =
-                    (scanBiogenic && carbonateMass > 0.0)
-                        ? columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex]
-                        : 0.0;
-                const double evaporiteMeters = scanEvaporite ? columns.evaporiteThicknessMeters[cellIndex] : 0.0;
+                const double rawBiogenicCarbonateMass =
+                    scanBiogenic ? columns.biogenicCarbonateCarbonDioxideMassKilograms[cellIndex] : 0.0;
+                const double carbonateMass = (rawBiogenicCarbonateMass > 0.0)
+                                                 ? columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex]
+                                                 : 0.0;
+                const double biogenicCarbonateMass = carbonateMass > 0.0 ? rawBiogenicCarbonateMass : 0.0;
                 const double maficEdificeMeters =
                     scanEdifice ? columns.maficVolcanicEdificeThicknessMeters[cellIndex] : 0.0;
                 const double felsicEdificeMeters =
@@ -123,23 +117,14 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                 const double glacialErosionMeters = scanGlacial ? columns.glacialErosionDepthMeters[cellIndex] : 0.0;
 
                 std::uint8_t cellLithologyMask = 0U;
-                if (coarseMass > 0.0 || fineMass > 0.0) {
-                    cellLithologyMask |= lithologyCoarseFineBit;
-                }
                 if (soilMass > 0.0) {
                     cellLithologyMask |= lithologySoilBit;
                 }
                 if (vegetationMass > 0.0) {
                     cellLithologyMask |= lithologyVegetationBit;
                 }
-                if (carbonateMass > 0.0) {
-                    cellLithologyMask |= lithologyCarbonateBit;
-                }
-                if (biogenicCarbonateMass > 0.0 && carbonateMass > 0.0) {
+                if (biogenicCarbonateMass > 0.0) {
                     cellLithologyMask |= lithologyBiogenicCarbonateBit;
-                }
-                if (evaporiteMeters > 0.0) {
-                    cellLithologyMask |= lithologyEvaporiteBit;
                 }
                 if (maficEdificeMeters > 0.0 || felsicEdificeMeters > 0.0) {
                     cellLithologyMask |= lithologyEdificeBit;
@@ -150,23 +135,21 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                 localActiveLithologyMask |= cellLithologyMask;
 
                 if (cellLithologyMask != 0U) {
-                    const double coarsePerSilicate = std::clamp(coarseMass * inverseSilicateMass, 0.0, 1.0);
-                    const double finePerSilicate =
-                        std::clamp(fineMass * inverseSilicateMass, 0.0, std::max(0.0, 1.0 - coarsePerSilicate));
-                    const double soilPerSilicate = std::clamp(soilMass * inverseSilicateMass, 0.0,
-                                                              std::max(0.0, 1.0 - coarsePerSilicate - finePerSilicate));
+                    double soilPerSilicate = 0.0;
+                    if (soilMass > 0.0) {
+                        const double coarsePerSilicate = std::clamp(
+                            columns.coarseSiliciclasticMassKilograms[cellIndex] * inverseSilicateMass, 0.0, 1.0);
+                        const double finePerSilicate =
+                            std::clamp(columns.fineSiliciclasticMassKilograms[cellIndex] * inverseSilicateMass, 0.0,
+                                       std::max(0.0, 1.0 - coarsePerSilicate));
+                        soilPerSilicate = std::clamp(soilMass * inverseSilicateMass, 0.0,
+                                                     std::max(0.0, 1.0 - coarsePerSilicate - finePerSilicate));
+                    }
                     lithologySnapshotsPointer[cellIndex] = CellLithologyTransferSnapshot{
-                        .coarsePerSilicateMass = coarsePerSilicate,
-                        .finePerSilicateMass = finePerSilicate,
                         .soilPerSilicateMass = soilPerSilicate,
                         .vegetationCarbonPerSilicateMass = vegetationMass * inverseSilicateMass,
-                        .carbonatePerSilicateMass = carbonateMass * inverseSilicateMass,
                         .biogenicCarbonatePerSilicateMass =
                             std::clamp(biogenicCarbonateMass, 0.0, std::max(0.0, carbonateMass)) * inverseSilicateMass,
-                        .sedimentLithificationFraction =
-                            std::clamp(columns.sedimentLithificationFraction[cellIndex], 0.0, 1.0),
-                        .evaporiteVolumePerSilicateMassCubicMetersPerKilogram =
-                            (evaporiteMeters * cellArea) * inverseSilicateMass,
                         .maficEdificeVolumePerSilicateMassCubicMetersPerKilogram =
                             (maficEdificeMeters * cellArea) * inverseSilicateMass,
                         .felsicEdificeVolumePerSilicateMassCubicMetersPerKilogram =

@@ -1,4 +1,4 @@
-// Cohesive coupled surface-atmosphere phase-equilibrium temperature solver (445 lines): solves exact Dalton
+// Cohesive coupled surface-atmosphere phase-equilibrium temperature solver (549 lines): solves exact Dalton
 // H2O/silicate vapor-crust enthalpy closure using Highway 1.4.0 SIMD Kirchhoff Log/Exp evaluation, uniform-temperature
 // O(1) fast path, deterministic parallel chunked CompensatedSum reductions, and safeguarded Newton-Brent bracketing.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
@@ -10,6 +10,9 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <hwy/contrib/math/math-inl.h>
 #include <hwy/highway.h>
@@ -50,7 +53,7 @@ struct SilicateSaturationBatchSummary {
 [[nodiscard]] SilicateSaturationBatchSummary evaluateHotSilicateColumnsHighway(
     const double* areas, const double* initialTemperatures, const double* basaltMasses, std::size_t hotColumnCount,
     double temperatureShiftKelvin, std::vector<double>& chunkPressureSums, std::vector<double>& chunkDerivativeSums,
-    std::vector<double>& chunkVaporizingBasaltSums, core::WorkQueue* workQueue) noexcept {
+    std::vector<double>& chunkVaporizingBasaltSums, core::WorkQueue* workQueue) {
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(hotColumnCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(hotColumnCount, chunkSize);
     chunkPressureSums.resize(chunkCount);
@@ -73,18 +76,22 @@ struct SilicateSaturationBatchSummary {
             const auto vectorLogTerm = highway::Set(doubleTag, silicateVaporKirchhoffLogTerm);
             const auto vectorMinimumExponent = highway::Set(doubleTag, -60.0);
             const auto vectorMaximumExponent = highway::Set(doubleTag, 22.0);
+            const auto vectorVaporizeThreshold = highway::Set(doubleTag, 2200.0);
+            const auto vectorZero = highway::Zero(doubleTag);
 
             world::CompensatedSum localAreaPressure{};
             world::CompensatedSum localAreaDerivative{};
             world::CompensatedSum localVaporizingBasalt{};
-            alignas(64) double laneAreaPressure[16]{};
-            alignas(64) double laneAreaDerivative[16]{};
+            planetColumns::HighwayCompensatedAccumulator areaPressureAccumulator(doubleTag);
+            planetColumns::HighwayCompensatedAccumulator areaDerivativeAccumulator(doubleTag);
+            planetColumns::HighwayCompensatedAccumulator vaporizingBasaltAccumulator(doubleTag);
 
             std::size_t index = beginIndex;
             if (laneCount <= 16U) {
                 for (; index + laneCount <= endIndex; index += laneCount) {
                     const auto initialVector = highway::LoadU(doubleTag, initialTemperatures + index);
                     const auto areaVector = highway::LoadU(doubleTag, areas + index);
+                    const auto basaltVector = highway::LoadU(doubleTag, basaltMasses + index);
                     const auto localTemperatureVector = highway::Clamp(
                         highway::Add(initialVector, vectorShift), vectorMinimumTemperature, vectorMaximumTemperature);
                     const auto activeMask = highway::Ge(localTemperatureVector, vectorSilicateThreshold);
@@ -109,18 +116,16 @@ struct SilicateSaturationBatchSummary {
                     const auto derivativeVector = highway::IfThenElseZero(
                         unclampedDerivativeMask, highway::Mul(saturationVector, slopeMultiplierVector));
 
-                    highway::Store(highway::Mul(areaVector, saturationVector), doubleTag, laneAreaPressure);
-                    highway::Store(highway::Mul(areaVector, derivativeVector), doubleTag, laneAreaDerivative);
-                    for (std::size_t lane = 0U; lane < laneCount; ++lane) {
-                        world::accumulate(localAreaPressure, laneAreaPressure[lane]);
-                        world::accumulate(localAreaDerivative, laneAreaDerivative[lane]);
-                        const double localTemperature =
-                            std::clamp(initialTemperatures[index + lane] + temperatureShiftKelvin, 10.0, 6000.0);
-                        if (localTemperature > 2200.0 && basaltMasses[index + lane] > 0.0) {
-                            world::accumulate(localVaporizingBasalt, basaltMasses[index + lane]);
-                        }
-                    }
+                    areaPressureAccumulator.accumulate(highway::Mul(areaVector, saturationVector));
+                    areaDerivativeAccumulator.accumulate(highway::Mul(areaVector, derivativeVector));
+                    const auto vaporizingMask =
+                        highway::And(highway::Gt(localTemperatureVector, vectorVaporizeThreshold),
+                                     highway::Gt(basaltVector, vectorZero));
+                    vaporizingBasaltAccumulator.accumulate(highway::IfThenElseZero(vaporizingMask, basaltVector));
                 }
+                areaPressureAccumulator.flushInto(localAreaPressure);
+                areaDerivativeAccumulator.flushInto(localAreaDerivative);
+                vaporizingBasaltAccumulator.flushInto(localVaporizingBasalt);
             }
             for (; index < endIndex; ++index) {
                 const double localTemperature =
@@ -166,6 +171,11 @@ double computeTargetVolatileWithPendingCarbonDioxideJoules(
                surfaceTemperatureKelvin;
 }
 
+AtmospherePhaseClosureWorkspace& acquireThreadLocalAtmospherePhaseClosureWorkspace() noexcept {
+    thread_local scratchMemory::ManagedThreadLocalScratch<AtmospherePhaseClosureWorkspace> workspaceScratch{};
+    return workspaceScratch.get();
+}
+
 double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(const planetColumns::PlanetColumns& columns,
                                                             const PlanetAtmosphereState& atmosphere,
                                                             const GlobalColumnSurfaceSummary& surface,
@@ -188,8 +198,28 @@ double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(const planetColumns:
     const double storedVolatileEnergy = atmosphere.volatileAndAtmosphereInternalEnergyJoules;
     const double residualToleranceJoules = 1.0e-12 * std::max(storedVolatileEnergy, 1.0);
 
-    thread_local AtmospherePhaseClosureWorkspace fallbackWorkspace{};
-    AtmospherePhaseClosureWorkspace& activeWorkspace = (workspace != nullptr) ? *workspace : fallbackWorkspace;
+    AtmospherePhaseClosureWorkspace& activeWorkspace =
+        (workspace != nullptr) ? *workspace : acquireThreadLocalAtmospherePhaseClosureWorkspace();
+
+    struct ScopedFallbackHotSilicateRelease {
+        AtmospherePhaseClosureWorkspace* fallbackWorkspace = nullptr;
+
+        ~ScopedFallbackHotSilicateRelease() noexcept {
+            if (fallbackWorkspace != nullptr) {
+                scratchMemory::returnPooledVector(fallbackWorkspace->hotSilicateAreas);
+                scratchMemory::returnPooledVector(fallbackWorkspace->hotSilicateInitialTemperatures);
+                scratchMemory::returnPooledVector(fallbackWorkspace->hotSilicateBasaltMasses);
+            }
+        }
+    };
+
+    const ScopedFallbackHotSilicateRelease fallbackGuard{workspace == nullptr ? &activeWorkspace : nullptr};
+    if (workspace == nullptr) {
+        const std::size_t cellCountHint = columns.columnCount();
+        scratchMemory::borrowPooledVector(activeWorkspace.hotSilicateAreas, cellCountHint);
+        scratchMemory::borrowPooledVector(activeWorkspace.hotSilicateInitialTemperatures, cellCountHint);
+        scratchMemory::borrowPooledVector(activeWorkspace.hotSilicateBasaltMasses, cellCountHint);
+    }
     auto& hotAreas = activeWorkspace.hotSilicateAreas;
     auto& hotTemperatures = activeWorkspace.hotSilicateInitialTemperatures;
     auto& hotBasaltMasses = activeWorkspace.hotSilicateBasaltMasses;
@@ -199,29 +229,100 @@ double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(const planetColumns:
 
     double minimumHotTemperature = std::numeric_limits<double>::infinity();
     double maximumHotTemperature = -std::numeric_limits<double>::infinity();
-    world::CompensatedSum totalHotAreaSum{};
-    world::CompensatedSum totalHotBasaltSum{};
+    double totalHotArea = 0.0;
+    double totalHotBasalt = 0.0;
     if (columns.grid) {
         const auto& grid = *columns.grid;
         const std::uint32_t cellCount = columns.columnCount();
-        for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-            const double columnTemperature = columns.surfaceTemperatureKelvin[cellIndex];
-            if (columnTemperature >= 1200.0) {
-                const double columnArea = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0);
-                const double columnBasalt = std::max(columns.basaltMassKilograms[cellIndex], 0.0);
-                hotAreas.push_back(columnArea);
-                hotTemperatures.push_back(columnTemperature);
-                hotBasaltMasses.push_back(columnBasalt);
-                minimumHotTemperature = std::min(minimumHotTemperature, columnTemperature);
-                maximumHotTemperature = std::max(maximumHotTemperature, columnTemperature);
-                world::accumulate(totalHotAreaSum, columnArea);
-                world::accumulate(totalHotBasaltSum, columnBasalt);
+        const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+        const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+
+        struct HotGatherChunkStats {
+            std::uint32_t hotCount = 0U;
+            double minimumTemperature = std::numeric_limits<double>::infinity();
+            double maximumTemperature = -std::numeric_limits<double>::infinity();
+            double hotAreaSum = 0.0;
+            double hotBasaltSum = 0.0;
+        };
+
+        planetColumns::DeterministicChunkBuffer<HotGatherChunkStats> chunkStatsBuffer(chunkCount);
+        HotGatherChunkStats* chunkStats = chunkStatsBuffer.data();
+        const double* surfaceTemperatures = columns.surfaceTemperatureKelvin.data();
+        const double* cellAreas = grid.cellAreasSquareMeters.data();
+        const double* basaltMasses = columns.basaltMassKilograms.data();
+        core::WorkQueue* gatherQueue = (cellCount >= 4096U) ? workQueue : nullptr;
+        planetColumns::dispatchDeterministicChunks(
+            cellCount, chunkSize, gatherQueue,
+            [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                std::uint32_t localHotCount = 0U;
+                double localMinimumTemperature = std::numeric_limits<double>::infinity();
+                double localMaximumTemperature = -std::numeric_limits<double>::infinity();
+                world::CompensatedSum localAreaSum{};
+                world::CompensatedSum localBasaltSum{};
+                for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    const double columnTemperature = surfaceTemperatures[cellIndex];
+                    if (columnTemperature >= 1200.0) {
+                        ++localHotCount;
+                        localMinimumTemperature = std::min(localMinimumTemperature, columnTemperature);
+                        localMaximumTemperature = std::max(localMaximumTemperature, columnTemperature);
+                        world::accumulate(localAreaSum, std::max(cellAreas[cellIndex], 0.0));
+                        world::accumulate(localBasaltSum, std::max(basaltMasses[cellIndex], 0.0));
+                    }
+                }
+                chunkStats[chunkIndex] = HotGatherChunkStats{
+                    .hotCount = localHotCount,
+                    .minimumTemperature = localMinimumTemperature,
+                    .maximumTemperature = localMaximumTemperature,
+                    .hotAreaSum = world::combined(localAreaSum),
+                    .hotBasaltSum = world::combined(localBasaltSum),
+                };
+            });
+
+        planetColumns::DeterministicChunkBuffer<std::size_t> chunkOffsetsBuffer(chunkCount, 0U);
+        std::size_t* chunkOffsets = chunkOffsetsBuffer.data();
+        std::size_t totalHotCount = 0U;
+        world::CompensatedSum totalHotAreaSum{};
+        world::CompensatedSum totalHotBasaltSum{};
+        for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
+            chunkOffsets[chunkIndex] = totalHotCount;
+            const auto& stats = chunkStats[chunkIndex];
+            if (stats.hotCount > 0U) {
+                totalHotCount += stats.hotCount;
+                minimumHotTemperature = std::min(minimumHotTemperature, stats.minimumTemperature);
+                maximumHotTemperature = std::max(maximumHotTemperature, stats.maximumTemperature);
+                world::accumulate(totalHotAreaSum, stats.hotAreaSum);
+                world::accumulate(totalHotBasaltSum, stats.hotBasaltSum);
             }
+        }
+        totalHotArea = world::combined(totalHotAreaSum);
+        totalHotBasalt = world::combined(totalHotBasaltSum);
+        if (totalHotCount > 0U) {
+            hotAreas.resize(totalHotCount);
+            hotTemperatures.resize(totalHotCount);
+            hotBasaltMasses.resize(totalHotCount);
+            double* hotAreasData = hotAreas.data();
+            double* hotTemperaturesData = hotTemperatures.data();
+            double* hotBasaltMassesData = hotBasaltMasses.data();
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, chunkSize, gatherQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    if (chunkStats[chunkIndex].hotCount == 0U) {
+                        return;
+                    }
+                    std::size_t writeIndex = chunkOffsets[chunkIndex];
+                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                        const double columnTemperature = surfaceTemperatures[cellIndex];
+                        if (columnTemperature >= 1200.0) {
+                            hotAreasData[writeIndex] = std::max(cellAreas[cellIndex], 0.0);
+                            hotTemperaturesData[writeIndex] = columnTemperature;
+                            hotBasaltMassesData[writeIndex] = std::max(basaltMasses[cellIndex], 0.0);
+                            ++writeIndex;
+                        }
+                    }
+                });
         }
     }
     const bool hasUniformHotSilicateTemperature = !hotAreas.empty() && (minimumHotTemperature == maximumHotTemperature);
-    const double totalHotArea = world::combined(totalHotAreaSum);
-    const double totalHotBasalt = world::combined(totalHotBasaltSum);
     const GasColumnInventory baseDryGasInventory = computeDryGasColumnInventory(
         atmosphere.atmosphericCarbonDioxideMassKilograms, atmosphere.atmosphericNitrogenMassKilograms,
         atmosphere.atmosphericSilicateVaporMassKilograms, atmosphere.atmosphericOxygenMassKilograms);
@@ -269,7 +370,7 @@ double solveCoupledSurfacePhaseEquilibriumTemperatureKelvin(const planetColumns:
         return requiredCrustEnergyChange + trialTargetVolatileEnergy - storedVolatileEnergy;
     };
 
-    const auto evaluateResidualAndSlope = [&](double candidateTemperatureKelvin, double& slopeOut) noexcept -> double {
+    const auto evaluateResidualAndSlope = [&](double candidateTemperatureKelvin, double& slopeOut) -> double {
         const double clampedCandidate = std::clamp(candidateTemperatureKelvin, 10.0, 6000.0);
         const double temperatureShift = clampedCandidate - initialSurfaceTemperature;
         double effectiveSilicatePressure = 0.0;

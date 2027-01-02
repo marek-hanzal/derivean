@@ -50,9 +50,15 @@ bool isValidColumnStratigraphyAtIndex(const PlanetColumns& columns, std::size_t 
         const double carbonateSolute = layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
         const double silicaSolute = layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
         const double haliteSolute = layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
-        const float carbonateFraction = layer.dissolvedCarbonateSoluteFraction[columnIndex];
-        const float silicaFraction = layer.dissolvedSilicaAndIronSoluteFraction[columnIndex];
-        const float haliteFraction = layer.dissolvedHaliteSaltsSoluteFraction[columnIndex];
+        const bool hasFloatSoluteFractions = columnIndex < layer.dissolvedCarbonateSoluteFraction.size() &&
+                                             columnIndex < layer.dissolvedSilicaAndIronSoluteFraction.size() &&
+                                             columnIndex < layer.dissolvedHaliteSaltsSoluteFraction.size();
+        const float carbonateFraction =
+            hasFloatSoluteFractions ? layer.dissolvedCarbonateSoluteFraction[columnIndex] : 0.0F;
+        const float silicaFraction =
+            hasFloatSoluteFractions ? layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] : 0.0F;
+        const float haliteFraction =
+            hasFloatSoluteFractions ? layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] : 0.0F;
         const float porosity = layer.porosityFraction[columnIndex];
         const float cementation = layer.cementationFraction[columnIndex];
 

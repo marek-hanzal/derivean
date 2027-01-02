@@ -16,6 +16,8 @@
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -81,20 +83,24 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
     const double midpointElapsedSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
     auto& routedColumnWaterMass = routingWorkspace.routedColumnWaterMass;
     auto& subBoilingMask = routingWorkspace.subBoilingMask;
-    thread_local columnClimate::TwoDimensionalSurfaceWindField cachedSurfaceWindField{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<columnClimate::TwoDimensionalSurfaceWindField>
+        cachedSurfaceWindFieldScratch{};
+    auto& cachedSurfaceWindField = cachedSurfaceWindFieldScratch.get();
     columnClimate::clearTwoDimensionalSurfaceWindField(cachedSurfaceWindField);
-    thread_local HydrosphereErosionClimateContext localClimateContext{};
+    const columnClimate::TwoDimensionalSurfaceWindField* activeSurfaceWindField = &cachedSurfaceWindField;
+    thread_local scratchMemory::ManagedThreadLocalScratch<HydrosphereErosionClimateContext>
+        localClimateContextScratch{};
     HydrosphereErosionClimateContext* activeClimateContext = nullptr;
     if (erosionClimateOut != nullptr) {
         activeClimateContext = erosionClimateOut;
     } else if (applyClimateWeatherCycle && durationSeconds > 0.0) {
-        resetHydrosphereErosionClimateContext(localClimateContext);
-        activeClimateContext = &localClimateContext;
+        resetHydrosphereErosionClimateContext(localClimateContextScratch.get());
+        activeClimateContext = &localClimateContextScratch.get();
     }
     const HydrologicClimateForcingResult forcingResult = evaluateHydrologicClimateForcing(
         columns, unloadedBedrockElevations, midpointElapsedSeconds, durationSeconds, applyClimateWeatherCycle,
         routedColumnWaterMass, subBoilingMask, workQueue, activeClimateContext, &cachedSurfaceWindField,
-        stepClimateCache, unloadedBedrockElevations, applyCoupledWaterLoadIsostasy);
+        stepClimateCache, unloadedBedrockElevations, applyCoupledWaterLoadIsostasy, &activeSurfaceWindField);
 
     if (cancellation.stop_requested()) {
         return std::unexpected("Column hydrosphere evolution cancelled");
@@ -125,10 +131,6 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
         return summary;
     }
 
-    // Record authoritative pre-routing spatial sea-ice mass after any subcritical Dalton equilibration so post-routing
-    // freeze/melt phase changes exchange exact fusion latent heat (Feistel & Wagner 2006) with zero double-counting.
-    const double previousTotalSeaIceMass = sumSpatialSurfaceIceMassKilograms(columns, workQueue);
-
     // 3. Build deterministic lower-star spherical depression merge tree strictly over sub-boiling columns and solve
     //    exact coupled Fill-Spill-Merge so runoff never settles back onto molten or superheated pits.
     auto& mergeTree = routingWorkspace.mergeTree;
@@ -141,14 +143,15 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
 
     // 4. Update authoritative per-column sea ice strictly on wet sub-freezing columns and close fusion latent heat,
     //    modulating polar ocean basal heat flux by Stommel-Ekman ocean heat convergence when sea ice can form.
+    const columnClimate::TwoDimensionalSurfaceWindField& resolvedSurfaceWindField =
+        activeSurfaceWindField != nullptr ? *activeSurfaceWindField : cachedSurfaceWindField;
     const std::span<const double> oceanBasalHeatFluxWattsPerSquareMeter = detail::resolveOceanBasalHeatFluxForSeaIce(
-        columns, cachedSurfaceWindField, midpointElapsedSeconds, applyClimateWeatherCycle, oceanBasalHeatFluxCacheInOut,
-        stepClimateCache, workQueue);
+        columns, resolvedSurfaceWindField, midpointElapsedSeconds, applyClimateWeatherCycle,
+        oceanBasalHeatFluxCacheInOut, stepClimateCache, workQueue);
     const double effectiveSeaIceDurationSeconds =
         seaIceDurationOverrideSeconds >= 0.0 ? seaIceDurationOverrideSeconds : durationSeconds;
-    const ColumnSeaIceEvaluationResult seaIce =
-        evaluateColumnSeaIce(columns, previousTotalSeaIceMass, workQueue, oceanBasalHeatFluxWattsPerSquareMeter,
-                             effectiveSeaIceDurationSeconds);
+    const ColumnSeaIceEvaluationResult seaIce = evaluateColumnSeaIce(
+        columns, 0.0, workQueue, oceanBasalHeatFluxWattsPerSquareMeter, effectiveSeaIceDurationSeconds);
     if (activeClimateContext != nullptr && activeClimateContext->valid) {
         detail::finalizeHydrosphereTerrestrialCryosphereContext(columns, *activeClimateContext);
     }
@@ -161,14 +164,16 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
         // refreeze in Step 3 is reflected cleanly before Step 5 applies continental-ice draft and GIA deltas.
         buildBasinRoutingBedrockElevations(columns, unloadedBedrockElevations, applyCoupledWaterLoadIsostasy,
                                            workQueue);
-        thread_local std::vector<double> priorContinentalIceMass;
+        scratchMemory::ScopedPooledVector<double> priorContinentalIceMassScratch(cellCount);
+        auto& priorContinentalIceMass = priorContinentalIceMassScratch.get();
         priorContinentalIceMass.assign(cellCount, 0.0);
         for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
             if (!(columns.waterMassKilograms[cellIndex] > 0.0)) {
                 priorContinentalIceMass[cellIndex] = std::max(0.0, columns.surfaceIceMassKilograms[cellIndex]);
             }
         }
-        thread_local std::vector<double> returnedMeltwaterPerColumn;
+        scratchMemory::ScopedPooledVector<double> returnedMeltwaterScratch(cellCount);
+        auto& returnedMeltwaterPerColumn = returnedMeltwaterScratch.get();
         const ContinentalIceStepResult continentalIce = evaluateColumnContinentalIceSheets(
             columns, *activeClimateContext, durationSeconds, workQueue, &returnedMeltwaterPerColumn);
         if (continentalIce.anyIceMassChanged) {
@@ -200,7 +205,8 @@ std::expected<ColumnHydrosphereStepSummary, std::string> evolveColumnHydrosphere
                 summary = routeBasinFillSpillMerge(columns, mergeTree, routedColumnWaterMass,
                                                    applyCoupledWaterLoadIsostasy, workQueue);
             } else if (applyCoupledWaterLoadIsostasy) {
-                thread_local std::vector<double> bareBedrockElevations;
+                scratchMemory::ScopedPooledVector<double> bareBedrockElevationsScratch(cellCount);
+                auto& bareBedrockElevations = bareBedrockElevationsScratch.get();
                 bareBedrockElevations.resize(cellCount);
                 for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
                     const double area = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);

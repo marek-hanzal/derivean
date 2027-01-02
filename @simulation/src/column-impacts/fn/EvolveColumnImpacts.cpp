@@ -9,6 +9,7 @@
 #include "crustal-impacts/fn/BolideImpactPhysics.hpp"
 #include "crustal-impacts/fn/GenerateBolideImpactStream.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "thermodynamics/fn/ComponentLaws.hpp"
 
 #include <algorithm>
@@ -94,7 +95,9 @@ namespace {
             : -1.0;
     bool atmosphereMutatedInBatch = false;
 
-    thread_local ColumnImpactApplicationWorkspace threadLocalWorkspace{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<ColumnImpactApplicationWorkspace>
+        threadLocalWorkspaceScratch{};
+    ColumnImpactApplicationWorkspace& threadLocalWorkspace = threadLocalWorkspaceScratch.get();
     ColumnBolideBatchAccumulator accumulator{};
     for (const auto& event : events) {
         if (cancellation.stop_requested()) {

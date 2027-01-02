@@ -1,4 +1,4 @@
-// Cohesive spherical elastic biharmonic flexure PCG solver (331 lines): solves (L diag(D/A) L + diag(f)) w = b with
+// Cohesive spherical elastic biharmonic flexure PCG solver (343 lines): solves (L diag(D/A) L + diag(f)) w = b with
 // factored screened-Helmholtz 2-V-cycle SPD multigrid preconditioning, Highway 1.4.0 SIMD PCG kernels, exact
 // zero-mean constant-mode warm-start projection, and 1T == NT deterministic chunked reductions.
 #include "column-flexure/fn/SolveSphericalFlexure.hpp"
@@ -7,6 +7,7 @@
 #include "column-flexure/fn/SphericalFlexureInternal.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "spherical-multigrid/fn/BuildScalarMultigrid.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
@@ -219,8 +220,21 @@ FlexureSolveReport solveSphericalElasticFlexure(
                 planetColumns::dispatchDeterministicChunks(
                     cellCount, chunkSize, solverWorkQueue,
                     [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                        namespace highway = hwy::HWY_NAMESPACE;
+                        const highway::ScalableTag<double> doubleTag;
+                        const std::size_t laneCount = highway::Lanes(doubleTag);
                         world::CompensatedSum localRho{};
-                        for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                        planetColumns::HighwayCompensatedAccumulator rhoAccumulator(doubleTag);
+                        std::size_t cellIndex = beginIndex;
+                        if (laneCount <= 16U) {
+                            for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
+                                rhoAccumulator.accumulate(
+                                    highway::Mul(highway::LoadU(doubleTag, residualPointer + cellIndex),
+                                                 highway::LoadU(doubleTag, preconditionedPointer + cellIndex)));
+                            }
+                            rhoAccumulator.flushInto(localRho);
+                        }
+                        for (; cellIndex < endIndex; ++cellIndex) {
                             world::accumulate(localRho, residualPointer[cellIndex] * preconditionedPointer[cellIndex]);
                         }
                         workspace.chunkSecondarySums[chunkIndex] = world::combined(localRho);
@@ -273,7 +287,7 @@ FlexureSolveReport solveSphericalElasticFlexure(
                     const auto alphaVector = highway::Set(doubleTag, stepAlpha);
                     const auto negativeAlphaVector = highway::Set(doubleTag, -stepAlpha);
                     world::CompensatedSum localResidual{};
-                    alignas(64) double laneResidual[16]{};
+                    planetColumns::HighwayCompensatedAccumulator residualAccumulator(doubleTag);
                     std::size_t cellIndex = beginIndex;
                     if (laneCount <= 16U) {
                         for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
@@ -285,11 +299,9 @@ FlexureSolveReport solveSphericalElasticFlexure(
                                 negativeAlphaVector, highway::LoadU(doubleTag, actionPointer + cellIndex),
                                 highway::LoadU(doubleTag, residualPointer + cellIndex));
                             highway::StoreU(nextResidual, doubleTag, residualPointer + cellIndex);
-                            highway::Store(highway::Mul(nextResidual, nextResidual), doubleTag, laneResidual);
-                            for (std::size_t lane = 0U; lane < laneCount; ++lane) {
-                                world::accumulate(localResidual, laneResidual[lane]);
-                            }
+                            residualAccumulator.accumulate(highway::Mul(nextResidual, nextResidual));
                         }
+                        residualAccumulator.flushInto(localResidual);
                     }
                     for (; cellIndex < endIndex; ++cellIndex) {
                         deflectionPointer[cellIndex] += stepAlpha * searchPointer[cellIndex];

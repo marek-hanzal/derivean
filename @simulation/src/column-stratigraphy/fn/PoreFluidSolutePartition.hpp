@@ -230,15 +230,17 @@ inline void enforceRetainedPoreSolutePhysicalCaps(PoreFluidSolutePartitionResult
     layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedCarbonate;
     layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedSilica;
     layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] = retainedHalite;
-    const double totalSolution = retainedFluid + retainedCarbonate + retainedSilica + retainedHalite;
-    if (retainedFluid > 0.0 && totalSolution > 0.0) {
-        layer.dissolvedCarbonateSoluteFraction[columnIndex] = static_cast<float>(retainedCarbonate / totalSolution);
-        layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = static_cast<float>(retainedSilica / totalSolution);
-        layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = static_cast<float>(retainedHalite / totalSolution);
-    } else {
-        layer.dissolvedCarbonateSoluteFraction[columnIndex] = 0.0F;
-        layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] = 0.0F;
-        layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] = 0.0F;
+    if (columnIndex < layer.dissolvedCarbonateSoluteFraction.size() &&
+        columnIndex < layer.dissolvedSilicaAndIronSoluteFraction.size() &&
+        columnIndex < layer.dissolvedHaliteSaltsSoluteFraction.size()) {
+        const double totalSolution = retainedFluid + retainedCarbonate + retainedSilica + retainedHalite;
+        const bool hasSolution = retainedFluid > 0.0 && totalSolution > 0.0;
+        layer.dissolvedCarbonateSoluteFraction[columnIndex] =
+            hasSolution ? static_cast<float>(retainedCarbonate / totalSolution) : 0.0F;
+        layer.dissolvedSilicaAndIronSoluteFraction[columnIndex] =
+            hasSolution ? static_cast<float>(retainedSilica / totalSolution) : 0.0F;
+        layer.dissolvedHaliteSaltsSoluteFraction[columnIndex] =
+            hasSolution ? static_cast<float>(retainedHalite / totalSolution) : 0.0F;
     }
     return partition;
 }

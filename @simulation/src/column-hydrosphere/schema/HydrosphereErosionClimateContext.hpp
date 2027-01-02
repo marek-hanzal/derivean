@@ -17,7 +17,14 @@ struct HydrosphereErosionClimateContext {
     std::vector<float> equilibriumGlacierFraction;
     std::vector<double> snowfallMassBalanceMetersPerSecond;
     columnClimate::TwoDimensionalSurfaceWindField surfaceWindField{};
+    // Non-owning pointer bound directly to StepClimateTransferCache::surfaceWindField when available so hydrosphere
+    // skips ~2.3 MB/substep deep copies; falls back to owned surfaceWindField when null.
+    const columnClimate::TwoDimensionalSurfaceWindField* activeSurfaceWindField = nullptr;
     bool valid = false;
+
+    [[nodiscard]] const columnClimate::TwoDimensionalSurfaceWindField& resolvedSurfaceWindField() const noexcept {
+        return activeSurfaceWindField != nullptr ? *activeSurfaceWindField : surfaceWindField;
+    }
 };
 
 } // namespace derivean::simulation::columnHydrosphere

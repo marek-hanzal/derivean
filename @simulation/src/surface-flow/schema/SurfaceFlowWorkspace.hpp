@@ -11,6 +11,7 @@ namespace derivean::simulation::surfaceFlow {
 // Reusable scratch storage for allocation-free 60 Hz real-time local surface-flow steps.
 struct SurfaceFlowWorkspace {
     std::vector<double> cellEffectiveViscositiesPascalSeconds;
+    std::vector<double> cellLogEffectiveViscosities;
     std::vector<double> initialHeadsMeters;
     std::vector<double> edgeWetDepthsMeters;
     std::vector<double> edgeDragFactors;
@@ -30,7 +31,13 @@ struct SurfaceFlowWorkspace {
 
     std::vector<std::size_t> compressedRowOffsets;
     std::vector<std::uint32_t> compressedNeighborCells;
+    std::vector<std::uint32_t> compressedSortedEdgeIndices;
     std::vector<double> compressedNeighborWeights;
+    std::size_t cachedCompressedCellCount = 0U;
+    std::size_t cachedCompressedEdgeCount = 0U;
+    std::size_t cachedCompressedIncidenceCount = 0U;
+    std::uint64_t cachedCompressedTopologyHash = 0U;
+    bool hasCachedCompressedTopology = false;
     bool hasPreparedCompressedMatrix = false;
     bool usedAlgebraicMultigrid = false;
 

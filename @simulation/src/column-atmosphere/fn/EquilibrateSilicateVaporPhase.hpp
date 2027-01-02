@@ -5,67 +5,14 @@
 #include "column-atmosphere/fn/EquilibrateAtmosphericVaporPhases.hpp"
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
+#include "column-atmosphere/schema/AtmospherePhaseClosureWorkspace.hpp"
 #include "column-atmosphere/schema/VaporPhaseEquilibriumDelta.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <vector>
 
 namespace derivean::simulation::columnAtmosphere::detail {
-
-// Reusable thread-local scratch workspace for coupled atmosphere/surface vapor-phase equilibrium iterations,
-// preserving vector capacities across iterations and steps while resetting all state cleanly before each run.
-struct AtmospherePhaseClosureWorkspace {
-    std::vector<double> condensationWeights;
-    std::vector<double> evaporationWeights;
-    std::vector<double> closureCondensationWeights;
-    std::vector<double> closureEvaporationWeights;
-    std::vector<double> withdrawnPerColumn;
-    std::vector<double> lostIcePerColumn;
-    std::vector<double> localCoolingJoules;
-    std::vector<double> bufferWeights;
-    std::vector<double> hotVaporizeWeights;
-    std::vector<double> hotVaporizeMaximumRemovalKilograms;
-    std::vector<double> condensationBasaltWeights;
-    std::vector<double> appliedBasaltDelta;
-    std::vector<double> localEnthalpy;
-    std::vector<double> hotSilicateAreas;
-    std::vector<double> hotSilicateInitialTemperatures;
-    std::vector<double> hotSilicateBasaltMasses;
-    std::vector<double> hotSilicateChunkPressureSums;
-    std::vector<double> hotSilicateChunkDerivativeSums;
-    std::vector<double> hotSilicateChunkVaporizingBasaltSums;
-    double condensationLatentEnergyScaleJoules = 0.0;
-    double evaporationLatentEnergyScaleJoules = 0.0;
-    double closureCondensationLatentScaleJoules = 0.0;
-    double closureEvaporationLatentScaleJoules = 0.0;
-    bool hasWaterCondensation = false;
-    bool hasWaterEvaporation = false;
-    bool hasSilicatePhaseChange = false;
-    bool closureHadWaterCondensation = false;
-    bool closureHadWaterEvaporation = false;
-
-    void resetForRun() noexcept {
-        resetForIteration();
-        closureCondensationWeights.clear();
-        closureEvaporationWeights.clear();
-        closureCondensationLatentScaleJoules = 0.0;
-        closureEvaporationLatentScaleJoules = 0.0;
-        closureHadWaterCondensation = false;
-        closureHadWaterEvaporation = false;
-    }
-
-    void resetForIteration() noexcept {
-        condensationWeights.clear();
-        evaporationWeights.clear();
-        condensationLatentEnergyScaleJoules = 0.0;
-        evaporationLatentEnergyScaleJoules = 0.0;
-        hasWaterCondensation = false;
-        hasWaterEvaporation = false;
-        hasSilicatePhaseChange = false;
-    }
-};
 
 // Local hot-column Hertz-Knudsen silicate rock-vapor Dalton equilibrium (Stewart et al. 2019; Zahnle et al. 2007).
 // Skips the 655 KB hot-silicate weight zero-fill entirely when no column reaches 1200 K and silicate vapor is zero.

@@ -8,6 +8,7 @@
 #include "crustal-impacts/fn/EvaluateObliqueCraterGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/VoronoiGridGeometryCache.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 #include "voronoi-sphere/location/fn/LocateDelaunayCell.hpp"
 
@@ -68,9 +69,10 @@ std::expected<void, std::string> evolveSurvivingSubResolutionMacroCraters(
     const std::uint32_t cellCount = grid.totalCellCount;
     const std::size_t firstNewIndex = newlyCreated != nullptr ? newlyCreated->firstNewMacroCraterIndex : inputCount;
 
-    thread_local detail::MacroCraterEvolutionWorkspace threadLocalWorkspace{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<detail::MacroCraterEvolutionWorkspace>
+        threadLocalWorkspaceScratch{};
     // Bind caller-thread workspace via automatic pointer so WorkQueue worker lambdas never resolve their own empty TLS.
-    detail::MacroCraterEvolutionWorkspace* const workspacePointer = &threadLocalWorkspace;
+    detail::MacroCraterEvolutionWorkspace* const workspacePointer = &threadLocalWorkspaceScratch.get();
     detail::MacroCraterEvolutionWorkspace& workspace = *workspacePointer;
     workspace.evolvedRecords.resize(inputCount);
     workspace.survivedFlags.assign(inputCount, 0U);
@@ -173,8 +175,9 @@ std::expected<void, std::string> evolveSurvivingSubResolutionMacroCraters(
                     }
                 }
 
-                // Semigroup-invariant fluvial, glacial, and coastal bedrock denudation (Craddock & Howard 2002; Howard
-                // 2007): removing one relief scale H = max(10 m, 0.65 * (h_rim + 0.5 * d_exc)) lowers rim by 1 - 1/e.
+                // Merge semigroup-invariant denudation, tectonic strain, aeolian abrasion, and Solomon-Comer-Head
+                // viscoelastic relaxation optical depths into a single std::exp evaluation per macro crater.
+                double stepOpticalDepthIncrement = 0.0;
                 if (hostCell < surfaceResurfacing.cellStepErodedRockDepthMeters.size() && timeFraction > 0.0) {
                     const double rawErodedRockDepthMeters =
                         static_cast<double>(surfaceResurfacing.cellStepErodedRockDepthMeters[hostCell]);
@@ -183,42 +186,37 @@ std::expected<void, std::string> evolveSurvivingSubResolutionMacroCraters(
                         const double craterReliefScaleMeters =
                             computeCraterDenudationReliefScaleMeters(static_cast<double>(crater.rimHeightMeters),
                                                                      static_cast<double>(crater.excavationDepthMeters));
-                        retentionFactor *=
-                            std::exp(-std::min(erodedRockDepthIncrementMeters / craterReliefScaleMeters, 60.0));
+                        stepOpticalDepthIncrement += erodedRockDepthIncrementMeters / craterReliefScaleMeters;
                     }
                 }
 
                 const double tectonicStrain = columns.strainRatePerSecond[hostCell] * effectiveDurationSeconds;
                 if (tectonicStrain > 0.0) {
-                    retentionFactor *= std::exp(
-                        -std::min(tectonicStrain / crustalImpacts::craterTectonicDegradationStrainScale, 60.0));
+                    stepOpticalDepthIncrement += tectonicStrain / crustalImpacts::craterTectonicDegradationStrainScale;
                 }
 
-                // Semigroup-invariant aeolian crater abrasion & rim-to-floor infill diffusion (Golombek et al. 2006,
-                // 2014; Fassett & Thomson 2014): tau_aeolian = 4 * kappa_aeolian * dt / R_rim^2, strictly masked to
-                // subaerial, ice-free, bare or sparsely vegetated host columns (0.0 underwater).
                 if (aeolianDiffusivity > 0.0 && effectiveDurationSeconds > 0.0) {
                     const double aeolianExposure =
                         resolveColumnAeolianCraterExposure(columns, surfaceResurfacing, hostCell);
                     if (aeolianExposure > 0.0) {
                         const double rimRadius = std::max(static_cast<double>(crater.rimRadiusMeters), 1.0);
-                        const double aeolianOpticalDepth =
+                        stepOpticalDepthIncrement +=
                             ((4.0 * aeolianDiffusivity * effectiveDurationSeconds) / (rimRadius * rimRadius)) *
                             competence * aeolianExposure;
-                        retentionFactor *= std::exp(-std::min(aeolianOpticalDepth, 60.0));
                     }
                 }
 
-                // Solomon, Comer & Head (1982) viscoelastic relaxation using two-segment crustal/Moho geotherm and
-                // composition-aware ShearViscosity.cpp rheology (explicit felsic + iron mass fractions).
                 if (effectiveDurationSeconds > 0.0) {
                     const double craterDiameterMeters = 2.0 * static_cast<double>(crater.rimRadiusMeters);
                     const double relaxationRatePerSecond = computeColumnCraterViscousRelaxationRatePerSecond(
                         columns, hostCell, craterDiameterMeters, gravityMetersPerSecondSquared);
                     if (relaxationRatePerSecond > 0.0 && std::isfinite(relaxationRatePerSecond)) {
-                        retentionFactor *=
-                            std::exp(-std::min(effectiveDurationSeconds * relaxationRatePerSecond, 60.0));
+                        stepOpticalDepthIncrement += effectiveDurationSeconds * relaxationRatePerSecond;
                     }
+                }
+
+                if (stepOpticalDepthIncrement > 0.0) {
+                    retentionFactor *= std::exp(-std::min(stepOpticalDepthIncrement, 60.0));
                 }
 
                 crater.degradationFraction = static_cast<float>(

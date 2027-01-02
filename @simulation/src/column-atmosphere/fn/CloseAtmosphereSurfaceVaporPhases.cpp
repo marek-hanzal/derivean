@@ -1,4 +1,4 @@
-// Cohesive coupled atmosphere-surface vapor-phase equilibrium closure (284 lines): iterates H2O/silicate Dalton phase
+// Cohesive coupled atmosphere-surface vapor-phase equilibrium closure (303 lines): iterates H2O/silicate Dalton phase
 // equilibration, weighted crust latent enthalpy exchange, and targeted surface thermal/basalt refresh.
 #include "column-atmosphere/fn/EvolveColumnAtmosphereInternal.hpp"
 
@@ -13,6 +13,7 @@
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -95,19 +96,36 @@ VaporPhaseEquilibriumDelta equilibrateAtmosphericVaporPhases(planetColumns::Plan
         if (takenFromSpatial > 0.0) {
             workspace.localCoolingJoules.assign(cellCount, 0.0);
             workspace.evaporationWeights.assign(cellCount, 0.0);
-            for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-                const double evaporatedMass = workspace.withdrawnPerColumn[cellIndex];
-                const double lostIceMass = workspace.lostIcePerColumn[cellIndex];
-                if (evaporatedMass > 0.0 || lostIceMass > 0.0) {
-                    const double localLatent = computeWaterLatentHeatOfVaporizationJoulesPerKilogram(
-                        std::max(columns.surfaceTemperatureKelvin[cellIndex], 10.0));
-                    const double localEnergy =
-                        evaporatedMass * localLatent + lostIceMass * waterLatentHeatOfFusionJoulesPerKilogram;
-                    workspace.localCoolingJoules[cellIndex] = -localEnergy;
-                    workspace.evaporationWeights[cellIndex] = localEnergy;
-                    workspace.evaporationLatentEnergyScaleJoules += localEnergy;
-                }
-            }
+            const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
+            const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
+            planetColumns::DeterministicChunkBuffer<double> chunkLatentScale(chunkCount, 0.0);
+            double* chunkLatentScaleData = chunkLatentScale.data();
+            const double* withdrawnData = workspace.withdrawnPerColumn.data();
+            const double* lostIceData = workspace.lostIcePerColumn.data();
+            double* localCoolingData = workspace.localCoolingJoules.data();
+            double* evaporationWeightsData = workspace.evaporationWeights.data();
+            core::WorkQueue* activeQueue = (cellCount >= 4096U) ? workQueue : nullptr;
+            planetColumns::dispatchDeterministicChunks(
+                cellCount, chunkSize, activeQueue,
+                [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                    world::CompensatedSum localScaleSum{};
+                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                        const double evaporatedMass = withdrawnData[cellIndex];
+                        const double lostIceMass = lostIceData[cellIndex];
+                        if (evaporatedMass > 0.0 || lostIceMass > 0.0) {
+                            const double localLatent = computeWaterLatentHeatOfVaporizationJoulesPerKilogram(
+                                std::max(columns.surfaceTemperatureKelvin[cellIndex], 10.0));
+                            const double localEnergy =
+                                evaporatedMass * localLatent + lostIceMass * waterLatentHeatOfFusionJoulesPerKilogram;
+                            localCoolingData[cellIndex] = -localEnergy;
+                            evaporationWeightsData[cellIndex] = localEnergy;
+                            world::accumulate(localScaleSum, localEnergy);
+                        }
+                    }
+                    chunkLatentScaleData[chunkIndex] = world::combined(localScaleSum);
+                });
+            workspace.evaporationLatentEnergyScaleJoules +=
+                planetColumns::sumDeterministicChunkTotals(chunkLatentScale.span());
             const double appliedLocalCooling =
                 transferLocalColumnCrustThermalEnergy(columns, workspace.localCoolingJoules, workQueue);
             atmosphere.volatileAndAtmosphereInternalEnergyJoules -= appliedLocalCooling;
@@ -193,7 +211,9 @@ void runCoupledSurfacePhaseClosure(planetColumns::PlanetColumns& columns, Global
                                    int maximumIterations) {
     auto& atmosphere = columns.atmosphere;
     const double clampedPendingCarbonDioxide = std::max(0.0, pendingAtmosphericCarbonDioxideKilograms);
-    thread_local AtmospherePhaseClosureWorkspace workspace{};
+    AtmospherePhaseClosureWorkspace& workspace = acquireThreadLocalAtmospherePhaseClosureWorkspace();
+    scratchMemory::ScopedPooledWorkspace<AtmospherePhaseClosureWorkspace> pooledWorkspace(workspace,
+                                                                                          columns.columnCount());
     workspace.resetForRun();
     bool deferredAlbedoRefreshNeeded = false;
     double lastMinimumSurfaceTemperatureKelvin = workingSurface.meanSurfaceTemperatureKelvin;

@@ -55,12 +55,13 @@ std::expected<ColumnAtmosphereStepSummary, std::string> evolveColumnAtmosphere(
                                               workQueue, outgassingResult.stepCarbonDioxideSupplyKilograms, 4);
         summary.weatheredCarbonDioxideMassKilograms = solveCoupledCarbonateSilicateWeathering(
             columns, workingSurface, interval, outgassingResult.stepCarbonDioxideSupplyKilograms);
-        summary.spaceEscapedMassKilograms = applySecularAtmosphericEscape(columns, workingSurface, interval, workQueue);
+        double postEscapeSpatialWaterMass = workingSurface.totalSpatialSurfaceWaterMassKilograms;
+        double postEscapeSpatialIceMass = workingSurface.totalSpatialSurfaceIceMassKilograms;
+        summary.spaceEscapedMassKilograms = applySecularAtmosphericEscape(
+            columns, workingSurface, interval, workQueue, &postEscapeSpatialWaterMass, &postEscapeSpatialIceMass);
         if (summary.spaceEscapedMassKilograms > 0.0 && workingSurface.totalSpatialSurfaceWaterMassKilograms > 0.0) {
-            workingSurface.totalSpatialSurfaceWaterMassKilograms =
-                columnHydrosphere::sumTotalSpatialSurfaceWaterEquivalentMassKilograms(columns, workQueue);
-            workingSurface.totalSpatialSurfaceIceMassKilograms =
-                columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns, workQueue);
+            workingSurface.totalSpatialSurfaceWaterMassKilograms = postEscapeSpatialWaterMass;
+            workingSurface.totalSpatialSurfaceIceMassKilograms = postEscapeSpatialIceMass;
         }
     }
 

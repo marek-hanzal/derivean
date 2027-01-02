@@ -11,6 +11,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
 
@@ -164,7 +165,8 @@ GlobalColumnSurfaceSummary summarizeGlobalSurfaceColumns(const planetColumns::Pl
     if (atmosphereActive && !columns.parameters.uniformInsolationControl && hasCondensedSurfaceWater &&
         !surfaceHotAndSnowFree) {
         const auto latitudeFactors = columnThermal::detail::acquireNormalizedLatitudeInsolationFactors(grid);
-        thread_local std::vector<double> terrestrialSnowCoverFraction;
+        scratchMemory::ScopedPooledVector<double> terrestrialSnowCoverScratch(cellCount);
+        auto& terrestrialSnowCoverFraction = terrestrialSnowCoverScratch.get();
         summary.meanBareBondAlbedo =
             std::clamp(columnClimate::evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
                            columns, *latitudeFactors, true, summary.totalSpatialSurfaceWaterMassKilograms,

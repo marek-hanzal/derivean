@@ -1,4 +1,4 @@
-// Cohesive right-preconditioned BiCGSTAB sparse Voronoi PDE solver (323 lines): Highway 1.4.0 SIMD vector updates,
+// Cohesive right-preconditioned BiCGSTAB sparse Voronoi PDE solver (325 lines): Highway 1.4.0 SIMD vector updates,
 // deterministic chunked CompensatedSum dots, multigrid preconditioning, and Jacobi breakdown recovery.
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 
@@ -6,6 +6,9 @@
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <hwy/highway.h>
 
@@ -34,6 +37,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
     core::WorkQueue* activeWorkQueue =
         (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells) ? workQueue : nullptr;
+    scratchMemory::ScopedPooledWorkspace<SparseVoronoiSolverWorkspace> pooledWorkspace(workspace, cellCount);
     detail::resizeSolverWorkspace(workspace, cellCount, chunkCount);
     const bool useWarmStart = warmStartFromSolution && (solution.size() == cellCount);
     if (!useWarmStart) {
@@ -92,10 +96,13 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
         if (!useMultigrid) {
             return;
         }
+        bool allFinite = true;
         applySparseVoronoiMultigridCycle(linearSystem, *multigridHierarchy, workspace.inverseDiagonal, inputVector,
-                                         outputVector, chunkSize, activeWorkQueue);
-        if (!detail::verifyFinitePreconditionerOrFallbackJacobi(inputVector, workspace.inverseDiagonal, outputVector,
-                                                                chunkSize, activeWorkQueue)) {
+                                         outputVector, chunkSize, activeWorkQueue, &allFinite);
+        if (!allFinite) {
+            for (std::size_t fillIndex = 0U; fillIndex < cellCount; ++fillIndex) {
+                outputVector[fillIndex] = inverseDiagonal[fillIndex] * inputVector[fillIndex];
+            }
             useMultigrid = false;
         }
     };
@@ -139,7 +146,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                 const std::size_t laneCount = highway::Lanes(doubleTag);
                 const auto negativeAlphaVector = highway::Set(doubleTag, -stepAlpha);
                 world::CompensatedSum localIntermediateNorm{};
-                alignas(64) double laneSquares[16]{};
+                planetColumns::HighwayCompensatedAccumulator intermediateNormAccumulator(doubleTag);
                 std::size_t cellIndex = beginIndex;
                 if (laneCount <= 16U) {
                     for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
@@ -152,11 +159,9 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                                 highway::Mul(highway::LoadU(doubleTag, inverseDiagonal + cellIndex), nextValue),
                                 doubleTag, preconditionedIntermediate + cellIndex);
                         }
-                        highway::Store(highway::Mul(nextValue, nextValue), doubleTag, laneSquares);
-                        for (std::size_t lane = 0U; lane < laneCount; ++lane) {
-                            world::accumulate(localIntermediateNorm, laneSquares[lane]);
-                        }
+                        intermediateNormAccumulator.accumulate(highway::Mul(nextValue, nextValue));
                     }
+                    intermediateNormAccumulator.flushInto(localIntermediateNorm);
                 }
                 for (; cellIndex < endIndex; ++cellIndex) {
                     const double value = residualData[cellIndex] - stepAlpha * matrixTimesDirection[cellIndex];
@@ -208,8 +213,8 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                 const auto negativeOmegaVector = highway::Set(doubleTag, -stabilizationOmega);
                 world::CompensatedSum localResidualNorm{};
                 world::CompensatedSum localNextShadowDot{};
-                alignas(64) double laneResidualSquares[16]{};
-                alignas(64) double laneShadowProducts[16]{};
+                planetColumns::HighwayCompensatedAccumulator residualNormAccumulator(doubleTag);
+                planetColumns::HighwayCompensatedAccumulator shadowDotAccumulator(doubleTag);
                 std::size_t cellIndex = beginIndex;
                 if (laneCount <= 16U) {
                     for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
@@ -223,14 +228,12 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                             negativeOmegaVector, highway::LoadU(doubleTag, matrixTimesIntermediate + cellIndex),
                             highway::LoadU(doubleTag, intermediateResidual + cellIndex));
                         highway::StoreU(updatedResidual, doubleTag, residualData + cellIndex);
-                        highway::Store(highway::Mul(updatedResidual, updatedResidual), doubleTag, laneResidualSquares);
-                        highway::Store(highway::Mul(highway::LoadU(doubleTag, shadowData + cellIndex), updatedResidual),
-                                       doubleTag, laneShadowProducts);
-                        for (std::size_t lane = 0U; lane < laneCount; ++lane) {
-                            world::accumulate(localResidualNorm, laneResidualSquares[lane]);
-                            world::accumulate(localNextShadowDot, laneShadowProducts[lane]);
-                        }
+                        residualNormAccumulator.accumulate(highway::Mul(updatedResidual, updatedResidual));
+                        shadowDotAccumulator.accumulate(
+                            highway::Mul(highway::LoadU(doubleTag, shadowData + cellIndex), updatedResidual));
                     }
+                    residualNormAccumulator.flushInto(localResidualNorm);
+                    shadowDotAccumulator.flushInto(localNextShadowDot);
                 }
                 for (; cellIndex < endIndex; ++cellIndex) {
                     solutionData[cellIndex] += stepAlpha * preconditionedDirection[cellIndex] +
@@ -313,9 +316,10 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                                                         core::WorkQueue* workQueue, double relativeTolerance,
                                                         std::uint32_t maximumIterations,
                                                         SparseVoronoiMultigridHierarchy* multigridHierarchy) {
-    thread_local SparseVoronoiSolverWorkspace threadLocalWorkspace{};
-    return solveSparseVoronoiLinearSystem(linearSystem, solution, threadLocalWorkspace, warmStartFromSolution,
-                                          workQueue, relativeTolerance, maximumIterations, multigridHierarchy);
+    thread_local scratchMemory::ManagedThreadLocalScratch<SparseVoronoiSolverWorkspace> threadLocalWorkspaceScratch{};
+    return solveSparseVoronoiLinearSystem(linearSystem, solution, threadLocalWorkspaceScratch.get(),
+                                          warmStartFromSolution, workQueue, relativeTolerance, maximumIterations,
+                                          multigridHierarchy);
 }
 
 } // namespace derivean::simulation::columnClimate

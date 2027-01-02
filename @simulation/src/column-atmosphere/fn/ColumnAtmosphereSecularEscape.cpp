@@ -59,7 +59,14 @@ double computeThermalJeansMassLossRateKilogramsPerSecond(double speciesMassKilog
 }
 
 double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, const GlobalColumnSurfaceSummary& surface,
-                                     const time::PhysicalInterval& interval, core::WorkQueue* workQueue) {
+                                     const time::PhysicalInterval& interval, core::WorkQueue* workQueue,
+                                     double* postEscapeSpatialWaterMassOut, double* postEscapeSpatialIceMassOut) {
+    if (postEscapeSpatialWaterMassOut != nullptr) {
+        *postEscapeSpatialWaterMassOut = surface.totalSpatialSurfaceWaterMassKilograms;
+    }
+    if (postEscapeSpatialIceMassOut != nullptr) {
+        *postEscapeSpatialIceMassOut = surface.totalSpatialSurfaceIceMassKilograms;
+    }
     auto& atmosphere = columns.atmosphere;
     const double durationSeconds = interval.durationSeconds.toDouble();
     const double midpointSeconds = interval.beginSeconds.toDouble() + 0.5 * durationSeconds;
@@ -130,12 +137,21 @@ double applySecularAtmosphericEscape(planetColumns::PlanetColumns& columns, cons
                                            ? columnHydrosphere::withdrawSpatialSurfaceWaterMassKilograms(
                                                  columns, requestedSpatialLoss, workQueue)
                                            : 0.0;
+            double remainingSpatialIceMass = surface.totalSpatialSurfaceIceMassKilograms;
+            if (spatialLoss > 0.0) {
+                remainingSpatialIceMass = columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns, workQueue);
+                if (postEscapeSpatialWaterMassOut != nullptr) {
+                    *postEscapeSpatialWaterMassOut =
+                        columnHydrosphere::sumTotalSpatialSurfaceWaterEquivalentMassKilograms(columns, workQueue);
+                }
+                if (postEscapeSpatialIceMassOut != nullptr) {
+                    *postEscapeSpatialIceMassOut = remainingSpatialIceMass;
+                }
+            }
             const double lostIceMass =
-                spatialLoss > 0.0
-                    ? std::clamp(surface.totalSpatialSurfaceIceMassKilograms -
-                                     columnHydrosphere::sumSpatialSurfaceIceMassKilograms(columns, workQueue),
-                                 0.0, spatialLoss)
-                    : 0.0;
+                spatialLoss > 0.0 ? std::clamp(surface.totalSpatialSurfaceIceMassKilograms - remainingSpatialIceMass,
+                                               0.0, spatialLoss)
+                                  : 0.0;
             const double actualCondensedLoss = bufferLoss + spatialLoss;
             const double totalWaterLoss = actualCondensedLoss + vaporLoss;
             if (totalWaterLoss > 0.0) {

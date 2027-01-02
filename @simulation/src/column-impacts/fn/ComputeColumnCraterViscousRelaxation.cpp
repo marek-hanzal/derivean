@@ -15,17 +15,15 @@
 
 namespace derivean::simulation::columnImpacts {
 
-double computeColumnCraterViscousRelaxationRatePerSecond(const planetColumns::PlanetColumns& columns,
-                                                         std::uint32_t cellIndex, double craterDiameterMeters,
-                                                         double gravityMetersPerSecondSquared) noexcept {
-    if (!(craterDiameterMeters > 0.0) || !(gravityMetersPerSecondSquared > 0.0)) {
-        return 0.0;
+PreparedColumnCraterRelaxationState prepareColumnCraterRelaxationState(const planetColumns::PlanetColumns& columns,
+                                                                       std::uint32_t cellIndex,
+                                                                       double gravityMetersPerSecondSquared) noexcept {
+    PreparedColumnCraterRelaxationState prepared{};
+    prepared.gravityMetersPerSecondSquared = gravityMetersPerSecondSquared;
+    if (!(gravityMetersPerSecondSquared > 0.0)) {
+        return prepared;
     }
-    const double flowDepthMeters =
-        std::min(crustalImpacts::craterViscousRelaxationDepthToDiameterRatio * craterDiameterMeters,
-                 crustalImpacts::craterViscousRelaxationMaximumFlowDepthMeters);
     const auto bulk = planetColumns::computeColumnCrustBulkProperties(columns, cellIndex);
-    const double hostDensity = bulk.bulkDensityKilogramsPerCubicMeter;
     const auto phase = planetColumns::computeCrustPhaseProperties(bulk.felsicMassFraction, bulk.ironMassFraction);
     const double skinTemperatureKelvin = std::max(columns.surfaceTemperatureKelvin[cellIndex], 1.0);
     const double bulkCrustTemperatureKelvin =
@@ -46,6 +44,40 @@ double computeColumnCraterViscousRelaxationRatePerSecond(const planetColumns::Pl
         std::clamp(skinTemperatureKelvin + (bulkCrustTemperatureKelvin - skinTemperatureKelvin) /
                                                std::max(1.0 - 0.5 * conductiveCrustFraction, 0.5),
                    bulkCrustTemperatureKelvin, mantleTemperatureKelvin);
+    const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+        columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex],
+        columns.lithosphereThicknessMeters[cellIndex]);
+
+    prepared.hostDensityKilogramsPerCubicMeter = bulk.bulkDensityKilogramsPerCubicMeter;
+    prepared.felsicMassFraction = bulk.felsicMassFraction;
+    prepared.ironMassFraction = bulk.ironMassFraction;
+    prepared.solidusTemperatureKelvin = phase.solidusTemperatureKelvin;
+    prepared.liquidusTemperatureKelvin = phase.liquidusTemperatureKelvin;
+    prepared.skinTemperatureKelvin = skinTemperatureKelvin;
+    prepared.interiorCrustTemperatureKelvin = interiorCrustTemperatureKelvin;
+    prepared.mantleTemperatureKelvin = mantleTemperatureKelvin;
+    prepared.crustThicknessMeters = crustThicknessMeters;
+    prepared.rawLithosphereThicknessMeters = rawLithosphereThicknessMeters;
+    prepared.fluidMobility = rheology::smoothMeltMobilityFactor(surfaceAccessibleLiquidFraction);
+    return prepared;
+}
+
+double computePreparedColumnCraterViscousRelaxationRatePerSecond(PreparedColumnCraterRelaxationState& prepared,
+                                                                 double craterDiameterMeters) noexcept {
+    const double gravityMetersPerSecondSquared = prepared.gravityMetersPerSecondSquared;
+    if (!(craterDiameterMeters > 0.0) || !(gravityMetersPerSecondSquared > 0.0)) {
+        return 0.0;
+    }
+    const double hostDensity = prepared.hostDensityKilogramsPerCubicMeter;
+    const double skinTemperatureKelvin = prepared.skinTemperatureKelvin;
+    const double interiorCrustTemperatureKelvin = prepared.interiorCrustTemperatureKelvin;
+    const double mantleTemperatureKelvin = prepared.mantleTemperatureKelvin;
+    const double crustThicknessMeters = prepared.crustThicknessMeters;
+    const double rawLithosphereThicknessMeters = prepared.rawLithosphereThicknessMeters;
+
+    const double flowDepthMeters =
+        std::min(crustalImpacts::craterViscousRelaxationDepthToDiameterRatio * craterDiameterMeters,
+                 crustalImpacts::craterViscousRelaxationMaximumFlowDepthMeters);
     const double crustFlowDepthMeters = std::min(flowDepthMeters, crustThicknessMeters);
     const double depthFraction = [&]() noexcept {
         if (rawLithosphereThicknessMeters < crustThicknessMeters) {
@@ -58,13 +90,9 @@ double computeColumnCraterViscousRelaxationRatePerSecond(const planetColumns::Pl
     const double crustFlowTemperatureKelvin =
         skinTemperatureKelvin + depthFraction * (interiorCrustTemperatureKelvin - skinTemperatureKelvin);
     const double crustFlowPressurePascals = hostDensity * gravityMetersPerSecondSquared * crustFlowDepthMeters;
-    const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
-        columns.surfaceTemperatureKelvin[cellIndex], columns.surfaceLiquidFraction[cellIndex],
-        columns.lithosphereThicknessMeters[cellIndex]);
-    const double fluidMobility = rheology::smoothMeltMobilityFactor(surfaceAccessibleLiquidFraction);
     const double crustViscosityPascalSeconds = crustalImpacts::computeCrustalRelaxationViscosityPascalSeconds(
-        bulk.felsicMassFraction, bulk.ironMassFraction, crustFlowPressurePascals, crustFlowTemperatureKelvin,
-        phase.solidusTemperatureKelvin, phase.liquidusTemperatureKelvin, fluidMobility);
+        prepared.felsicMassFraction, prepared.ironMassFraction, crustFlowPressurePascals, crustFlowTemperatureKelvin,
+        prepared.solidusTemperatureKelvin, prepared.liquidusTemperatureKelvin, prepared.fluidMobility);
 
     double effectiveViscosityPascalSeconds = crustViscosityPascalSeconds;
     // Closed-form Cathles (1975, Ch. III) / Solomon, Comer & Head (1982, Eqs. 5-6) two-layer biharmonic Stokes
@@ -79,24 +107,34 @@ double computeColumnCraterViscousRelaxationRatePerSecond(const planetColumns::Pl
         (2.0 * std::numbers::pi * crustThicknessMeters) / std::max(craterDiameterMeters, 1.0);
     if (wavenumberThicknessProduct < 20.0) {
         const double mantleSampleDepthMeters = std::max(flowDepthMeters, crustThicknessMeters);
-        const double lithosphereThicknessMeters = std::max(rawLithosphereThicknessMeters, crustThicknessMeters);
-        const double mantleSpanMeters = std::max(lithosphereThicknessMeters - crustThicknessMeters, 1000.0);
-        const double mantleDepthFraction =
-            std::clamp((mantleSampleDepthMeters - crustThicknessMeters) / mantleSpanMeters, 0.0, 1.0);
-        const double mantleFlowTemperatureKelvin =
-            interiorCrustTemperatureKelvin +
-            mantleDepthFraction * (mantleTemperatureKelvin - interiorCrustTemperatureKelvin);
-        const double mantleFlowPressurePascals =
-            hostDensity * gravityMetersPerSecondSquared * crustThicknessMeters +
-            thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter *
-                gravityMetersPerSecondSquared * (mantleSampleDepthMeters - crustThicknessMeters);
-        const auto [mantleSolidus, mantleLiquidus] = thermodynamics::solidusAndLiquidusTemperaturesKelvin(
-            thermodynamics::forsteriteEquationOfState, mantleFlowPressurePascals);
-        const double mantleLiquidFraction = std::clamp(
-            (mantleFlowTemperatureKelvin - mantleSolidus) / std::max(mantleLiquidus - mantleSolidus, 50.0), 0.0, 1.0);
-        const double mantleViscosityPascalSeconds = rheology::computeEffectiveShearViscosityFromEquationOfState(
-            thermodynamics::forsteriteEquationOfState, mantleFlowPressurePascals, mantleFlowTemperatureKelvin,
-            mantleLiquidFraction);
+        double mantleViscosityPascalSeconds = 0.0;
+        if (mantleSampleDepthMeters == crustThicknessMeters && prepared.hasCachedMohoMantleViscosity) {
+            mantleViscosityPascalSeconds = prepared.mohoMantleViscosityPascalSeconds;
+        } else {
+            const double lithosphereThicknessMeters = std::max(rawLithosphereThicknessMeters, crustThicknessMeters);
+            const double mantleSpanMeters = std::max(lithosphereThicknessMeters - crustThicknessMeters, 1000.0);
+            const double mantleDepthFraction =
+                std::clamp((mantleSampleDepthMeters - crustThicknessMeters) / mantleSpanMeters, 0.0, 1.0);
+            const double mantleFlowTemperatureKelvin =
+                interiorCrustTemperatureKelvin +
+                mantleDepthFraction * (mantleTemperatureKelvin - interiorCrustTemperatureKelvin);
+            const double mantleFlowPressurePascals =
+                hostDensity * gravityMetersPerSecondSquared * crustThicknessMeters +
+                thermodynamics::forsteriteEquationOfState.referenceDensityKilogramsPerCubicMeter *
+                    gravityMetersPerSecondSquared * (mantleSampleDepthMeters - crustThicknessMeters);
+            const auto [mantleSolidus, mantleLiquidus] = thermodynamics::solidusAndLiquidusTemperaturesKelvin(
+                thermodynamics::forsteriteEquationOfState, mantleFlowPressurePascals);
+            const double mantleLiquidFraction = std::clamp((mantleFlowTemperatureKelvin - mantleSolidus) /
+                                                               std::max(mantleLiquidus - mantleSolidus, 50.0),
+                                                           0.0, 1.0);
+            mantleViscosityPascalSeconds = rheology::computeEffectiveShearViscosityFromEquationOfState(
+                thermodynamics::forsteriteEquationOfState, mantleFlowPressurePascals, mantleFlowTemperatureKelvin,
+                mantleLiquidFraction);
+            if (mantleSampleDepthMeters == crustThicknessMeters) {
+                prepared.mohoMantleViscosityPascalSeconds = mantleViscosityPascalSeconds;
+                prepared.hasCachedMohoMantleViscosity = true;
+            }
+        }
 
         const double totalViscosityPascalSeconds = crustViscosityPascalSeconds + mantleViscosityPascalSeconds;
         if (totalViscosityPascalSeconds > 0.0 && std::isfinite(totalViscosityPascalSeconds)) {
@@ -175,6 +213,17 @@ double computeColumnCraterViscousRelaxationRatePerSecond(const planetColumns::Pl
         return 0.0;
     }
     return 1.0 / relaxationTimescaleSeconds;
+}
+
+double computeColumnCraterViscousRelaxationRatePerSecond(const planetColumns::PlanetColumns& columns,
+                                                         std::uint32_t cellIndex, double craterDiameterMeters,
+                                                         double gravityMetersPerSecondSquared) noexcept {
+    if (!(craterDiameterMeters > 0.0) || !(gravityMetersPerSecondSquared > 0.0)) {
+        return 0.0;
+    }
+    PreparedColumnCraterRelaxationState prepared =
+        prepareColumnCraterRelaxationState(columns, cellIndex, gravityMetersPerSecondSquared);
+    return computePreparedColumnCraterViscousRelaxationRatePerSecond(prepared, craterDiameterMeters);
 }
 
 } // namespace derivean::simulation::columnImpacts

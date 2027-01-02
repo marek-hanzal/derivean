@@ -31,6 +31,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
+#include "planet-columns/fn/CopyPlanetColumns.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/fn/PlanetColumnBalance.hpp"
 #include "planet-columns/fn/PlanetColumnInitialization.hpp"
@@ -38,6 +39,7 @@
 #include "planet-evolution/fn/AdvancePlanetColumns.hpp"
 #include "planet-evolution/fn/InitializePlanetEvolution.hpp"
 #include "rheology/fn/MeltMobility.hpp"
+#include "scratch-memory/fn/ReleaseSimulationScratchMemory.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
 #include <algorithm>
@@ -3985,6 +3987,93 @@ void checkDeterministicChunkBufferAndBoundaryGuards(int& failures) {
                                "evaluatePairEdgeDamage guards negative and non-finite operands individually");
 }
 
+void checkScratchReleaseAndParallelCopyParity(int& failures) {
+    planetColumns::PlanetParameters parameters{};
+    parameters.seed = 42U;
+    parameters.subdivisionLevel = 3U;
+    parameters.mixingAmplitude = 0.05;
+    auto initialized = planetEvolution::initializePlanetColumns(parameters);
+    requireSimulationCondition(failures, initialized.has_value(),
+                               "Seed 42 L=3 initializes for parallel copy and scratch release check");
+    if (!initialized) {
+        return;
+    }
+
+    core::WorkQueue workQueue(4U);
+    const planetEvolution::PlanetStepInputs inputs{.workQueue = &workQueue};
+    const std::int64_t oneMillionYearsSeconds = static_cast<std::int64_t>(1.0e6 * chronology::secondsPerJulianYear);
+    const time::PhysicalInterval firstInterval{
+        .beginSeconds = time::ExactSeconds{0},
+        .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds},
+    };
+    const auto firstStep = planetEvolution::advancePlanetColumns(*initialized, firstInterval, inputs);
+    requireSimulationCondition(failures, firstStep.has_value(), "First 1 Myr step succeeds before copy/reclaim check");
+    if (!firstStep) {
+        return;
+    }
+    const auto& source = firstStep->columns;
+
+    auto verifyBitExactCopy = [&](const planetColumns::PlanetColumns& copied, const char* label) {
+        bool equal = (copied.revision == source.revision) &&
+                     (copied.cumulativeRadiatedEnergyJoules == source.cumulativeRadiatedEnergyJoules) &&
+                     (copied.surfaceTemperatureKelvin == source.surfaceTemperatureKelvin) &&
+                     (copied.elevationMeters == source.elevationMeters) &&
+                     (copied.basaltMassKilograms == source.basaltMassKilograms) &&
+                     (copied.waterMassKilograms == source.waterMassKilograms) &&
+                     (copied.plateVelocityEastMetersPerSecond == source.plateVelocityEastMetersPerSecond) &&
+                     (copied.stratigraphy.activeUnitCount == source.stratigraphy.activeUnitCount) &&
+                     (copied.stratigraphy.exposedSurface.exposedThicknessMeters ==
+                      source.stratigraphy.exposedSurface.exposedThicknessMeters) &&
+                     (copied.stratigraphy.layers.size() == source.stratigraphy.layers.size()) &&
+                     (copied.impactCraters == source.impactCraters);
+        for (std::size_t layerIndex = 0U; equal && layerIndex < source.stratigraphy.layers.size(); ++layerIndex) {
+            const auto& copiedLayer = copied.stratigraphy.layers[layerIndex];
+            const auto& sourceLayer = source.stratigraphy.layers[layerIndex];
+            equal = (copiedLayer.maficSilicateMassPerAreaKilogramsPerSquareMeter ==
+                     sourceLayer.maficSilicateMassPerAreaKilogramsPerSquareMeter) &&
+                    (copiedLayer.poreFluidMassPerAreaKilogramsPerSquareMeter ==
+                     sourceLayer.poreFluidMassPerAreaKilogramsPerSquareMeter) &&
+                    (copiedLayer.dissolvedCarbonateSoluteFraction == sourceLayer.dissolvedCarbonateSoluteFraction);
+        }
+        requireSimulationCondition(failures, equal, label);
+    };
+
+    planetColumns::PlanetColumns copiedColumns{};
+    planetColumns::copyPlanetColumnsInto(source, copiedColumns, &workQueue);
+    verifyBitExactCopy(copiedColumns, "copyPlanetColumnsInto matches source bit-exactly on fresh destination");
+
+    std::fill(copiedColumns.elevationMeters.begin(), copiedColumns.elevationMeters.end(), -9999.0);
+    std::fill(copiedColumns.surfaceTemperatureKelvin.begin(), copiedColumns.surfaceTemperatureKelvin.end(), 10.0);
+    copiedColumns.revision = 0U;
+    planetColumns::copyPlanetColumnsInto(source, copiedColumns, &workQueue);
+    verifyBitExactCopy(copiedColumns, "copyPlanetColumnsInto matches source bit-exactly on recycled destination");
+
+    const time::PhysicalInterval secondInterval{
+        .beginSeconds = time::ExactSeconds{oneMillionYearsSeconds},
+        .durationSeconds = time::ExactSeconds{oneMillionYearsSeconds},
+    };
+    const auto continuousSecondStep = planetEvolution::advancePlanetColumns(source, secondInterval, inputs);
+    scratchMemory::releaseSimulationScratchMemory(&workQueue);
+    const auto postReclaimSecondStep = planetEvolution::advancePlanetColumns(source, secondInterval, inputs);
+    requireSimulationCondition(failures, continuousSecondStep.has_value() && postReclaimSecondStep.has_value(),
+                               "Deep-Time step succeeds both before and after releaseSimulationScratchMemory");
+    if (continuousSecondStep && postReclaimSecondStep) {
+        const bool bitwiseEqualAfterReclaim =
+            std::memcmp(continuousSecondStep->columns.surfaceTemperatureKelvin.data(),
+                        postReclaimSecondStep->columns.surfaceTemperatureKelvin.data(),
+                        continuousSecondStep->columns.surfaceTemperatureKelvin.size() * sizeof(double)) == 0 &&
+            std::memcmp(continuousSecondStep->columns.elevationMeters.data(),
+                        postReclaimSecondStep->columns.elevationMeters.data(),
+                        continuousSecondStep->columns.elevationMeters.size() * sizeof(double)) == 0 &&
+            std::memcmp(continuousSecondStep->columns.mantleInternalEnergyJoules.data(),
+                        postReclaimSecondStep->columns.mantleInternalEnergyJoules.data(),
+                        continuousSecondStep->columns.mantleInternalEnergyJoules.size() * sizeof(double)) == 0 &&
+            continuousSecondStep->columns.impactCraters == postReclaimSecondStep->columns.impactCraters;
+        requireSimulationCondition(failures, bitwiseEqualAfterReclaim,
+                                   "releaseSimulationScratchMemory preserves bit-exact subsequent Deep-Time evolution");
+    }
+}
+
 } // namespace
 
 int runPlanetColumnsCoreTests() {
@@ -4001,6 +4090,7 @@ int runPlanetColumnsCoreTests() {
     checkFourPillarPlateTectonicsInvariants(failures);
     checkUnifiedViscoPlasticAndVariantAPhysics(failures);
     checkDeterministicChunkBufferAndBoundaryGuards(failures);
+    checkScratchReleaseAndParallelCopyParity(failures);
     return failures;
 }
 

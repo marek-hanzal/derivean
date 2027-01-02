@@ -1,4 +1,4 @@
-// Cohesive spatial surface-water and grounded-ice water-filling withdrawal (260 lines): removes requested evaporative
+// Cohesive spatial surface-water and grounded-ice water-filling withdrawal (256 lines): removes requested evaporative
 // mass proportionally to saturation pressure across wet ocean/lake columns first, then grounded continental ice sheets.
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 
@@ -6,6 +6,7 @@
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -16,12 +17,6 @@
 
 namespace derivean::simulation::columnHydrosphere {
 namespace {
-
-struct WaterWithdrawalScratch {
-    std::vector<double> columnWeights;
-    std::vector<double> oceanWithdrawn;
-    std::vector<double> continentalIceWithdrawn;
-};
 
 template <typename ReadAvailable>
 double runWeightedWaterFillingWithdrawal(const planetColumns::PlanetColumns& columns, double requestedMassKilograms,
@@ -167,15 +162,15 @@ double withdrawSpatialSurfaceWaterMassKilograms(planetColumns::PlanetColumns& co
         columns.surfaceIceMassKilograms.size() == cellCount && columns.surfaceIceFraction.size() == cellCount;
 
     // Tier 1: Withdraw from wet ocean/lake columns (waterMassKilograms > 0).
-    thread_local WaterWithdrawalScratch threadLocalScratch{};
-    auto& scratch = threadLocalScratch;
+    scratchMemory::ScopedPooledVector<double> columnWeightsScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> oceanWithdrawnScratch(cellCount);
     static_cast<void>(runWeightedWaterFillingWithdrawal(
         columns, requestedMassKilograms, chunkSize, chunkCount, chunkScratch, workQueue,
         [&](std::size_t columnIndex) noexcept {
             return std::max(0.0, columns.waterMassKilograms[columnIndex]);
         },
-        scratch.columnWeights, scratch.oceanWithdrawn));
-    const double* const oceanWithdrawnData = scratch.oceanWithdrawn.data();
+        columnWeightsScratch.get(), oceanWithdrawnScratch.get()));
+    const double* const oceanWithdrawnData = oceanWithdrawnScratch.get().data();
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
@@ -215,6 +210,7 @@ double withdrawSpatialSurfaceWaterMassKilograms(planetColumns::PlanetColumns& co
     // Tier 2: Only if wet ocean/lake water is exhausted, sublimate from grounded continental ice sheets.
     const double remainingAfterOcean = std::max(0.0, requestedMassKilograms - totalCommitted);
     if (hasIceArrays && remainingAfterOcean > 1.0e-15 * requestedMassKilograms) {
+        scratchMemory::ScopedPooledVector<double> continentalIceWithdrawnScratch(cellCount);
         static_cast<void>(runWeightedWaterFillingWithdrawal(
             columns, remainingAfterOcean, chunkSize, chunkCount, chunkScratch, workQueue,
             [&](std::size_t columnIndex) noexcept {
@@ -222,8 +218,8 @@ double withdrawSpatialSurfaceWaterMassKilograms(planetColumns::PlanetColumns& co
                            ? std::max(0.0, columns.surfaceIceMassKilograms[columnIndex])
                            : 0.0;
             },
-            scratch.columnWeights, scratch.continentalIceWithdrawn));
-        const double* const continentalIceWithdrawnData = scratch.continentalIceWithdrawn.data();
+            columnWeightsScratch.get(), continentalIceWithdrawnScratch.get()));
+        const double* const continentalIceWithdrawnData = continentalIceWithdrawnScratch.get().data();
         planetColumns::dispatchDeterministicChunks(
             cellCount, chunkSize, workQueue,
             [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {

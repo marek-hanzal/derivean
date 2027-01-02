@@ -9,6 +9,8 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/CompactColumnGridGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -38,7 +40,9 @@ std::expected<ColumnFlexureStepSummary, std::string> evolveColumnFlexure(
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
 
-    thread_local ColumnFlexureEvolutionWorkspace workspace{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<ColumnFlexureEvolutionWorkspace> workspaceScratch{};
+    ColumnFlexureEvolutionWorkspace& workspace = workspaceScratch.get();
+    scratchMemory::ScopedPooledWorkspace<ColumnFlexureEvolutionWorkspace> pooledWorkspace(workspace, cellCount);
     workspace.resize(cellCount, chunkCount);
     const auto compactGeometry = planetColumns::acquireCompactColumnGridGeometry(grid);
 

@@ -10,6 +10,7 @@
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/CrustalLithologyTransferHelpers.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -50,8 +51,8 @@ TerrestrialEvolutionOutput evolveColumnTerrestrialSoilAndFlora(
     const double growthRelaxation = 1.0 - std::exp(-std::min(substepYears / terrestrialBiomassTurnoverYears, 80.0));
     const double diebackRelaxation = 1.0 - std::exp(-std::min(substepYears / terrestrialDiebackTurnoverYears, 80.0));
 
-    thread_local std::vector<double> threadLocalCandidateVegetationMass;
-    auto& candidateVegetationMass = threadLocalCandidateVegetationMass;
+    scratchMemory::ScopedPooledVector<double> candidateVegetationMassScratch(cellCount);
+    auto& candidateVegetationMass = candidateVegetationMassScratch.get();
     candidateVegetationMass.assign(cellCount, 0.0);
     planetColumns::DeterministicChunkBuffer<FloraTotalsChunk> deltaBuffer(chunkCount);
     FloraTotalsChunk* deltaChunks = deltaBuffer.data();

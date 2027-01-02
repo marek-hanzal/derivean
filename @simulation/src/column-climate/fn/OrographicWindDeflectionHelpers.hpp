@@ -6,6 +6,7 @@
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 #include "work-queue/service/WorkQueue.hpp"
 
@@ -117,10 +118,10 @@ inline void applyTopographicStreamfunctionDeflection(const world::voronoiSphere:
         return;
     }
 
-    thread_local std::vector<double> threadLocalBarrierWeights;
-    thread_local std::vector<double> threadLocalScratchStreamfunction;
-    auto& barrierWeights = threadLocalBarrierWeights;
-    auto& scratchStreamfunction = threadLocalScratchStreamfunction;
+    scratchMemory::ScopedPooledVector<double> barrierWeightsScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> scratchStreamfunctionScratch(cellCount);
+    auto& barrierWeights = barrierWeightsScratch.get();
+    auto& scratchStreamfunction = scratchStreamfunctionScratch.get();
     barrierWeights.assign(cellCount, 0.0);
 
     bool hasHighTerrainBarrier = false;

@@ -2,6 +2,7 @@
 
 #include "column-erosion/schema/EdgeErosionTransfer.hpp"
 #include "column-erosion/schema/FluvialPriorityFloodEntry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -62,8 +63,109 @@ struct ColumnErosionWorkspace {
     std::vector<double> chunkMaximumRetreatMeters;
     std::vector<std::uint32_t> chunkActiveEdgeCounts;
     std::vector<FluvialPriorityFloodEntry> fluvialPriorityFloodHeap;
+    std::vector<FluvialPriorityFloodEntry> fluvialPriorityFloodPitQueue;
     std::vector<std::uint32_t> sinkOverflowVisitedEpoch;
     std::uint32_t currentSinkOverflowEpoch = 0U;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t minimumEdgeCapacity) noexcept {
+        scratchMemory::borrowPooledVector(unloadedBedrockElevationMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(effectiveSurfaceElevationMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(filledRoutingElevationMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(minimumDonorPostIncisionElevationMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(fluvialEffectiveErodibilityMetersPerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(fluvialCriticalStreamPowerThresholds, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(fluvialSurfaceLithologyMultiplier, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(runoffDischargeCubicMetersPerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(glacialIceDischargeCubicMetersPerSecond, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(downslopeReceiverCellIndices, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(downslopeCenterDistancesMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(floodSpillParentCellIndices, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(floodPopRanks, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(floodVisitedMask, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellIsLocalTopographicPit, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(sortedCellIndices, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(incomingSedimentBasaltKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(incomingSedimentFelsicKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(incomingSedimentEnergyJoules, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(incomingSedimentCoarseKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(incomingSedimentFineKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(incomingSedimentSoilKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(incomingSedimentCarbonateKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaBasaltKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaFelsicKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaCrustEnergyJoules, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaCoarseKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaFineKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaSoilKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaCarbonateKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaDepositedFreshSedimentKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaDepositedSedimentVolumeCubicMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaErodedRockDepthMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(deltaGlacialErosionDepthMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(evaporitePrecipitationDemandKilograms, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellWetNeighborFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellCoastalPerEdgeExposureFactor, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellLowestAdjacentWetElevationMeters, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorLimiter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorFelsicFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorSpecificEnthalpyJoulesPerKilogram, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorSoilStripRatio, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorCoverStripRatio, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(sinkOverflowVisitedEpoch, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(edgeRawSignedMassKilograms, minimumEdgeCapacity);
+        scratchMemory::borrowPooledVector(edgeRawRetreatMeters, minimumEdgeCapacity);
+        currentSinkOverflowEpoch = 0U;
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(unloadedBedrockElevationMeters);
+        scratchMemory::returnPooledVector(effectiveSurfaceElevationMeters);
+        scratchMemory::returnPooledVector(filledRoutingElevationMeters);
+        scratchMemory::returnPooledVector(minimumDonorPostIncisionElevationMeters);
+        scratchMemory::returnPooledVector(fluvialEffectiveErodibilityMetersPerSecond);
+        scratchMemory::returnPooledVector(fluvialCriticalStreamPowerThresholds);
+        scratchMemory::returnPooledVector(fluvialSurfaceLithologyMultiplier);
+        scratchMemory::returnPooledVector(runoffDischargeCubicMetersPerSecond);
+        scratchMemory::returnPooledVector(glacialIceDischargeCubicMetersPerSecond);
+        scratchMemory::returnPooledVector(downslopeReceiverCellIndices);
+        scratchMemory::returnPooledVector(downslopeCenterDistancesMeters);
+        scratchMemory::returnPooledVector(floodSpillParentCellIndices);
+        scratchMemory::returnPooledVector(floodPopRanks);
+        scratchMemory::returnPooledVector(floodVisitedMask);
+        scratchMemory::returnPooledVector(cellIsLocalTopographicPit);
+        scratchMemory::returnPooledVector(sortedCellIndices);
+        scratchMemory::returnPooledVector(incomingSedimentBasaltKilograms);
+        scratchMemory::returnPooledVector(incomingSedimentFelsicKilograms);
+        scratchMemory::returnPooledVector(incomingSedimentEnergyJoules);
+        scratchMemory::returnPooledVector(incomingSedimentCoarseKilograms);
+        scratchMemory::returnPooledVector(incomingSedimentFineKilograms);
+        scratchMemory::returnPooledVector(incomingSedimentSoilKilograms);
+        scratchMemory::returnPooledVector(incomingSedimentCarbonateKilograms);
+        scratchMemory::returnPooledVector(deltaBasaltKilograms);
+        scratchMemory::returnPooledVector(deltaFelsicKilograms);
+        scratchMemory::returnPooledVector(deltaCrustEnergyJoules);
+        scratchMemory::returnPooledVector(deltaCoarseKilograms);
+        scratchMemory::returnPooledVector(deltaFineKilograms);
+        scratchMemory::returnPooledVector(deltaSoilKilograms);
+        scratchMemory::returnPooledVector(deltaCarbonateKilograms);
+        scratchMemory::returnPooledVector(deltaDepositedFreshSedimentKilograms);
+        scratchMemory::returnPooledVector(deltaDepositedSedimentVolumeCubicMeters);
+        scratchMemory::returnPooledVector(deltaErodedRockDepthMeters);
+        scratchMemory::returnPooledVector(deltaGlacialErosionDepthMeters);
+        scratchMemory::returnPooledVector(evaporitePrecipitationDemandKilograms);
+        scratchMemory::returnPooledVector(cellWetNeighborFraction);
+        scratchMemory::returnPooledVector(cellCoastalPerEdgeExposureFactor);
+        scratchMemory::returnPooledVector(cellLowestAdjacentWetElevationMeters);
+        scratchMemory::returnPooledVector(cellDonorLimiter);
+        scratchMemory::returnPooledVector(cellDonorFelsicFraction);
+        scratchMemory::returnPooledVector(cellDonorSpecificEnthalpyJoulesPerKilogram);
+        scratchMemory::returnPooledVector(cellDonorSoilStripRatio);
+        scratchMemory::returnPooledVector(cellDonorCoverStripRatio);
+        scratchMemory::returnPooledVector(sinkOverflowVisitedEpoch);
+        scratchMemory::returnPooledVector(edgeRawSignedMassKilograms);
+        scratchMemory::returnPooledVector(edgeRawRetreatMeters);
+        currentSinkOverflowEpoch = 0U;
+    }
 
     void resize(std::uint32_t cellCount, std::size_t edgeCount, std::size_t cellChunkCount,
                 std::size_t edgeChunkCount) {

@@ -5,6 +5,7 @@
 #include "column-climate/fn/StepClimateCacheHelpers.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <cstdint>
 
@@ -46,38 +47,42 @@ std::span<const double> resolveOceanBasalHeatFluxForSeaIce(
     const bool canReuseStepOcean = columnClimate::canReuseCachedOceanCirculation(
         stepClimateCache, cellCount, currentOceanMask, meanSurfaceTemperature,
         columns.atmosphere.surfacePressurePascals);
-    thread_local columnClimate::PlanetaryOceanCirculationField computedOceanCirculation{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<columnClimate::PlanetaryOceanCirculationField>
+        computedOceanCirculationScratch{};
     const columnClimate::PlanetaryOceanCirculationField* activeOceanCirculation = nullptr;
     if (canReuseStepOcean) {
         activeOceanCirculation = &stepClimateCache->oceanCirculationField;
     } else {
+        auto& targetOceanCirculation = (stepClimateCache != nullptr) ? stepClimateCache->oceanCirculationField
+                                                                     : computedOceanCirculationScratch.get();
         const bool hasCachedStepWind = cachedSurfaceWindField.windSpeedTenMetersPerSecond.size() == cellCount;
         if (hasCachedStepWind) {
             columnClimate::evaluatePlanetaryOceanCirculationInto(columns, cachedSurfaceWindField,
-                                                                 computedOceanCirculation, workQueue);
+                                                                 targetOceanCirculation, workQueue);
         } else {
-            columnClimate::evaluatePlanetaryOceanCirculationInto(columns, computedOceanCirculation,
+            columnClimate::evaluatePlanetaryOceanCirculationInto(columns, targetOceanCirculation,
                                                                  midpointElapsedSeconds, workQueue);
         }
-        activeOceanCirculation = &computedOceanCirculation;
-        if (computedOceanCirculation.hasActiveOceanCirculation &&
-            computedOceanCirculation.barotropicStreamfunctionCubicMetersPerSecond.size() == cellCount) {
+        activeOceanCirculation = &targetOceanCirculation;
+        if (targetOceanCirculation.hasActiveOceanCirculation &&
+            targetOceanCirculation.barotropicStreamfunctionCubicMetersPerSecond.size() == cellCount) {
             columnClimate::commitFloatWarmStartVector(
-                computedOceanCirculation.barotropicStreamfunctionCubicMetersPerSecond,
+                targetOceanCirculation.barotropicStreamfunctionCubicMetersPerSecond,
                 columns.oceanStreamfunctionWarmStartCubicMetersPerSecond, false);
         }
         if (stepClimateCache != nullptr) {
             const bool pairedWithCachedWind =
                 applyClimateWeatherCycle && hasCachedStepWind && stepClimateCache->hasSurfaceWindField;
-            columnClimate::recordCachedOceanCirculation(
-                *stepClimateCache, computedOceanCirculation, currentOceanMask, meanSurfaceTemperature,
-                columns.atmosphere.surfacePressurePascals, pairedWithCachedWind);
+            columnClimate::recordCachedOceanCirculationMetadata(
+                *stepClimateCache, currentOceanMask, meanSurfaceTemperature, columns.atmosphere.surfacePressurePascals,
+                pairedWithCachedWind);
         }
     }
 
-    thread_local std::vector<double> fallbackOceanBasalHeatFlux{};
-    std::vector<double>& targetBuffer =
-        oceanBasalHeatFluxCacheInOut != nullptr ? *oceanBasalHeatFluxCacheInOut : fallbackOceanBasalHeatFlux;
+    thread_local scratchMemory::ManagedThreadLocalScratch<std::vector<double>> fallbackOceanBasalHeatFluxScratch{};
+    std::vector<double>& targetBuffer = oceanBasalHeatFluxCacheInOut != nullptr
+                                            ? *oceanBasalHeatFluxCacheInOut
+                                            : fallbackOceanBasalHeatFluxScratch.get();
     if (activeOceanCirculation->hasActiveOceanCirculation &&
         activeOceanCirculation->oceanHeatConvergenceWattsPerSquareMeter.size() == cellCount) {
         targetBuffer.assign(cellCount, temperatePolarOceanHeatFluxWattsPerSquareMeter);

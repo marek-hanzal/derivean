@@ -12,6 +12,7 @@
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 #include "planet-evolution/fn/QuasiStaticBedrockElevation.hpp"
 #include "planet-evolution/fn/RecordPlanetStepSummaries.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -96,7 +97,9 @@ std::expected<void, std::string> advanceSubstepSurfaceEvolutionInto(
     // updated coastline without 1.435x Airy amplification.
     double substepWeatheredCarbonDioxideMassKilograms = 0.0;
     const bool atmospherePathActive = hasActiveAtmospherePath(columns);
-    thread_local std::vector<double> marineSeaIceFractionSnapshot;
+    scratchMemory::ScopedPooledVector<double> marineSeaIceFractionScratch(
+        quasiStaticBedrock != nullptr ? columns.columnCount() : 0U);
+    auto& marineSeaIceFractionSnapshot = marineSeaIceFractionScratch.get();
     if (atmospherePathActive) {
         if (auto releveled = columnHydrosphere::relevelHydrostaticSurfaceBasins(columns, inputs.cancellation,
                                                                                 inputs.workQueue, false);
@@ -195,9 +198,8 @@ std::expected<void, std::string> advanceSubstepSurfaceEvolutionInto(
     }
     output.surfaceTransportedCrustMassKilograms =
         substepAeolianTransportedMassKilograms + substepErosionTransportedMassKilograms;
-    if (output.surfaceTransportedCrustMassKilograms > 0.0) {
-        planetColumns::invokeBedrockElevationRefresh(columns, inputs.workQueue, activeBedrockRefreshHook);
-    }
+    // Both evolveColumnSurfaceErosion and evolveColumnAeolian already invoke bedrock elevation refresh after every
+    // transport pass that modifies crust mass; no redundant full-planet isostasy refresh is needed here.
     return {};
 }
 

@@ -1,4 +1,4 @@
-// Cohesive active-cell-aware non-symmetric spherical Voronoi Galerkin multigrid builder (418 lines): parallel
+// Cohesive active-cell-aware non-symmetric spherical Voronoi Galerkin multigrid builder (419 lines): parallel
 // deterministic CSR coarsening (1T == NT bitwise identical), diagonal-only Newton refreshes, and L1 LU factorization.
 #include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 
@@ -7,6 +7,7 @@
 #include "column-climate/fn/RescaleSparseVoronoiCoarseDiffusion.hpp"
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 
 #include <algorithm>
@@ -74,8 +75,7 @@ void accumulateCoarseCellRow(std::uint32_t coarseCell, const std::uint32_t* chil
                              bool trackBaseTransport, IsActiveFunction&& isFineActive,
                              GetDiagonalFunction&& getFineDiagonal, GetBaseDiagonalFunction&& getFineBaseDiagonal,
                              ForEachNeighborFunction&& forEachFineNeighbor, EmitOffDiagonalFunction&& emitOffDiagonal,
-                             std::uint32_t& activeChildCountOut, double& diagonalSumOut,
-                             double& baseTransportSumOut) noexcept {
+                             std::uint32_t& activeChildCountOut, double& diagonalSumOut, double& baseTransportSumOut) {
     activeChildCountOut = 0U;
     diagonalSumOut = 0.0;
     baseTransportSumOut = 0.0;
@@ -91,7 +91,7 @@ void accumulateCoarseCellRow(std::uint32_t coarseCell, const std::uint32_t* chil
         if (trackBaseTransport) {
             baseTransportSumOut += getFineBaseDiagonal(fineCell);
         }
-        forEachFineNeighbor(fineCell, [&](std::uint32_t fineNeighbor, double weight) noexcept {
+        forEachFineNeighbor(fineCell, [&](std::uint32_t fineNeighbor, double weight) {
             if (!isFineActive(fineNeighbor)) {
                 return;
             }
@@ -116,7 +116,8 @@ bool tryCoarsenLevelParallel(const sphericalMultigrid::SphericalHierarchyTransfe
                              GetBaseDiagonalFunction&& getFineBaseDiagonal,
                              ForEachNeighborFunction&& forEachFineNeighbor) {
     const std::uint32_t coarseCellCount = transfer.coarseCellCount;
-    thread_local ParallelCoarsenScratch threadLocalScratch{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<ParallelCoarsenScratch> threadLocalScratchManaged{};
+    auto& threadLocalScratch = threadLocalScratchManaged.get();
     threadLocalScratch.rowEntriesBuffer.resize(static_cast<std::size_t>(coarseCellCount) *
                                                parallelCoarsenRowSlotCapacity);
     threadLocalScratch.rowEntryCounts.assign(coarseCellCount, 0U);
@@ -317,7 +318,7 @@ bool buildSparseVoronoiMultigridHierarchy(const SparseVoronoiLinearSystem& fines
         [&](std::uint32_t fineCell) noexcept {
             return finestBaseTransportDiagonal[fineCell];
         },
-        [&](std::uint32_t fineCell, auto&& visitNeighbor) noexcept {
+        [&](std::uint32_t fineCell, auto&& visitNeighbor) {
             const auto& row = finestRows[fineCell];
             for (std::uint8_t slot = 0U; slot < row.neighborCount; ++slot) {
                 visitNeighbor(row.neighborCellIndices[slot], row.offDiagonalWeights[slot]);
@@ -338,7 +339,7 @@ bool buildSparseVoronoiMultigridHierarchy(const SparseVoronoiLinearSystem& fines
             [&](std::uint32_t fineCell) noexcept {
                 return fineLevel.baseTransportDiagonalWeights[fineCell];
             },
-            [&](std::uint32_t fineCell, auto&& visitNeighbor) noexcept {
+            [&](std::uint32_t fineCell, auto&& visitNeighbor) {
                 for (std::uint32_t entry = fineLevel.rowOffsets[fineCell]; entry < fineLevel.rowOffsets[fineCell + 1U];
                      ++entry) {
                     visitNeighbor(fineLevel.neighborCellIndices[entry], fineLevel.offDiagonalWeights[entry]);

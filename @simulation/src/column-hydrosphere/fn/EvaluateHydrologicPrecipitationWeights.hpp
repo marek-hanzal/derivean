@@ -54,7 +54,8 @@ void distributeAtmosphericPrecipitationMass(
     double totalPrecipitableWaterMassKilograms, std::vector<double>& routedColumnWaterMassInOut,
     core::WorkQueue* workQueue, double steadyPrecipitationVolumeRateCubicMetersPerSecond = 0.0,
     HydrosphereErosionClimateContext* erosionClimateOut = nullptr,
-    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, double stepDurationSeconds = 0.0);
+    columnClimate::StepClimateTransferCache* stepClimateCache = nullptr, double stepDurationSeconds = 0.0,
+    bool borrowSurfaceWindFieldPointer = false);
 
 // Finalizes terrestrial cryosphere fields (equilibriumSnowIceFraction, equilibriumGlacierFraction, and
 // snowfallMassBalanceMetersPerSecond) on HydrosphereErosionClimateContext against post-routeBasinFillSpillMerge

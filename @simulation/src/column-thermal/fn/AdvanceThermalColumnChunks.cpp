@@ -1,4 +1,4 @@
-// Cohesive parallel thermal substep dispatcher (259 lines): coordinates snow/climate refresh, BSE radiogenic balance,
+// Cohesive parallel thermal substep dispatcher (260 lines): coordinates snow/climate refresh, BSE radiogenic balance,
 // deterministic 64-column tiled thermal + Highway lithosphere evolution, and compensated core/flux accumulation.
 #include "column-thermal/fn/ColumnThermalEvolutionSteps.hpp"
 
@@ -8,6 +8,7 @@
 #include "column-thermal/fn/UpdateColumnLithosphereTileHighway.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <array>
@@ -43,7 +44,8 @@ std::expected<double, std::string> advanceThermalColumnSubstep(
 
     const std::uint32_t count = columns.columnCount();
     const double coreTemperatureSubstepStart = columns.core.temperatureKelvin;
-    thread_local std::vector<double> terrestrialSnowCoverFraction;
+    scratchMemory::ScopedPooledVector<double> terrestrialSnowCoverScratch(count);
+    auto& terrestrialSnowCoverFraction = terrestrialSnowCoverScratch.get();
     terrestrialSnowCoverFraction.clear();
     bool hasPrecomputedSurfaceScan = false;
     constexpr double hotSnowFreeMeanTemperatureThresholdKelvin = 380.0;

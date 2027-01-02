@@ -1,5 +1,6 @@
 #include "column-fracture/fn/RigidPlateMultigridInternal.hpp"
 
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "spherical-multigrid/fn/DenseCholeskySolver.hpp"
 
 #include <algorithm>
@@ -34,7 +35,8 @@ bool coarsenRigidPlateLevel(RigidPlateMultigridLevel& fineLevel, std::uint32_t c
     coarseLevelOut.offDiagonalBlocks.reserve(static_cast<std::size_t>(coarseAggregateCount) * 8U);
     fineLevel.fineOffDiagonalToCoarseSlot.assign(fineLevel.offDiagonalBlocks.size(), rigidPlateCoarseSentinelSlot);
 
-    thread_local std::vector<CoarseBlockEntry> localRow;
+    thread_local scratchMemory::ManagedThreadLocalScratch<std::vector<CoarseBlockEntry>> localRowScratch{};
+    auto& localRow = localRowScratch.get();
     localRow.reserve(32U);
     for (std::uint32_t coarseNode = 0U; coarseNode < coarseAggregateCount; ++coarseNode) {
         SymmetricBlock3x3Double diagonal{};

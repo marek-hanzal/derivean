@@ -1,6 +1,7 @@
 #pragma once
 
 #include "column-aeolian/schema/EdgeAeolianTransfer.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <vector>
 
@@ -22,6 +23,30 @@ struct ColumnAeolianWorkspace {
     std::vector<double> chunkSubaerialSolidAngleSteradians;
     std::vector<double> chunkTotalSolidAngleSteradians;
     std::vector<double> chunkTransportedMassKilograms;
+
+    void borrowScratchBuffersFromPool(std::size_t minimumColumnCapacity, std::size_t minimumEdgeCapacity) noexcept {
+        scratchMemory::borrowPooledVector(cellErodibilityFactor, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellSolidCompetence, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellSubaerialExposure, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorLimiter, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorSurfaceSpecificEnthalpyJoulesPerKilogram, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorSoilStripRatio, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorCoverStripRatio, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(cellDonorFelsicFraction, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(edgeRawSignedMassKilograms, minimumEdgeCapacity);
+    }
+
+    void returnScratchBuffersToPool() noexcept {
+        scratchMemory::returnPooledVector(cellErodibilityFactor);
+        scratchMemory::returnPooledVector(cellSolidCompetence);
+        scratchMemory::returnPooledVector(cellSubaerialExposure);
+        scratchMemory::returnPooledVector(cellDonorLimiter);
+        scratchMemory::returnPooledVector(cellDonorSurfaceSpecificEnthalpyJoulesPerKilogram);
+        scratchMemory::returnPooledVector(cellDonorSoilStripRatio);
+        scratchMemory::returnPooledVector(cellDonorCoverStripRatio);
+        scratchMemory::returnPooledVector(cellDonorFelsicFraction);
+        scratchMemory::returnPooledVector(edgeRawSignedMassKilograms);
+    }
 };
 
 } // namespace derivean::simulation::columnAeolian

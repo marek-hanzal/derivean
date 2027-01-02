@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 
 namespace derivean::simulation::columnImpacts {
 
@@ -150,6 +151,10 @@ void overprintPriorCratersUnderResolvedBasin(planetColumns::PlanetColumns& colum
         return;
     }
     bool anyObliterated = false;
+    const double outerBoundingAngleRadians =
+        planetRadiusMeters > 0.0 ? (preparedGeometry.outerBoundingRadiusMeters / planetRadiusMeters) : std::numbers::pi;
+    const double outerBoundingCosine =
+        (outerBoundingAngleRadians < std::numbers::pi) ? std::cos(outerBoundingAngleRadians) : -1.0;
     for (std::size_t craterIndex = 0U; craterIndex < macroCount; ++craterIndex) {
         auto& priorCrater = catalog.macroCraters[craterIndex];
         const core::Vector3Double rawPriorCenter{static_cast<double>(priorCrater.centerDirectionX),
@@ -162,6 +167,9 @@ void overprintPriorCratersUnderResolvedBasin(planetColumns::PlanetColumns& colum
         const core::Vector3Double priorCenter = core::scaleVector(rawPriorCenter, 1.0 / std::sqrt(centerLengthSquared));
         const double dotCenter =
             std::clamp(core::computeDotProduct(priorCenter, preparedGeometry.centerDirection), -1.0, 1.0);
+        if (dotCenter < outerBoundingCosine) {
+            continue;
+        }
         const double geodesicDistanceMeters = planetRadiusMeters * std::acos(dotCenter);
         if (geodesicDistanceMeters > preparedGeometry.outerBoundingRadiusMeters) {
             continue;
@@ -224,7 +232,9 @@ void overprintPriorCratersUnderResolvedBasin(planetColumns::PlanetColumns& colum
         }
         catalog.macroCraters.clear();
         for (const auto& survivingCrater : workspace.survivingMacroCraters) {
-            static_cast<void>(catalog.macroCraters.append(survivingCrater));
+            if (!catalog.macroCraters.append(survivingCrater)) {
+                break;
+            }
         }
     }
 }

@@ -14,6 +14,7 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -133,8 +134,8 @@ void evaluateTwoDimensionalSurfaceWindInto(const planetColumns::PlanetColumns& c
     }
 
     std::array<double, zonalTemperatureLatitudeNodeCount> zonalTemperatureProfile{};
-    thread_local std::vector<double> threadLocalSmoothedThermalAnomaly;
-    auto& smoothedThermalAnomaly = threadLocalSmoothedThermalAnomaly;
+    scratchMemory::ScopedPooledVector<double> smoothedThermalAnomalyScratch(cellCount);
+    auto& smoothedThermalAnomaly = smoothedThermalAnomalyScratch.get();
     const bool hasThermalAnomaly = detail::computeSmoothedRegionalThermalAnomaly(
         grid, geometryScan.diabaticWindForcingTemperatureKelvin, geometryScan.meanDiabaticWindForcingTemperatureKelvin,
         geometryScan.minimumDiabaticTemperatureKelvin, geometryScan.maximumDiabaticTemperatureKelvin,

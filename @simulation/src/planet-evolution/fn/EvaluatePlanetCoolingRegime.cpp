@@ -1,4 +1,4 @@
-// Cohesive planetary cooling-regime classifier (317 lines): fuses five full-planet magma-ocean, fluid-lid, thin-lid,
+// Cohesive planetary cooling-regime classifier (342 lines): fuses five full-planet magma-ocean, fluid-lid, thin-lid,
 // cooling-timescale, and atmosphere-activity scans into one parallel deterministic chunked reduction (1T == NT).
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 
@@ -75,7 +75,7 @@ struct CoolingRegimeChunkReduction {
 } // namespace
 
 PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(const planetColumns::PlanetColumns& columns,
-                                                              core::WorkQueue* workQueue) noexcept {
+                                                              core::WorkQueue* workQueue) {
     PlanetCoolingRegimeSummary summary{};
     const std::uint32_t cellCount = columns.columnCount();
     if (cellCount == 0U || !columns.grid) {
@@ -214,11 +214,11 @@ PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(const planetColumn
 }
 
 CrustCoolingTimescales estimateCrustCoolingTimescales(const planetColumns::PlanetColumns& columns,
-                                                      core::WorkQueue* workQueue) noexcept {
+                                                      core::WorkQueue* workQueue) {
     return evaluatePlanetCoolingRegimeSummary(columns, workQueue).coolingTimescales;
 }
 
-ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(const planetColumns::PlanetColumns& columns) noexcept {
+ZeroCompetenceMoltenStatus inspectZeroCompetenceMagmaOcean(const planetColumns::PlanetColumns& columns) {
     return evaluatePlanetCoolingRegimeSummary(columns, nullptr).moltenStatus;
 }
 
@@ -281,15 +281,15 @@ bool hasActiveAtmospherePath(const planetColumns::PlanetColumns& columns) noexce
     return false;
 }
 
-time::ExactSeconds computeNextCoupledSubstepEnd(const planetColumns::PlanetColumns& columns,
-                                                const time::ExactSeconds& substepCursor,
-                                                const time::ExactSeconds& intervalEnd,
-                                                bool atmospherePathActiveAtStart) noexcept {
+time::ExactSeconds computeNextCoupledSubstepEndFromSummary(const planetColumns::PlanetColumns& columns,
+                                                           const PlanetCoolingRegimeSummary& regimeSummary,
+                                                           const time::ExactSeconds& substepCursor,
+                                                           const time::ExactSeconds& intervalEnd) noexcept {
     const time::ExactSeconds remainingInterval = intervalEnd - substepCursor;
     const double remainingSeconds = remainingInterval.toDouble();
     const bool needsRapidAtmosphereSubstep =
-        atmospherePathActiveAtStart &&
-        (hasActiveFluidLidSolidification(columns) || requiresThinLithosphereSubwindowing(columns) ||
+        regimeSummary.hasActiveAtmospherePath &&
+        (regimeSummary.hasActiveFluidLid || regimeSummary.requiresThinLidSubwindowing ||
          columns.atmosphere.carbonDioxidePartialPressurePascals > 2.0e5) &&
         remainingSeconds > maximumRapidAtmosphereCoupledStepSeconds;
     const double effectiveMaximumSubstepSeconds =
@@ -301,14 +301,42 @@ time::ExactSeconds computeNextCoupledSubstepEnd(const planetColumns::PlanetColum
                : (substepCursor + time::scaleExactSecondsByFraction(remainingInterval, 1U, remainingSubsteps));
 }
 
+time::ExactSeconds computeNextCoupledSubstepEnd(const planetColumns::PlanetColumns& columns,
+                                                const time::ExactSeconds& substepCursor,
+                                                const time::ExactSeconds& intervalEnd,
+                                                bool atmospherePathActiveAtStart) noexcept {
+    PlanetCoolingRegimeSummary summary{};
+    summary.hasActiveAtmospherePath = atmospherePathActiveAtStart;
+    if (atmospherePathActiveAtStart) {
+        summary.hasActiveFluidLid = hasActiveFluidLidSolidification(columns);
+        if (!summary.hasActiveFluidLid) {
+            summary.requiresThinLidSubwindowing = requiresThinLithosphereSubwindowing(columns);
+        }
+    }
+    return computeNextCoupledSubstepEndFromSummary(columns, summary, substepCursor, intervalEnd);
+}
+
+bool shouldUseSubwindowedThermalBolidePathFromSummary(const planetColumns::PlanetColumns& columns,
+                                                      const PlanetCoolingRegimeSummary& regimeSummary,
+                                                      const time::PhysicalInterval& substepInterval) noexcept {
+    const bool thinLidLongStep = regimeSummary.requiresThinLidSubwindowing &&
+                                 substepInterval.durationSeconds.toDouble() > thinLithosphereSubwindowThresholdSeconds;
+    return (columns.parameters.enableBolideBombardment || regimeSummary.hasActiveAtmospherePath) &&
+           ((regimeSummary.hasActiveFluidLid && substepInterval.durationSeconds > time::ExactSeconds{1}) ||
+            thinLidLongStep);
+}
+
 bool shouldUseSubwindowedThermalBolidePath(const planetColumns::PlanetColumns& columns,
                                            const time::PhysicalInterval& substepInterval,
                                            bool atmospherePathActiveAtStart) noexcept {
-    const bool activeFluidLid = hasActiveFluidLidSolidification(columns);
-    const bool thinLidLongStep = requiresThinLithosphereSubwindowing(columns) &&
-                                 substepInterval.durationSeconds.toDouble() > thinLithosphereSubwindowThresholdSeconds;
-    return (columns.parameters.enableBolideBombardment || atmospherePathActiveAtStart) &&
-           ((activeFluidLid && substepInterval.durationSeconds > time::ExactSeconds{1}) || thinLidLongStep);
+    if (!columns.parameters.enableBolideBombardment && !atmospherePathActiveAtStart) {
+        return false;
+    }
+    PlanetCoolingRegimeSummary summary{};
+    summary.hasActiveAtmospherePath = atmospherePathActiveAtStart;
+    summary.hasActiveFluidLid = hasActiveFluidLidSolidification(columns);
+    summary.requiresThinLidSubwindowing = requiresThinLithosphereSubwindowing(columns);
+    return shouldUseSubwindowedThermalBolidePathFromSummary(columns, summary, substepInterval);
 }
 
 } // namespace derivean::simulation::planetEvolution::detail

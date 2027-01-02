@@ -6,6 +6,7 @@
 #include "column-impacts/fn/ValidateColumnImpactCatalog.hpp"
 #include "crustal-impacts/constant/ImpactScalingConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,9 +40,9 @@ std::expected<void, std::string> advectAndRelaxColumnImpactCatalog(
     ColumnImpactAdvectionParameters parameters = detail::prepareColumnImpactAdvectionParametersAndSynchronizeBands(
         columns, interval, surfaceResurfacing, workQueue);
 
-    thread_local ColumnImpactAdvectionWorkspace threadLocalWorkspace{};
+    thread_local scratchMemory::ManagedThreadLocalScratch<ColumnImpactAdvectionWorkspace> threadLocalWorkspaceScratch{};
     // Bind caller-thread workspace via automatic pointer so WorkQueue worker lambdas never resolve their own empty TLS.
-    ColumnImpactAdvectionWorkspace* const workspacePointer = &threadLocalWorkspace;
+    ColumnImpactAdvectionWorkspace* const workspacePointer = &threadLocalWorkspaceScratch.get();
     ColumnImpactAdvectionWorkspace& workspace = *workspacePointer;
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     parameters.hasAnyPlateMotion =

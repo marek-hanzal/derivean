@@ -2,11 +2,13 @@
 
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
 #include "column-hydrosphere/fn/BuildDepressionMergeTree.hpp"
+#include "column-hydrosphere/fn/HydrosphereRoutingWorkspace.hpp"
 #include "column-hydrosphere/fn/PropagateCatchmentBasinOverflow.hpp"
 #include "column-hydrosphere/fn/RouteBasinFillSpillMergeInternal.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "vector/fn/Vector3DoubleOperations.hpp"
 
 #include <algorithm>
@@ -26,12 +28,19 @@ void routeSteadyStateCatchmentDrainage(const planetColumns::PlanetColumns& colum
                                        ColumnHydrologicDrainageSnapshot& snapshotInOut) {
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
-    const DepressionMergeTree mergeTree = buildDepressionMergeTree(grid, columns.elevationMeters);
+    auto& mergeTree = acquireThreadLocalHydrosphereRoutingWorkspace().mergeTree;
+    buildDepressionMergeTreeInto(grid, columns.elevationMeters, {}, mergeTree);
     const std::size_t nodeCount = mergeTree.nodes.size();
 
-    std::vector<std::uint8_t> isStandingWater(cellCount, 0U);
-    std::vector<double> catchmentArea(cellCount, 0.0);
-    std::vector<double> runoffDischarge(cellCount, 0.0);
+    scratchMemory::ScopedPooledVector<std::uint8_t> isStandingWaterScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> catchmentAreaScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> runoffDischargeScratch(cellCount);
+    auto& isStandingWater = isStandingWaterScratch.get();
+    auto& catchmentArea = catchmentAreaScratch.get();
+    auto& runoffDischarge = runoffDischargeScratch.get();
+    isStandingWater.assign(cellCount, 0U);
+    catchmentArea.assign(cellCount, 0.0);
+    runoffDischarge.assign(cellCount, 0.0);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
         const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 0.0);
         const bool standingWater = columns.waterMassKilograms[cellIndex] > 0.0;
@@ -66,11 +75,15 @@ void routeSteadyStateCatchmentDrainage(const planetColumns::PlanetColumns& colum
     }
 
     // 2. Route overflowing closed-basin discharge across merge-tree spill saddles using basin evaporative balance.
-    std::vector<std::uint32_t> activeOwner(nodeCount);
+    scratchMemory::ScopedPooledVector<std::uint32_t> activeOwnerScratch(nodeCount);
+    auto& activeOwner = activeOwnerScratch.get();
+    activeOwner.resize(nodeCount);
     for (std::uint32_t nodeIndex = 0U; nodeIndex < nodeCount; ++nodeIndex) {
         activeOwner[nodeIndex] = nodeIndex;
     }
-    std::vector<std::uint8_t> nodeOverflowed(nodeCount, 0U);
+    scratchMemory::ScopedPooledVector<std::uint8_t> nodeOverflowedScratch(nodeCount);
+    auto& nodeOverflowed = nodeOverflowedScratch.get();
+    nodeOverflowed.assign(nodeCount, 0U);
     if (hasActiveHydrology && nodeCount > 0U) {
         propagateCatchmentBasinOverflow(columns, mergeTree, subBoilingMask, isStandingWater,
                                         grossPrecipitationMetersPerSecond, potentialEvaporationMetersPerSecond,

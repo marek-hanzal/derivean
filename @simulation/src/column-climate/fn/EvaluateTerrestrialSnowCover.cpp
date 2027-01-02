@@ -49,8 +49,8 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
             ? precomputedMeanSurfaceTemperatureKelvin
             : planetColumns::computeSolidAngleWeightedMean(grid.cellSolidAnglesSteradians,
                                                            columns.surfaceTemperatureKelvin, 288.0, activeWorkQueue);
-    thread_local LateralClimateSurfaceScan scratchSurfaceScan{};
-    LateralClimateSurfaceScan& surfaceScan = surfaceScanOut != nullptr ? *surfaceScanOut : scratchSurfaceScan;
+    LateralClimateSurfaceScan& surfaceScan =
+        surfaceScanOut != nullptr ? *surfaceScanOut : detail::acquireThreadLocalLateralClimateSurfaceScan();
     detail::scanLateralClimateSurfaceStateInto(columns, atmosphereActive, meanSurfaceTemperature,
                                                totalSpatialSurfaceWaterMassKilograms, surfaceScan, activeWorkQueue);
     const double surfacePressurePascals =
@@ -65,8 +65,11 @@ double evaluateTerrestrialSnowCoverAndMeanBareAlbedo(
                                       surfaceScan.hasCondensedSurfaceWater && (referenceOceanPrecipitationRate > 0.0);
     const bool hasLatitudeFactors = latitudeInsolationFactors.size() == cellCount;
     const double meanCommittedPrecipitableWater =
-        allowTerrestrialSnow ? detail::computeAreaWeightedMeanCommittedPrecipitableWater(columns, activeWorkQueue)
-                             : 0.0;
+        allowTerrestrialSnow
+            ? (surfaceScan.hasMeanCommittedPrecipitableWater
+                   ? surfaceScan.meanCommittedPrecipitableWaterKilogramsPerSquareMeter
+                   : detail::computeAreaWeightedMeanCommittedPrecipitableWater(columns, activeWorkQueue))
+            : 0.0;
     const float* committedMoistureData =
         (meanCommittedPrecipitableWater > 0.0 &&
          columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.size() == cellCount)

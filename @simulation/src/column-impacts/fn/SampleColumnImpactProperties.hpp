@@ -37,6 +37,32 @@ void resolveColumnAtmosphericEntryProfile(const planetColumns::PlanetColumns& co
 [[nodiscard]] double readPriorDegradationOpticalDepth(const crustalImpacts::CellImpactHistoryTrack& track,
                                                       float degradationScalar) noexcept;
 
+// Precomputed column bulk/geotherm/Moho relaxation parameters shared across multiple crater diameter bands at the
+// same host column so Band 0 & Band 1 evaluate bulk/phase EOS and Moho mantle viscosity only once per cell.
+struct PreparedColumnCraterRelaxationState {
+    double hostDensityKilogramsPerCubicMeter = 0.0;
+    double felsicMassFraction = 0.0;
+    double ironMassFraction = 0.0;
+    double solidusTemperatureKelvin = 0.0;
+    double liquidusTemperatureKelvin = 0.0;
+    double skinTemperatureKelvin = 1.0;
+    double interiorCrustTemperatureKelvin = 1.0;
+    double mantleTemperatureKelvin = 1.0;
+    double crustThicknessMeters = 1000.0;
+    double rawLithosphereThicknessMeters = 0.0;
+    double fluidMobility = 0.0;
+    double gravityMetersPerSecondSquared = 0.0;
+    double mohoMantleViscosityPascalSeconds = 0.0;
+    bool hasCachedMohoMantleViscosity = false;
+};
+
+[[nodiscard]] PreparedColumnCraterRelaxationState prepareColumnCraterRelaxationState(
+    const planetColumns::PlanetColumns& columns, std::uint32_t cellIndex,
+    double gravityMetersPerSecondSquared) noexcept;
+
+[[nodiscard]] double computePreparedColumnCraterViscousRelaxationRatePerSecond(
+    PreparedColumnCraterRelaxationState& preparedState, double craterDiameterMeters) noexcept;
+
 // Evaluates Solomon, Comer & Head (1982) viscoelastic relaxation rate 1 / tau_visc [s^-1] shared by macro craters and
 // large mesoscale bands (Band 0 & Band 1). Uses a two-segment conductive crustal/Moho geotherm consistent with column
 // crust & mantle temperatures and composition-aware ShearViscosity.cpp rheology (explicit felsic + iron fractions).

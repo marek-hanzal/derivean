@@ -8,6 +8,7 @@
 #include "planet-columns/fn/SurfaceSoluteExchangeHelpers.hpp"
 #include "planet-columns/fn/SyncBiogenicCarbonateSubpartition.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <algorithm>
 #include <array>
@@ -114,8 +115,10 @@ void synchronizeSpatialCrustCarbonatePartition(planetColumns::PlanetColumns& col
         return;
     }
 
-    thread_local std::vector<double> reusableWeights{};
-    thread_local std::vector<double> reusableBiogenicFractions{};
+    scratchMemory::ScopedPooledVector<double> weightsScratch(cellCount);
+    scratchMemory::ScopedPooledVector<double> biogenicFractionsScratch(cellCount);
+    auto& reusableWeights = weightsScratch.get();
+    auto& reusableBiogenicFractions = biogenicFractionsScratch.get();
     const double expectedPreStepTotal =
         std::max(0.0, targetTotal - weathered + subducted + thermallyDecarbonated + neutralWithdrawn);
     if (currentSpatialTotal + 1.0e-12 * std::max(expectedPreStepTotal, 1.0) < expectedPreStepTotal) {

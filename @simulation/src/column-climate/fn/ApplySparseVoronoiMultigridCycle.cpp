@@ -116,7 +116,10 @@ void applySparseVoronoiMultigridCycle(const SparseVoronoiLinearSystem& finestSys
                                       SparseVoronoiMultigridHierarchy& hierarchy,
                                       std::span<const double> finestInverseDiagonal,
                                       std::span<const double> rightHandSide, std::span<double> solutionOut,
-                                      std::size_t chunkSize, core::WorkQueue* activeWorkQueue) {
+                                      std::size_t chunkSize, core::WorkQueue* activeWorkQueue, bool* allFiniteOut) {
+    if (allFiniteOut != nullptr) {
+        *allFiniteOut = true;
+    }
     const std::size_t cellCount = finestSystem.rows.size();
     if (cellCount == 0U || !hierarchy.topologyReady || hierarchy.coarseLevels.empty()) {
         return;
@@ -186,11 +189,17 @@ void applySparseVoronoiMultigridCycle(const SparseVoronoiLinearSystem& finestSys
             }
         });
 
+    bool allFinite = true;
     if (useParallelFinestSmoother) {
-        detail::runFinestChunkGaussSeidelPostSmooth(finestSystem, finestInverseDiagonal, rightHandSide, activeSolution,
-                                                    solutionOut, chunkSize, activeWorkQueue);
+        allFinite =
+            detail::runFinestChunkGaussSeidelPostSmooth(finestSystem, finestInverseDiagonal, rightHandSide,
+                                                        activeSolution, solutionOut, chunkSize, activeWorkQueue);
     } else {
-        detail::runFinestSerialGaussSeidelSweep(finestSystem, finestInverseDiagonal, rightHandSide, solutionOut, true);
+        allFinite = detail::runFinestSerialGaussSeidelSweep(finestSystem, finestInverseDiagonal, rightHandSide,
+                                                            solutionOut, true);
+    }
+    if (allFiniteOut != nullptr) {
+        *allFiniteOut = allFinite;
     }
 }
 

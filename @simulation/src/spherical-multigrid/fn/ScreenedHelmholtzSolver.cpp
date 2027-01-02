@@ -1,59 +1,67 @@
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 
+#include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 #include "spherical-multigrid/fn/AcquireSphericalGridHierarchy.hpp"
 #include "spherical-multigrid/fn/DenseCholeskySolver.hpp"
 #include "spherical-multigrid/fn/ScalarConjugateGradientKernelsInternal.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzInternal.hpp"
+#include "spherical-multigrid/fn/SortedCoarseScalarLaplacianTopology.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <utility>
 #include <vector>
 
 namespace derivean::simulation::sphericalMultigrid {
-namespace {
-
-struct CoarseNeighborConductance {
-    std::uint32_t neighborCell = 0U;
-    double conductance = 0.0;
-};
-
-} // namespace
-
 namespace detail {
 
-ScalarMultigridHierarchy buildGeometricScalarHelmholtzHierarchy(const ScalarMatrixView& finestMatrix,
-                                                                std::uint32_t finestSubdivisionLevel,
-                                                                double lengthSquared,
-                                                                std::span<const double> finestCellMassWeights) {
-    ScalarMultigridHierarchy hierarchy{};
+void rebuildGeometricScalarHelmholtzHierarchyInto(const ScalarMatrixView& finestMatrix,
+                                                  std::uint32_t finestSubdivisionLevel, double lengthSquared,
+                                                  std::span<const double> finestCellMassWeights,
+                                                  ScalarMultigridHierarchy& hierarchy, core::WorkQueue* workQueue) {
     const std::size_t finestCount = finestMatrix.cellCount;
     hierarchy.coarseCycleCount = 1U;
     hierarchy.finestInverseDiagonalEntries.resize(finestCount, 0.0);
-    for (std::size_t row = 0U; row < finestCount; ++row) {
-        const double diagonal = finestMatrix.diagonalEntries[row];
-        hierarchy.finestInverseDiagonalEntries[row] = (diagonal > 0.0) ? (1.0 / diagonal) : 0.0;
-    }
+    const std::size_t finestChunkSize = planetColumns::chooseDeterministicColumnChunkSize(finestCount);
+    core::WorkQueue* finestQueue = (finestCount >= 4096U) ? workQueue : nullptr;
+    planetColumns::dispatchDeterministicChunks(finestCount, finestChunkSize, finestQueue,
+                                               [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                                                   for (std::size_t row = beginIndex; row < endIndex; ++row) {
+                                                       const double diagonal = finestMatrix.diagonalEntries[row];
+                                                       hierarchy.finestInverseDiagonalEntries[row] =
+                                                           (diagonal > 0.0) ? (1.0 / diagonal) : 0.0;
+                                                   }
+                                               });
     if (finestSubdivisionLevel < 2U) {
-        return hierarchy;
+        hierarchy.coarseLevels.clear();
+        hierarchy.hasCoarsestCholesky = false;
+        return;
     }
-    hierarchy.geometry = acquireSphericalGridHierarchy(finestSubdivisionLevel);
     if (!hierarchy.geometry || hierarchy.geometry->transfersToCoarser.size() + 1U != finestSubdivisionLevel) {
-        return hierarchy;
+        hierarchy.geometry = acquireSphericalGridHierarchy(finestSubdivisionLevel);
+    }
+    if (!hierarchy.geometry || hierarchy.geometry->transfersToCoarser.size() + 1U != finestSubdivisionLevel) {
+        hierarchy.coarseLevels.clear();
+        hierarchy.hasCoarsestCholesky = false;
+        return;
     }
 
     const std::size_t coarseCount = static_cast<std::size_t>(finestSubdivisionLevel) - 1U;
-    hierarchy.coarseLevels.resize(coarseCount);
-    std::vector<double> currentFineMass(finestCellMassWeights.begin(), finestCellMassWeights.end());
-    std::vector<double> nextCoarseMass;
-    std::vector<CoarseNeighborConductance> rowBuffer;
-    rowBuffer.reserve(8U);
+    if (hierarchy.coarseLevels.size() != coarseCount) {
+        hierarchy.coarseLevels.resize(coarseCount);
+    }
+    scratchMemory::ScopedPooledVector<double> currentFineMassScratch(finestCellMassWeights.size());
+    scratchMemory::ScopedPooledVector<double> nextCoarseMassScratch(finestCellMassWeights.size());
+    auto& currentFineMass = currentFineMassScratch.get();
+    auto& nextCoarseMass = nextCoarseMassScratch.get();
+    currentFineMass.assign(finestCellMassWeights.begin(), finestCellMassWeights.end());
 
     for (std::size_t levelIndex = coarseCount; levelIndex-- > 0U;) {
         const auto& transfer = hierarchy.geometry->transfersToCoarser[levelIndex];
         const auto& coarseGrid = *hierarchy.geometry->gridsByLevel[levelIndex];
+        const auto topology = acquireSortedCoarseScalarLaplacianTopology(coarseGrid);
         const std::uint32_t coarseCells = coarseGrid.totalCellCount;
         nextCoarseMass.assign(coarseCells, 0.0);
         for (std::uint32_t fineCell = 0U; fineCell < transfer.fineCellCount; ++fineCell) {
@@ -66,49 +74,60 @@ ScalarMultigridHierarchy buildGeometricScalarHelmholtzHierarchy(const ScalarMatr
         }
 
         auto& level = hierarchy.coarseLevels[levelIndex];
-        level.cellCount = coarseCells;
-        level.columnCount = coarseCells;
-        level.rowOffsets.resize(static_cast<std::size_t>(coarseCells) + 1U, 0U);
-        level.diagonalEntries.resize(coarseCells, 0.0);
-        level.inverseDiagonalEntries.resize(coarseCells, 0.0);
-        level.lowerTriangleEnds.resize(coarseCells, 0U);
-        level.neighborCells.reserve(static_cast<std::size_t>(coarseCells) * 6U);
-        level.neighborConductances.reserve(static_cast<std::size_t>(coarseCells) * 6U);
-
-        for (std::uint32_t row = 0U; row < coarseCells; ++row) {
-            rowBuffer.clear();
-            double laplacianDiagonalSum = 0.0;
-            const std::uint8_t neighborCount = coarseGrid.cellPolygonVertexCounts[row];
-            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
-                const auto& edge = coarseGrid.edges[coarseGrid.cellIncidentEdgeIndices[row][slot]];
-                const std::uint32_t neighborIndex =
-                    (edge.firstCellIndex == row) ? edge.secondCellIndex : edge.firstCellIndex;
-                const double conductance =
-                    lengthSquared * (edge.edgeLengthMeters / std::max(edge.centerDistanceMeters, 1.0e-12));
-                rowBuffer.push_back(
-                    CoarseNeighborConductance{.neighborCell = neighborIndex, .conductance = conductance});
-                laplacianDiagonalSum += conductance;
-            }
-            std::ranges::sort(rowBuffer, {}, &CoarseNeighborConductance::neighborCell);
-            level.rowOffsets[row] = level.neighborCells.size();
-            std::size_t lowerEnd = level.rowOffsets[row];
-            for (const auto& entry : rowBuffer) {
-                level.neighborCells.push_back(entry.neighborCell);
-                level.neighborConductances.push_back(entry.conductance);
-                if (entry.neighborCell < row) {
-                    ++lowerEnd;
-                }
-            }
-            level.lowerTriangleEnds[row] = lowerEnd;
-            const double diagonal = std::max(nextCoarseMass[row], 0.0) + laplacianDiagonalSum;
-            level.diagonalEntries[row] = diagonal;
-            level.inverseDiagonalEntries[row] = (diagonal > 0.0) ? (1.0 / diagonal) : 0.0;
+        const bool topologyReady = (level.cellCount == coarseCells) &&
+                                   (level.rowOffsets.size() == topology->rowOffsets.size()) &&
+                                   (level.neighborCells.size() == topology->neighborCells.size()) &&
+                                   (level.lowerTriangleEnds.size() == topology->lowerTriangleEnds.size());
+        if (!topologyReady) {
+            level.cellCount = coarseCells;
+            level.columnCount = coarseCells;
+            level.rowOffsets = topology->rowOffsets;
+            level.lowerTriangleEnds = topology->lowerTriangleEnds;
+            level.neighborCells = topology->neighborCells;
         }
-        level.rowOffsets[coarseCells] = level.neighborCells.size();
+        level.diagonalEntries.resize(coarseCells);
+        level.inverseDiagonalEntries.resize(coarseCells);
+        level.neighborConductances.resize(topology->unitConductances.size());
+
+        const std::size_t* rowOffsets = topology->rowOffsets.data();
+        const double* unitConductances = topology->unitConductances.data();
+        const double* coarseMass = nextCoarseMass.data();
+        double* neighborConductances = level.neighborConductances.data();
+        double* diagonalEntries = level.diagonalEntries.data();
+        double* inverseDiagonalEntries = level.inverseDiagonalEntries.data();
+        const std::size_t coarseChunkSize = planetColumns::chooseDeterministicColumnChunkSize(coarseCells);
+        core::WorkQueue* coarseQueue = (coarseCells >= 4096U) ? workQueue : nullptr;
+        planetColumns::dispatchDeterministicChunks(
+            coarseCells, coarseChunkSize, coarseQueue,
+            [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                for (std::size_t row = beginIndex; row < endIndex; ++row) {
+                    const std::size_t slotBegin = rowOffsets[row];
+                    const std::size_t slotEnd = rowOffsets[row + 1U];
+                    double laplacianDiagonalSum = 0.0;
+                    for (std::size_t slot = slotBegin; slot < slotEnd; ++slot) {
+                        const double conductance = lengthSquared * unitConductances[slot];
+                        neighborConductances[slot] = conductance;
+                        laplacianDiagonalSum += conductance;
+                    }
+                    const double diagonal = std::max(coarseMass[row], 0.0) + laplacianDiagonalSum;
+                    diagonalEntries[row] = diagonal;
+                    inverseDiagonalEntries[row] = (diagonal > 0.0) ? (1.0 / diagonal) : 0.0;
+                }
+            });
         currentFineMass.swap(nextCoarseMass);
     }
 
     factorCoarsestScalarHierarchyCholesky(hierarchy);
+}
+
+ScalarMultigridHierarchy buildGeometricScalarHelmholtzHierarchy(const ScalarMatrixView& finestMatrix,
+                                                                std::uint32_t finestSubdivisionLevel,
+                                                                double lengthSquared,
+                                                                std::span<const double> finestCellMassWeights,
+                                                                core::WorkQueue* workQueue) {
+    ScalarMultigridHierarchy hierarchy{};
+    rebuildGeometricScalarHelmholtzHierarchyInto(finestMatrix, finestSubdivisionLevel, lengthSquared,
+                                                 finestCellMassWeights, hierarchy, workQueue);
     return hierarchy;
 }
 

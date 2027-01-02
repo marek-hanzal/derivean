@@ -2,6 +2,7 @@
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "spherical-multigrid/fn/ScalarConjugateGradientKernelsInternal.hpp"
 #include "spherical-multigrid/fn/ScreenedHelmholtzSolver.hpp"
 #include "spherical-multigrid/fn/SolveScalarMultigridSystem.hpp"
@@ -10,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace derivean::simulation::sphericalMultigrid::detail {
@@ -39,13 +41,42 @@ struct CachedScalarHelmholtzMultigrid {
            cache.workspace.multigridHierarchy.has_value();
 }
 
+struct ScalarHelmholtzMultigridCacheBank {
+    static constexpr std::size_t slotCount = 3U;
+    std::array<CachedScalarHelmholtzMultigrid, slotCount> slots{};
+    std::array<std::uint64_t, slotCount> slotLastUsedSequence{};
+    std::uint64_t accessSequenceCounter = 0U;
+};
+
+[[nodiscard]] std::pair<CachedScalarHelmholtzMultigrid&, bool> selectMultigridCacheSlot(
+    ScalarHelmholtzMultigridCacheBank& cacheBank, const world::voronoiSphere::VoronoiSphereGrid& grid,
+    std::uint32_t cellCount, double smoothingLengthMeters) noexcept {
+    std::size_t selectedSlot = ScalarHelmholtzMultigridCacheBank::slotCount;
+    for (std::size_t slot = 0U; slot < ScalarHelmholtzMultigridCacheBank::slotCount; ++slot) {
+        if (matchesCachedHelmholtzMetadata(cacheBank.slots[slot], grid, cellCount, smoothingLengthMeters)) {
+            selectedSlot = slot;
+            break;
+        }
+    }
+    const bool metadataMatches = (selectedSlot < ScalarHelmholtzMultigridCacheBank::slotCount);
+    if (!metadataMatches) {
+        selectedSlot = 0U;
+        for (std::size_t slot = 1U; slot < ScalarHelmholtzMultigridCacheBank::slotCount; ++slot) {
+            if (cacheBank.slotLastUsedSequence[slot] < cacheBank.slotLastUsedSequence[selectedSlot]) {
+                selectedSlot = slot;
+            }
+        }
+    }
+    cacheBank.slotLastUsedSequence[selectedSlot] = ++cacheBank.accessSequenceCounter;
+    return {cacheBank.slots[selectedSlot], metadataMatches};
+}
+
 [[nodiscard]] std::uint32_t solveCachedScalarMultigrid(
     const world::voronoiSphere::VoronoiSphereGrid& grid, const CompactScalarLaplacianGeometry& geometry,
     std::span<const double> cellMassWeightsSquareMeters, double smoothingLengthMeters, double lengthSquared,
     double relativeTolerance, double rightHandSideNormSquared, bool operatorMatches, bool useWarmStart,
     CachedScalarHelmholtzMultigrid& multigridCache, std::vector<double>& solution, core::WorkQueue* workQueue) {
     if (!operatorMatches) {
-        multigridCache.workspace.multigridHierarchy.reset();
         multigridCache.cellCount = 0U;
     }
     if (!(rightHandSideNormSquared > 1.0e-30)) {
@@ -63,9 +94,17 @@ struct CachedScalarHelmholtzMultigrid {
         .neighborCells = geometry.csrNeighborCells,
         .neighborConductances = geometry.csrNeighborConductances,
     };
-    if (!operatorMatches && grid.subdivisionLevel >= 2U) {
-        multigridCache.workspace.multigridHierarchy = buildGeometricScalarHelmholtzHierarchy(
-            matrixView, grid.subdivisionLevel, lengthSquared, cellMassWeightsSquareMeters);
+    if (!operatorMatches) {
+        if (grid.subdivisionLevel >= 2U) {
+            if (!multigridCache.workspace.multigridHierarchy.has_value()) {
+                multigridCache.workspace.multigridHierarchy.emplace();
+            }
+            rebuildGeometricScalarHelmholtzHierarchyInto(matrixView, grid.subdivisionLevel, lengthSquared,
+                                                         cellMassWeightsSquareMeters,
+                                                         *multigridCache.workspace.multigridHierarchy, workQueue);
+        } else {
+            multigridCache.workspace.multigridHierarchy.reset();
+        }
     }
     const std::uint32_t iterations = solveScalarMultigridConjugateGradient(
         matrixView, grid.subdivisionLevel, multigridCache.weightedRightHandSide, solution, relativeTolerance,
@@ -98,27 +137,9 @@ std::uint32_t solveAreaWeightedHelmholtzMultigrid(const world::voronoiSphere::Vo
 
     // 3-slot LRU cached spherical geometric multigrid V-cycle PCG solver so mantle l_conv, flexure l_0, and
     // regional wind thermal smoothing (1,800 km) never evict each other.
-    thread_local std::array<CachedScalarHelmholtzMultigrid, 3U> multigridCacheSlots{};
-    thread_local std::array<std::uint64_t, 3U> slotLastUsedSequence{};
-    thread_local std::uint64_t accessSequenceCounter = 0U;
-    std::size_t selectedSlot = multigridCacheSlots.size();
-    for (std::size_t slot = 0U; slot < multigridCacheSlots.size(); ++slot) {
-        if (matchesCachedHelmholtzMetadata(multigridCacheSlots[slot], grid, cellCount, smoothingLengthMeters)) {
-            selectedSlot = slot;
-            break;
-        }
-    }
-    const bool operatorMatches = (selectedSlot < multigridCacheSlots.size());
-    if (!operatorMatches) {
-        selectedSlot = 0U;
-        for (std::size_t slot = 1U; slot < multigridCacheSlots.size(); ++slot) {
-            if (slotLastUsedSequence[slot] < slotLastUsedSequence[selectedSlot]) {
-                selectedSlot = slot;
-            }
-        }
-    }
-    slotLastUsedSequence[selectedSlot] = ++accessSequenceCounter;
-    auto& multigridCache = multigridCacheSlots[selectedSlot];
+    thread_local scratchMemory::ManagedThreadLocalScratch<ScalarHelmholtzMultigridCacheBank> cacheBankScratch{};
+    auto [multigridCache, operatorMatches] =
+        selectMultigridCacheSlot(cacheBankScratch.get(), grid, cellCount, smoothingLengthMeters);
 
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, helmholtzChunkSize);
     auto& diagonalEntries = multigridCache.diagonalEntries;
@@ -162,9 +183,12 @@ std::uint32_t solveMassWeightedHelmholtzMultigrid(const world::voronoiSphere::Vo
     const auto* cells = geometry.cells.data();
     const std::size_t helmholtzChunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
 
-    thread_local CachedScalarHelmholtzMultigrid diffusionMultigridCache{};
-    const bool metadataMatches =
-        matchesCachedHelmholtzMetadata(diffusionMultigridCache, grid, cellCount, smoothingLengthMeters);
+    // 3-slot LRU cache prevents back-to-back mantle boundary-layer exchange and lateral eddy diffusion solves
+    // (which use distinct smoothing length scales) from thrashing a single cache slot every substep.
+    thread_local scratchMemory::ManagedThreadLocalScratch<ScalarHelmholtzMultigridCacheBank>
+        diffusionCacheBankScratch{};
+    auto [diffusionMultigridCache, metadataMatches] =
+        selectMultigridCacheSlot(diffusionCacheBankScratch.get(), grid, cellCount, smoothingLengthMeters);
 
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, helmholtzChunkSize);
     auto& diagonalEntries = diffusionMultigridCache.diagonalEntries;
