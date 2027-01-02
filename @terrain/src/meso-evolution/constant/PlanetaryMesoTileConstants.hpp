@@ -42,5 +42,8 @@ inline constexpr std::uint32_t liveMesoSeedElevationUploadBytes =
     liveMesoSeedGridDimension * liveMesoSeedGridDimension * 4U;
 inline constexpr std::uint32_t liveMesoSeedMasksUploadBytes =
     liveMesoSeedGridDimension * liveMesoSeedGridDimension * 4U;
+inline constexpr std::uint32_t liveMesoOperatorWeightsLayerUploadBytes =
+    liveMesoSeedGridDimension * liveMesoSeedGridDimension * 4U;
+inline constexpr std::uint32_t liveMesoOperatorWeightsTotalUploadBytes = liveMesoOperatorWeightsLayerUploadBytes * 3U;
 
 } // namespace derivean::terrain::meso_evolution

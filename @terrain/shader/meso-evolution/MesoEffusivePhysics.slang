@@ -1,6 +1,6 @@
-// Cohesive Operator 8 (EffusiveFlowAndTephraPass) physical-geometric owner (270 lines; single owner for world-locked
-// planetary fissure lattice, Bingham-plastic cellular routing, ramparts, and exponential tephra drape; Hulme 1974;
-// Ishihara et al. 1990; Pyle 1989; Bonadonna & Houghton 2005; zero fingerprint aliasing, zero abbreviations).
+// Cohesive Operator 8 (EffusiveFlowAndTephraPass) physical-geometric owner (277 lines; single owner for world-locked
+// planetary fissure lattice, Bingham-plastic cellular routing, ramparts, stepped basaltic trap benches, and exponential
+// tephra drape; Hulme 1974; Ishihara et al. 1990; Pyle 1989; Bonadonna & Houghton 2005; zero abbreviations).
 #pragma once
 
 #include "landform-sculpture/FoldedSlabNoiseCommon.slang"
@@ -223,11 +223,12 @@ float evaluateTephraFalloutBlanketMeters(float2 domainHorizontalMeters, MesoExte
 
 void evaluateFineEffusiveAndTephraProjection(float2 domainHorizontalMeters, float baseFineElevationMeters,
                                              float smoothedFineElevationMeters, float solidifiedDepthMeters,
-                                             float edgeGuard, MesoExtendedOperatorUniforms uniforms,
-                                             out float finalElevationMetersOut, out float finalEffusiveMetersOut,
-                                             out float finalTephraMetersOut) {
-    const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
+                                             float effectiveOperatorWeight, float edgeGuard,
+                                             MesoExtendedOperatorUniforms uniforms, out float finalElevationMetersOut,
+                                             out float finalEffusiveMetersOut, out float finalTephraMetersOut) {
+    const float operatorWeight = effectiveOperatorWeight;
     const uint seedSalt = uniforms.passModeDimensionIterationAndSeed.w;
+    const bool isPlanetarySeed = (uniforms.worldOriginAndPlanetaryFlags.z > 0.5);
 
     float unusedInjection = 0.0;
     float rampartMeters = 0.0;
@@ -249,8 +250,14 @@ void evaluateFineEffusiveAndTephraProjection(float2 domainHorizontalMeters, floa
     const float macroSwellMeters =
         evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.0013 + float2(1.7, -2.3), 2u, seedSalt ^ 0x8F23u) *
         7.5 * smoothstep(8.0, 26.0, safeSolidified);
+    // Planetary stepped sheet-flow trap benching across cooled effusive lobes (#677; zero effect in @catalog).
+    const float steppedTrapBenchMeters =
+        isPlanetarySeed
+            ? (sin((bodyThicknessMeters / 14.0) * 6.28318530718) * 2.2 * smoothstep(10.0, 32.0, safeSolidified))
+            : 0.0;
     const float totalEffusiveMeters =
-        max((bodyThicknessMeters + leveeRidgeMeters - centralChannelDip + macroSwellMeters + rampartMeters) *
+        max((bodyThicknessMeters + leveeRidgeMeters - centralChannelDip + macroSwellMeters + steppedTrapBenchMeters +
+             rampartMeters) *
                 operatorWeight * edgeGuard,
             0.0);
 

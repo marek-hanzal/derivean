@@ -1,3 +1,5 @@
+// Cohesive spatially adaptive Softmax competition and C^1 smooth transition sharpening (260 lines): keeps interior
+// piedmont/foothill transitions rich (beta 6.2..9.5) while sharpening true lithological/escarpment contacts (<= 19.5).
 #pragma once
 
 #include "branchless-math/fn/BranchlessSelection.hpp"
@@ -159,27 +161,54 @@ namespace derivean::engine::terrainArchetypes::detail {
             continue;
         }
         // Smooth competition envelope: peaks at 1.0 along 50/50 contacts, vanishes cleanly as share -> 0 or 1 so pure
-        // interiors and dominant test classifications can never flip.
-        const double competitionEnvelope = 4.0 * relativeShare * (1.0 - relativeShare);
-        const std::uint64_t slotSalt =
-            mixSplitMix64Bits(seed ^ (static_cast<std::uint64_t>(slotIndex + 1U) * 0x9E3779B97F4A7C15ULL));
-        const double lobeNoise =
-            evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 2'150.0, slotSalt ^ 0x434F4E5431ULL);
-        const double contactWarp =
-            evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 580.0, slotSalt ^ 0x434F4E5432ULL);
-        const double fineContactDetail =
-            evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 210.0, slotSalt ^ 0x434F4E5433ULL);
-        const double organicContactPerturbation = 0.085 * lobeNoise + 0.065 * contactWarp + 0.030 * fineContactDetail;
+        // interiors and dominant test classifications can never flip (skips 3D lattice noise on negligible <2% tails).
+        const double competitionEnvelope = 4.0 * relativeShare * (1.0 - relativeShare) *
+                                           evaluateHermiteSmoothStep(0.018, 0.055, relativeShare) *
+                                           evaluateHermiteSmoothStep(0.018, 0.055, 1.0 - relativeShare);
+        double organicContactPerturbation = 0.0;
+        if (competitionEnvelope > 1.0e-5) {
+            const std::uint64_t slotSalt =
+                mixSplitMix64Bits(seed ^ (static_cast<std::uint64_t>(slotIndex + 1U) * 0x9E3779B97F4A7C15ULL));
+            const double lobeNoise =
+                evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 2'150.0, slotSalt ^ 0x434F4E5431ULL);
+            const double contactWarp =
+                evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 580.0, slotSalt ^ 0x434F4E5432ULL);
+            const double fineContactDetail =
+                evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 210.0, slotSalt ^ 0x434F4E5433ULL);
+            organicContactPerturbation = 0.085 * lobeNoise + 0.065 * contactWarp + 0.030 * fineContactDetail;
+        }
         const double topographicBias = topographicBiases[slotIndex];
         const double score = relativeShare + competitionEnvelope * (organicContactPerturbation + topographicBias);
         competitiveScores[slotIndex] = score;
         maximumScore = std::max(maximumScore, score);
     }
 
-    // Temperature-controlled C1 Boltzmann competition (beta = 22 -> ~150-350 m natural geological contact width) with
-    // smooth zero-support guard and C1 compact-support tail pruning (< 0.2% snaps cleanly to 0 for single-archetype
-    // shader purity and compilation speed).
-    constexpr double competitionInverseTemperature = 22.0;
+    // Spatially adaptive C1 Boltzmann competition (beta 6.2..9.5 across piedmont/foothill/interior belts, rising to
+    // 19.5 strictly along high-contrast lithological, escarpment, or phase contacts).
+    const double totalSedimentMeters = sanitizeNonNegativeDouble(worldContext.coarseSiliciclasticThicknessMeters) +
+                                       sanitizeNonNegativeDouble(worldContext.fineSiliciclasticThicknessMeters) +
+                                       sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters);
+    const double lithifiedStrataContrast =
+        evaluateHermiteSmoothStep(0.65, 0.88, sanitizeClampedUnitDouble(worldContext.sedimentLithificationFraction)) *
+        evaluateHermiteSmoothStep(80.0, 240.0, totalSedimentMeters);
+    const double structuralBoundaryContrast = std::max(
+        steepSlopeFraction, evaluateHermiteSmoothStep(
+                                0.45, 0.80, sanitizeClampedUnitDouble(multiscaleContext.meso.plateauEscarpmentWeight)));
+    const double phaseBoundaryContrast =
+        std::max(evaluateHermiteSmoothStep(0.45, 0.75, sanitizeClampedUnitDouble(worldContext.carbonateFraction)),
+                 evaluateHermiteSmoothStep(0.25, 0.65, sanitizeClampedUnitDouble(worldContext.surfaceIceFraction)));
+    const double lithologicalBoundarySharpness =
+        std::clamp(std::max({lithifiedStrataContrast, structuralBoundaryContrast, phaseBoundaryContrast}), 0.0, 1.0);
+    const double interiorTransitionBlend =
+        std::clamp(0.55 * (1.0 - steepSlopeFraction) +
+                       0.45 * evaluateHermiteSmoothStep(
+                                  0.12, 0.62,
+                                  sanitizeClampedUnitDouble(multiscaleContext.site.footslopeApronWeight) +
+                                      0.50 * sanitizeClampedUnitDouble(multiscaleContext.meso.valleyFloorWeight)),
+                   0.0, 1.0);
+    const double interiorInverseTemperature = 9.5 - 3.3 * interiorTransitionBlend;
+    const double competitionInverseTemperature =
+        interiorInverseTemperature + (19.5 - interiorInverseTemperature) * lithologicalBoundarySharpness;
     std::array<double, archetypeIdentifierCount> rawSharpened{};
     double rawSharpenedSum = 0.0;
     for (const ArchetypeIdentifier identifier : orderedArchetypeIdentifiers) {
@@ -210,7 +239,7 @@ namespace derivean::engine::terrainArchetypes::detail {
         }
         const std::size_t slotIndex = archetypeIdentifierIndex(identifier);
         const double normalized = rawSharpened[slotIndex] * inverseRawSum;
-        const double pruned = normalized * evaluateHermiteSmoothStep(0.002, 0.012, normalized);
+        const double pruned = normalized * evaluateHermiteSmoothStep(0.015, 0.045, normalized);
         rawSharpened[slotIndex] = pruned;
         prunedSum += pruned;
     }

@@ -5,6 +5,7 @@
 #pragma once
 
 #include "sparse-sdf/EvaluateSurfaceAnchorSlotCommon.slang"
+#include "sparse-sdf/EvaluateSurfaceAnchorSlotExtendedSdf.slang"
 #include "sparse-sdf/VolumeStackHorizons.slang"
 #include "sparse-sdf/VolumeStackWarp.slang"
 
@@ -226,6 +227,11 @@ SurfaceAnchorSlotSdfResult evaluateSurfaceAnchorSlotSdf3D(
         }
     }
 
-    result.signedDistanceMeters = sculptedDistance + 0.0 * horizonSample.hardness;
+    sculptedDistance = applyExtendedSurfaceAnchorSlotSdf3D(
+        grid, chartPointMeters, sculptedDistance, baseSignedDistanceMeters, columnContext, recipe, environmentGate,
+        naturalRestWeight, cliffWallGate, talusSlopeBandGate, precipitateTerraceAttenuation, strataRecipeContrast,
+        result.overhangAlcoveWeight, result.naturalArchWeight, horizonSample.hardness, planetSeed);
+
+    result.signedDistanceMeters = sculptedDistance;
     return result;
 }

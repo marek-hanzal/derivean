@@ -1,6 +1,6 @@
-// Operators 5 (GlacialTroughPass, Mode 0), 6 (AeolianTransportPass, Mode 1), 7 (CoastalAbrasionAndDriftPass, Mode 2),
-// plus multi-scale coarse->fine bicubic delta upsample (Mode 3) and fine->coarse downsample (Mode 4).
-// Deterministic 16x16 workgroups with 20x20 groupshared elevation + material tiles (zero atomics). Strictly <= 250 lines.
+// Cohesive Operators 5 (GlacialTroughPass, Mode 0), 6 (AeolianTransportPass, Mode 1), 7 (CoastalAbrasionAndDriftPass,
+// Mode 2), plus multi-scale coarse->fine bicubic delta upsample (Mode 3) and fine->coarse downsample (Mode 4) (278
+// lines): deterministic 16x16 workgroups with 20x20 groupshared elevation+material tiles and per-cell operator weights.
 
 #include "meso-evolution/MesoTransportPhysics.slang"
 
@@ -10,6 +10,9 @@ Sampler2D sourceSurfaceMaterialTexture : register(t1, space0) : register(s1, spa
 Sampler2D sourceAuxiliaryTexture : register(t2, space0) : register(s2, space0);
 Sampler2D referenceElevationTexture : register(t3, space0) : register(s3, space0);
 Sampler2D referenceFineMaterialTexture : register(t4, space0) : register(s4, space0);
+Sampler2D operatorWeightsATexture : register(t5, space0) : register(s5, space0);
+Sampler2D operatorWeightsBTexture : register(t6, space0) : register(s6, space0);
+Sampler2D operatorWeightsCTexture : register(t7, space0) : register(s7, space0);
 WTexture2D<float> destinationElevationTexture : register(u0, space1);
 WTexture2D<float4> destinationSurfaceMaterialTexture : register(u1, space1);
 ConstantBuffer<MesoTransportOperatorUniforms> transportUniforms : register(b0, space2);
@@ -20,6 +23,9 @@ Sampler2D sourceSurfaceMaterialTexture;
 Sampler2D sourceAuxiliaryTexture;
 Sampler2D referenceElevationTexture;
 Sampler2D referenceFineMaterialTexture;
+Sampler2D operatorWeightsATexture;
+Sampler2D operatorWeightsBTexture;
+Sampler2D operatorWeightsCTexture;
 WTexture2D<float> destinationElevationTexture;
 WTexture2D<float4> destinationSurfaceMaterialTexture;
 #endif
@@ -83,14 +89,14 @@ void executeTransportUpsample(uint2 pixelCoordinate, uint gridDimension) {
 
 void evaluateAeolianSaltationAndSlipFaceStep(int centerX, int centerY, int2 centerTexel, uint gridDimension,
                                              float centerElevation, float4 centerMaterial, float2 gradientEastSouth,
-                                             float edgeBorderFade, out float nextElevationOut,
-                                             out float4 nextMaterialOut) {
+                                             float effectiveOperatorWeight, float megaduneFactor, float edgeBorderFade,
+                                             out float nextElevationOut, out float4 nextMaterialOut) {
     const float cellSpacingMeters = transportUniforms.cellSpacingDomainAndWeights.x;
-    const float operatorWeight = transportUniforms.cellSpacingDomainAndWeights.z;
+    const float operatorWeight = effectiveOperatorWeight;
     const bool isFineLevel = (transportUniforms.cellSpacingDomainAndWeights.w > 0.5);
     const float2 rawWind = transportUniforms.aeolianWindAndSupply.xy;
     const float2 windUnit = rawWind / max(length(rawWind), 1.0e-4);
-    const float saltationRate = transportUniforms.aeolianWindAndSupply.w;
+    const float saltationRate = transportUniforms.aeolianWindAndSupply.w * (1.0 + 0.35 * saturate(megaduneFactor));
     const float slipFaceSlopeTangent = max(transportUniforms.aeolianDuneAndSlipFace.y, 0.40);
     const float waterSurfaceElevationMeters = transportUniforms.aeolianDuneAndSlipFace.w;
 
@@ -209,13 +215,31 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     const float localConcavityNormalized =
         (averageNeighborElevation - centerElevation) / max(cellSpacingMeters, 1.0);
     const float edgeBorderFade = computeGridEdgeFade(dispatchThreadIdentifier.xy, gridDimension, 0.468, 0.496);
+    const float domainSpanMeters = transportUniforms.cellSpacingDomainAndWeights.y;
+    const bool isPlanetarySeed = (transportUniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    const bool usePerCellWeightMaps =
+        isPlanetarySeed && (transportUniforms.planetaryTransportModulators.x > 0.5);
+    const float2 operatorWeightsCoordinate =
+        computeOperatorWeightsTextureCoordinate(dispatchThreadIdentifier.xy, gridDimension, domainSpanMeters);
+    const float4 operatorWeightsA =
+        usePerCellWeightMaps ? operatorWeightsATexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float4 operatorWeightsB =
+        usePerCellWeightMaps ? operatorWeightsBTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float4 operatorWeightsC =
+        usePerCellWeightMaps ? operatorWeightsCTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(0.0, 0.0, 0.0, 0.0);
+    const float uniformOperatorWeight = transportUniforms.cellSpacingDomainAndWeights.z;
 
     if (passMode == 0u) {
+        const float effectiveGlacialWeight =
+            resolveEffectivePlanetaryOperatorWeight(uniformOperatorWeight, operatorWeightsA.z, usePerCellWeightMaps);
         float glacialDeltaMeters = 0.0;
         float glacialTalusDelta = 0.0;
         evaluateGlacialTroughStep(centerElevation, centerMaterial.x, localSlopeMagnitude, localConcavityNormalized,
-                                  averageNeighborElevation, transportUniforms, edgeBorderFade, glacialDeltaMeters,
-                                  glacialTalusDelta);
+                                  averageNeighborElevation, effectiveGlacialWeight, usePerCellWeightMaps,
+                                  transportUniforms, edgeBorderFade, glacialDeltaMeters, glacialTalusDelta);
         destinationElevationTexture.Store(dispatchThreadIdentifier.xy, max(centerElevation + glacialDeltaMeters, 8.0));
         destinationSurfaceMaterialTexture.Store(
             dispatchThreadIdentifier.xy,
@@ -225,22 +249,30 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     }
 
     if (passMode == 1u) {
+        const float effectiveAeolianWeight =
+            resolveEffectivePlanetaryOperatorWeight(uniformOperatorWeight, operatorWeightsA.w, usePerCellWeightMaps);
+        const float megaduneFactor =
+            usePerCellWeightMaps ? smoothstep(0.35, 0.85, operatorWeightsA.w)
+                                 : (isPlanetarySeed ? transportUniforms.planetaryTransportModulators.w : 0.0);
         float nextElevationMeters = centerElevation;
         float4 nextMaterial = centerMaterial;
         evaluateAeolianSaltationAndSlipFaceStep(centerX, centerY, centerTexel, gridDimension, centerElevation,
-                                                centerMaterial, gradientEastSouth, edgeBorderFade, nextElevationMeters,
-                                                nextMaterial);
+                                                centerMaterial, gradientEastSouth, effectiveAeolianWeight,
+                                                megaduneFactor, edgeBorderFade, nextElevationMeters, nextMaterial);
         destinationElevationTexture.Store(dispatchThreadIdentifier.xy, nextElevationMeters);
         destinationSurfaceMaterialTexture.Store(dispatchThreadIdentifier.xy, nextMaterial);
         return;
     }
 
+    const float effectiveCoastalWeight =
+        resolveEffectivePlanetaryOperatorWeight(uniformOperatorWeight, operatorWeightsB.x, usePerCellWeightMaps) *
+        (usePerCellWeightMaps ? (1.0 + 0.12 * operatorWeightsC.z) : 1.0);
     float nextElevationMeters = centerElevation;
     float4 nextMaterial = centerMaterial;
     evaluateCoastalAbrasionAndDriftStep(sourceElevationTexture, sourceSurfaceMaterialTexture, centerTexel, gridDimension,
                                         centerElevation, centerMaterial, gradientEastSouth, localSlopeMagnitude,
-                                        averageNeighborElevation, transportUniforms, edgeBorderFade,
-                                        nextElevationMeters, nextMaterial);
+                                        averageNeighborElevation, effectiveCoastalWeight, isPlanetarySeed,
+                                        transportUniforms, edgeBorderFade, nextElevationMeters, nextMaterial);
     destinationElevationTexture.Store(dispatchThreadIdentifier.xy, nextElevationMeters);
     destinationSurfaceMaterialTexture.Store(dispatchThreadIdentifier.xy, nextMaterial);
 }

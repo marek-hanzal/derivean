@@ -1,4 +1,4 @@
-// Cohesive pass-recording implementation (453 lines) for Operators 1..7 and MaskFinalize of
+// Cohesive pass-recording implementation (483 lines) for Operators 1..7 and MaskFinalize of
 // MesoSurfaceEvolutionPipeline (tectonic/stratigraphy, multi-scale hydraulic/alluvial, glacial/coastal/aeolian
 // transport, standalone thermal talus, and 12-channel physical mask finalization).
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
@@ -31,11 +31,14 @@ bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCo
 
     if (!hasExternalSeed || recipe.tectonicUpliftAndFault.weight > 0.0F) {
         SDL_GPUTexture* destinationElevation = hasExternalSeed ? elevationFineTextureB_ : elevationFineTextureA_;
-        const std::array<SDL_GPUTextureSamplerBinding, 2U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
             {.texture = hasExternalSeed ? elevationFineTextureA_ : seedElevationFineTexture_,
              .sampler = nearestClampSampler_},
             {.texture = hasExternalSeed ? activeSeedMasksTexture : dummySampledRgba8Texture_,
              .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 3U> targets{{
             {.texture = destinationElevation, .mip_level = 0U, .layer = 0U, .cycle = true},
@@ -65,9 +68,12 @@ bool MesoSurfaceEvolutionPipeline::recordTectonicAndStratigraphyPasses(SDL_GPUCo
             activeMaterialIsBOut ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_;
         SDL_GPUTexture* destinationMaterial =
             activeMaterialIsBOut ? surfaceMaterialFineTextureA_ : surfaceMaterialFineTextureB_;
-        const std::array<SDL_GPUTextureSamplerBinding, 2U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
             {.texture = activeElevation, .sampler = nearestClampSampler_},
             {.texture = sourceMaterial, .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 3U> targets{{
             {.texture = inactiveElevation, .mip_level = 0U, .layer = 0U, .cycle = false},
@@ -99,12 +105,15 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
 
     // 1. Mode 0: Downsample 2048 -> 512 initial state.
     {
-        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = initialFineElevation, .sampler = nearestClampSampler_},
             {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
             {.texture = seedElevationFineTexture_, .sampler = nearestClampSampler_},
             {.texture = activeSeedMasksTexture, .sampler = nearestClampSampler_},
             {.texture = initialFineMaterial, .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> outputs{{
             {.texture = elevationCoarseTextureA_, .mip_level = 0U, .layer = 0U, .cycle = true},
@@ -128,7 +137,7 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
     bool coarseIsB = false;
     for (std::uint32_t iterationIndex = 0U; iterationIndex < recipe.hydraulicErosionAndAlluvial.coarseIterationCount;
          ++iterationIndex) {
-        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = coarseIsB ? elevationCoarseTextureB_ : elevationCoarseTextureA_,
              .sampler = nearestClampSampler_},
             {.texture = coarseIsB ? flowCoarseTextureB_ : flowCoarseTextureA_, .sampler = nearestClampSampler_},
@@ -136,6 +145,9 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
             {.texture = seedMasksCoarseTexture_, .sampler = nearestClampSampler_},
             {.texture = coarseIsB ? surfaceMaterialCoarseTextureB_ : surfaceMaterialCoarseTextureA_,
              .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> outputs{{
             {.texture = coarseIsB ? elevationCoarseTextureA_ : elevationCoarseTextureB_,
@@ -163,13 +175,16 @@ bool MesoSurfaceEvolutionPipeline::recordHydraulicAndAlluvialPasses(SDL_GPUComma
 
     // 3. Mode 2: Bicubic coarse delta upsample 512 -> 2048 preserving crisp 2048x2048 bedrockHardness in t4.
     {
-        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = coarseIsB ? elevationCoarseTextureB_ : elevationCoarseTextureA_,
              .sampler = nearestClampSampler_},
             {.texture = coarseIsB ? flowCoarseTextureB_ : flowCoarseTextureA_, .sampler = nearestClampSampler_},
             {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
             {.texture = initialFineElevation, .sampler = nearestClampSampler_},
             {.texture = initialFineMaterial, .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> outputs{{
             {.texture = activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,
@@ -212,12 +227,15 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(SDL_GPUComman
 
     // 1. Mode 4: Downsample active 2048 elevation + material -> 512 coarse state.
     {
-        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = baseFineElevation, .sampler = nearestClampSampler_},
             {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
             {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
             {.texture = baseFineElevation, .sampler = nearestClampSampler_},
             {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> outputs{{
             {.texture = elevationCoarseTextureA_, .mip_level = 0U, .layer = 0U, .cycle = true},
@@ -239,7 +257,7 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(SDL_GPUComman
     // 2. Coarse iterative transport passes (512x512).
     bool coarseIsB = false;
     for (std::uint32_t iterationIndex = 0U; iterationIndex < coarseIterations; ++iterationIndex) {
-        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = coarseIsB ? elevationCoarseTextureB_ : elevationCoarseTextureA_,
              .sampler = nearestClampSampler_},
             {.texture = coarseIsB ? surfaceMaterialCoarseTextureB_ : surfaceMaterialCoarseTextureA_,
@@ -247,6 +265,9 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(SDL_GPUComman
             {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
             {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
             {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> outputs{{
             {.texture = coarseIsB ? elevationCoarseTextureA_ : elevationCoarseTextureB_,
@@ -270,7 +291,7 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(SDL_GPUComman
 
     // 3. Mode 3: Bicubic coarse delta upsample 512 -> 2048 preserving crisp 2048x2048 bedrockHardness in t4.
     {
-        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = coarseIsB ? elevationCoarseTextureB_ : elevationCoarseTextureA_,
              .sampler = nearestClampSampler_},
             {.texture = coarseIsB ? surfaceMaterialCoarseTextureB_ : surfaceMaterialCoarseTextureA_,
@@ -278,6 +299,9 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(SDL_GPUComman
             {.texture = baseFineElevation, .sampler = nearestClampSampler_},
             {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
             {.texture = baseFineMaterial, .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> outputs{{
             {.texture = activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,
@@ -301,7 +325,7 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(SDL_GPUComman
 
     // 4. Fine sharpening passes (2048x2048).
     for (std::uint32_t iterationIndex = 0U; iterationIndex < fineIterations; ++iterationIndex) {
-        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = activeElevationIsB ? elevationFineTextureB_ : elevationFineTextureA_,
              .sampler = nearestClampSampler_},
             {.texture = activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_,
@@ -309,6 +333,9 @@ bool MesoSurfaceEvolutionPipeline::recordCoarseToFineTransportPass(SDL_GPUComman
             {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
             {.texture = baseElevationCoarseTexture_, .sampler = nearestClampSampler_},
             {.texture = dummySampledRgba16fTexture_, .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 2U> outputs{{
             {.texture = activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,
@@ -343,7 +370,7 @@ bool MesoSurfaceEvolutionPipeline::recordFineHydraulicOrThermalLoop(
         SDL_GPUTexture* flowSamplerTexture = readPriorFlowTexture
                                                  ? (activeFlowIsB ? flowFineTextureB_ : flowFineTextureA_)
                                                  : dummySampledRgba16fTexture_;
-        const std::array<SDL_GPUTextureSamplerBinding, 5U> samplers{{
+        const std::array<SDL_GPUTextureSamplerBinding, 8U> samplers{{
             {.texture = activeElevationIsB ? elevationFineTextureB_ : elevationFineTextureA_,
              .sampler = nearestClampSampler_},
             {.texture = flowSamplerTexture, .sampler = nearestClampSampler_},
@@ -351,6 +378,9 @@ bool MesoSurfaceEvolutionPipeline::recordFineHydraulicOrThermalLoop(
             {.texture = activeSeedMasksTexture, .sampler = nearestClampSampler_},
             {.texture = activeMaterialIsB ? surfaceMaterialFineTextureB_ : surfaceMaterialFineTextureA_,
              .sampler = nearestClampSampler_},
+            {.texture = operatorWeightsATexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsBTexture_, .sampler = linearClampSampler_},
+            {.texture = operatorWeightsCTexture_, .sampler = linearClampSampler_},
         }};
         const std::array<SDL_GPUStorageTextureReadWriteBinding, 4U> outputs{{
             {.texture = activeElevationIsB ? elevationFineTextureA_ : elevationFineTextureB_,

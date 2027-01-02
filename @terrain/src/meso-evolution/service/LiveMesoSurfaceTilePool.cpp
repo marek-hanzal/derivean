@@ -1,10 +1,11 @@
 // Cohesive RAII lifecycle, lazy allocation, idle scratch release, hot/cold split 2x2 world-locked slot scheduling,
-// and CPU 64x64 heightfield queries (942 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state,
+// and CPU 64x64 heightfield queries (965 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state,
 // generation tracking, and queries). GPU compute pass recording and async readback harvesting live in
 // LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
+#include "meso-evolution/fn/EvaluatePlanetaryOperatorWeights.hpp"
 #include "meso-evolution/fn/InspectLiveMesoRecipe.hpp"
 #include "meso-evolution/fn/LiveMesoTilePoolGpuHelpers.hpp"
 #include "meso-evolution/fn/PlanLiveMesoTileStreaming.hpp"
@@ -541,7 +542,10 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
         LiveMesoCachedTileSlotHot& hotSlot = hotSlots_[targetSlot];
         LiveMesoCachedTileSlotCold& coldSlot = coldSlots_[targetSlot];
         if (hasSubaerialEvolution) {
-            if (!uploadAndBakeTileIntoSlot(commandBuffer, targetSlot, seedGrid, recipe)) {
+            if (!evolutionPipeline_.uploadOperatorWeightMaps(commandBuffer, seedGrid.operatorWeightsARgba8,
+                                                             seedGrid.operatorWeightsBRgba8,
+                                                             seedGrid.operatorWeightsCRgba8) ||
+                !uploadAndBakeTileIntoSlot(commandBuffer, targetSlot, seedGrid, recipe)) {
                 continue;
             }
             hotSlot.bakedInCurrentUnsubmittedFrame = true;
@@ -558,6 +562,10 @@ LiveMesoTilePoolFrameResult LiveMesoSurfaceTilePool::updateAndBakeFrame(
         hotSlot.tileKey = tileKey;
         coldSlot.compiledRecipe = recipe;
         coldSlot.physicalSummary = seedGrid.summary;
+        coldSlot.operatorWeightsARgba8 = seedGrid.operatorWeightsARgba8;
+        coldSlot.operatorWeightsBRgba8 = seedGrid.operatorWeightsBRgba8;
+        coldSlot.operatorWeightsCRgba8 = seedGrid.operatorWeightsCRgba8;
+        coldSlot.hasOperatorWeightMaps = !seedGrid.operatorWeightsARgba8.empty();
         hotSlot.hasCompiledRecipe = true;
         hotSlot.lastUsedFrame = frameCounter_;
         hotSlot.valid = true;
@@ -902,13 +910,28 @@ bool LiveMesoSurfaceTilePool::inspectPoint(double chartEastMeters, double chartS
         sampleOut.seedElevationMeters = evolvedElevationMeters - elevationDeltaMeters;
         if (hotSlot.hasCompiledRecipe) {
             const LiveMesoCachedTileSlotCold& coldSlot = coldSlots_[slotIndex];
-            sampleOut.activeOperators = summarizeActiveMesoOperators(coldSlot.compiledRecipe);
-            const MatchedCatalogMesoRecipe matched =
-                matchNearestCatalogMesoRecipe(coldSlot.compiledRecipe, hotSlot.hasSubaerialEvolution);
-            sampleOut.recipeLabel = matched.recipeLabel;
-            sampleOut.nearestCatalogRecipeName = matched.nearestCatalogRecipeName;
-            sampleOut.catalogSpecimenIdentifier = matched.catalogSpecimenIdentifier;
-            sampleOut.nearestCatalogRecipeSimilarity = matched.similarity;
+            if (coldSlot.hasOperatorWeightMaps && coldSlot.compiledRecipe.usePerCellOperatorWeightMaps) {
+                const glm::dvec2 tileCenter = computePlanetaryMesoTileCenterChartMeters(hotSlot.tileKey.tileEastIndex,
+                                                                                        hotSlot.tileKey.tileSouthIndex);
+                const PlanetaryOperatorWeightsSample localWeights = sampleBilinearOperatorWeightsFromTileMaps(
+                    coldSlot.operatorWeightsARgba8, coldSlot.operatorWeightsBRgba8, coldSlot.operatorWeightsCRgba8,
+                    chartEastMeters - tileCenter.x, chartSouthMeters - tileCenter.y);
+                sampleOut.activeOperators = summarizeActiveMesoOperatorsAtPoint(coldSlot.compiledRecipe, localWeights);
+                const MatchedCatalogMesoRecipe matched = matchNearestCatalogMesoRecipeAtPoint(
+                    coldSlot.compiledRecipe, localWeights, hotSlot.hasSubaerialEvolution);
+                sampleOut.recipeLabel = matched.recipeLabel;
+                sampleOut.nearestCatalogRecipeName = matched.nearestCatalogRecipeName;
+                sampleOut.catalogSpecimenIdentifier = matched.catalogSpecimenIdentifier;
+                sampleOut.nearestCatalogRecipeSimilarity = matched.similarity;
+            } else {
+                sampleOut.activeOperators = summarizeActiveMesoOperators(coldSlot.compiledRecipe);
+                const MatchedCatalogMesoRecipe matched =
+                    matchNearestCatalogMesoRecipe(coldSlot.compiledRecipe, hotSlot.hasSubaerialEvolution);
+                sampleOut.recipeLabel = matched.recipeLabel;
+                sampleOut.nearestCatalogRecipeName = matched.nearestCatalogRecipeName;
+                sampleOut.catalogSpecimenIdentifier = matched.catalogSpecimenIdentifier;
+                sampleOut.nearestCatalogRecipeSimilarity = matched.similarity;
+            }
         }
         return true;
     }

@@ -87,6 +87,18 @@ namespace derivean::engine::surfaceExplorer::detail {
         const double fraction = std::clamp((value - lowerEdge) / (upperEdge - lowerEdge), 0.0, 1.0);
         return fraction * fraction * (3.0 - 2.0 * fraction);
     };
+    const double glacialHistoryFactor =
+        smoothUnitStep(1.5, 24.0, static_cast<double>(base.processSample.glacialErosionDepthMeters));
+    const double subPolarThawBand = smoothUnitStep(271.5, 275.5, inputs.surfaceTemperatureKelvin) *
+                                    (1.0 - smoothUnitStep(283.0, 289.0, inputs.surfaceTemperatureKelvin));
+    const double iceFreeRetreatFactor =
+        1.0 - smoothUnitStep(0.25, 0.72, static_cast<double>(base.processSample.equilibriumGlacierFraction));
+    const double gentleMoraineSlopeFactor = 1.0 - smoothUnitStep(0.08, 0.28, combinedSlopeMagnitude);
+    const double dryMoraineSubaerialFactor = 1.0 - smoothUnitStep(0.20, 0.65, base.wetDomainWeight);
+    const float glacialMoraineWeight =
+        static_cast<float>(std::clamp(glacialHistoryFactor * subPolarThawBand * iceFreeRetreatFactor *
+                                          gentleMoraineSlopeFactor * dryMoraineSubaerialFactor,
+                                      0.0, 1.0));
     const float aridityDamping =
         inputs.processFields->hasSurfaceHydrosphere
             ? static_cast<float>(
@@ -125,7 +137,7 @@ namespace derivean::engine::surfaceExplorer::detail {
         .duneSandWeight = coastalAeolian.duneSandWeight,
         .yardangScourWeight = coastalAeolian.yardangScourWeight,
         .glacialCirqueWallWeight = std::clamp(regional.glacialTroughWeight, 0.0f, 1.0f),
-        .glacialMoraineWeight = 0.0f,
+        .glacialMoraineWeight = glacialMoraineWeight,
         .volcanicConeWeight = std::clamp(regional.volcanicConeWeight, 0.0f, 1.0f),
         .volcanicCalderaWeight = std::clamp(regional.volcanicCalderaWeight, 0.0f, 1.0f),
         .sedimentaryBedResistance = std::clamp(regional.exposedBedrockResistance, 0.0f, 1.0f),
@@ -182,6 +194,18 @@ namespace derivean::engine::surfaceExplorer::detail {
     const glm::dvec2 finalGradientEastNorth =
         preCoastalGradientEastNorth + glm::dvec2{coastalAeolian.gradientEast, coastalAeolian.gradientNorth};
     const double combinedSlopeMagnitude = glm::length(finalGradientEastNorth);
+    const auto smoothUnitStep = [](double lowerEdge, double upperEdge, double value) noexcept -> double {
+        const double fraction = std::clamp((value - lowerEdge) / (upperEdge - lowerEdge), 0.0, 1.0);
+        return fraction * fraction * (3.0 - 2.0 * fraction);
+    };
+    const float nonRegionalMoraineWeight = static_cast<float>(std::clamp(
+        smoothUnitStep(1.5, 24.0, static_cast<double>(base.processSample.glacialErosionDepthMeters)) *
+            smoothUnitStep(271.5, 275.5, inputs.surfaceTemperatureKelvin) *
+            (1.0 - smoothUnitStep(283.0, 289.0, inputs.surfaceTemperatureKelvin)) *
+            (1.0 - smoothUnitStep(0.25, 0.72, static_cast<double>(base.processSample.equilibriumGlacierFraction))) *
+            (1.0 - smoothUnitStep(0.08, 0.28, combinedSlopeMagnitude)) *
+            (1.0 - smoothUnitStep(0.20, 0.65, base.wetDomainWeight)),
+        0.0, 1.0));
     return MultiscaleLandformEvaluation{
         .elevationDeltaMeters = totalElevationDeltaMeters,
         .tectonicElevationDeltaMeters = 0.0,
@@ -198,6 +222,7 @@ namespace derivean::engine::surfaceExplorer::detail {
         .shorePlatformWeight = coastalAeolian.shorePlatformWeight,
         .duneSandWeight = coastalAeolian.duneSandWeight,
         .yardangScourWeight = coastalAeolian.yardangScourWeight,
+        .glacialMoraineWeight = nonRegionalMoraineWeight,
         .volcanicConeWeight = std::clamp(volcanic.volcanicConeWeight, 0.0f, 1.0f),
         .volcanicCalderaWeight = std::clamp(volcanic.volcanicCalderaWeight, 0.0f, 1.0f),
         .usedRegionalLandscapeSolver = false,

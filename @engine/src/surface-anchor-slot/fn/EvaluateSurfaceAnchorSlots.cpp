@@ -1,4 +1,4 @@
-// Cohesive scale-invariant SurfaceAnchorSlot pure-data field & flat-list generator (273 lines; Micro 0.1..2 m, Medium
+// Cohesive scale-invariant SurfaceAnchorSlot pure-data field & flat-list generator (326 lines; Micro 0.1..2 m, Medium
 // 2..50 m, Macro 50..1,000 m): enforces strict cliff/rim clutter suppression, coherent world-locked natural rest
 // pockets, smooth C^1 radial overlap, and exact bitwise 1T == NT determinism. Reference: Paris et al. (2019).
 #include "surface-anchor-slot/fn/EvaluateSurfaceAnchorSlots.hpp"
@@ -36,63 +36,116 @@ namespace {
 
     SurfaceAnchorAvailabilityFlags mask = surfaceAnchorAvailabilityNone;
     double amplitudeMeters = 0.0;
-    const bool dryEnoughForSubaerialFeatures = waterDepthMeters <= 0.50;
+    constexpr double activationWeightCutoff = 0.05;
+    const double subaerialGate = 1.0 - detail::evaluateSmoothStep(0.15, 0.65, waterDepthMeters);
+    const double nonMicroBandWeight = (scaleBand == SurfaceAnchorSlotScaleBand::Micro) ? 0.0 : 1.0;
 
-    if (bedrockHardness >= 0.35 && naturalRestWeight < 0.85 &&
-        (fractureProximity >= 0.15 || brittleDamage >= 0.15 || outcropExposure >= 0.25)) {
+    // Continuous smooth Hermite eligibility weights for all 8 physical anchor mechanisms (zero hard binary steps).
+    const double mineralFissureWeight = detail::evaluateSmoothStep(0.28, 0.50, bedrockHardness) *
+                                        (1.0 - detail::evaluateSmoothStep(0.72, 0.90, naturalRestWeight)) *
+                                        std::max({detail::evaluateSmoothStep(0.10, 0.32, fractureProximity),
+                                                  detail::evaluateSmoothStep(0.10, 0.32, brittleDamage),
+                                                  detail::evaluateSmoothStep(0.18, 0.42, outcropExposure)});
+    if (mineralFissureWeight > activationWeightCutoff) {
         mask |= surfaceAnchorAvailabilityMineralFissureVein;
-        amplitudeMeters = std::max(amplitudeMeters, 0.08 + 0.18 * std::max(fractureProximity, brittleDamage));
+        amplitudeMeters = std::max(amplitudeMeters,
+                                   (0.08 + 0.18 * std::max(fractureProximity, brittleDamage)) * mineralFissureWeight);
     }
 
-    const bool safeFromSteepWallsAndRims = slopeTangent <= surfaceAnchorMaximumClastSlopeTangent &&
-                                           escarpmentRim <= surfaceAnchorMaximumClastEscarpmentRimWeight &&
-                                           curvature <= surfaceAnchorMaximumClastConvexCurvature &&
-                                           waterDepthMeters <= surfaceAnchorMaximumClastWaterDepthMeters &&
-                                           naturalRestWeight <= surfaceAnchorClastNaturalRestCutoff;
-    const bool stableClastSubstrate =
-        footslopeApron >= 0.15 || channelBench >= 0.15 || valleyFloor >= 0.15 || slopeTangent <= 0.48;
-    if (safeFromSteepWallsAndRims && stableClastSubstrate) {
+    const double clastSafeSlopeWeight =
+        1.0 - detail::evaluateSmoothStep(surfaceAnchorMaximumClastSlopeTangent * 0.78,
+                                         surfaceAnchorMaximumClastSlopeTangent, slopeTangent);
+    const double clastSafeRimWeight =
+        1.0 - detail::evaluateSmoothStep(surfaceAnchorMaximumClastEscarpmentRimWeight * 0.72,
+                                         surfaceAnchorMaximumClastEscarpmentRimWeight, escarpmentRim);
+    const double clastSafeCurvatureWeight =
+        1.0 - detail::evaluateSmoothStep(surfaceAnchorMaximumClastConvexCurvature * 0.70,
+                                         surfaceAnchorMaximumClastConvexCurvature, curvature);
+    const double clastSafeWaterWeight =
+        1.0 - detail::evaluateSmoothStep(surfaceAnchorMaximumClastWaterDepthMeters * 0.40,
+                                         surfaceAnchorMaximumClastWaterDepthMeters, waterDepthMeters);
+    const double clastSafeRestWeight =
+        1.0 - detail::evaluateSmoothStep(surfaceAnchorClastNaturalRestCutoff * 0.80,
+                                         surfaceAnchorClastNaturalRestCutoff, naturalRestWeight);
+    const double stableClastSubstrateWeight = std::max({
+        detail::evaluateSmoothStep(0.08, 0.28, footslopeApron),
+        detail::evaluateSmoothStep(0.08, 0.28, channelBench),
+        detail::evaluateSmoothStep(0.08, 0.28, valleyFloor),
+        1.0 - detail::evaluateSmoothStep(0.38, 0.56, slopeTangent),
+    });
+    const double clastScatterWeight = clastSafeSlopeWeight * clastSafeRimWeight * clastSafeCurvatureWeight *
+                                      clastSafeWaterWeight * clastSafeRestWeight * stableClastSubstrateWeight;
+    if (clastScatterWeight > activationWeightCutoff) {
         mask |= surfaceAnchorAvailabilitySurfaceClastScatter;
-        amplitudeMeters = std::max(amplitudeMeters, 0.25 + 0.65 * std::max(footslopeApron, 0.40 * brittleDamage));
+        amplitudeMeters = std::max(amplitudeMeters,
+                                   (0.25 + 0.65 * std::max(footslopeApron, 0.40 * brittleDamage)) * clastScatterWeight);
     }
 
-    if (dryEnoughForSubaerialFeatures && naturalRestWeight < 0.80 &&
-        escarpmentRim <= surfaceAnchorMaximumClastEscarpmentRimWeight && slopeTangent <= 0.85 &&
-        (footslopeApron >= 0.18 || (slopeTangent >= 0.22 && (outcropExposure >= 0.25 || brittleDamage >= 0.25)))) {
+    const double talusApronWeight = subaerialGate * (1.0 - detail::evaluateSmoothStep(0.68, 0.86, naturalRestWeight)) *
+                                    clastSafeRimWeight * (1.0 - detail::evaluateSmoothStep(0.72, 0.92, slopeTangent)) *
+                                    std::max(detail::evaluateSmoothStep(0.12, 0.32, footslopeApron),
+                                             detail::evaluateSmoothStep(0.16, 0.34, slopeTangent) *
+                                                 std::max(detail::evaluateSmoothStep(0.18, 0.38, outcropExposure),
+                                                          detail::evaluateSmoothStep(0.18, 0.38, brittleDamage)));
+    if (talusApronWeight > activationWeightCutoff) {
         mask |= surfaceAnchorAvailabilityTalusApronDeposit;
-        amplitudeMeters = std::max(amplitudeMeters, 0.35 + 0.55 * std::max(footslopeApron, brittleDamage));
+        amplitudeMeters =
+            std::max(amplitudeMeters, (0.35 + 0.55 * std::max(footslopeApron, brittleDamage)) * talusApronWeight);
     }
 
-    if (scaleBand != SurfaceAnchorSlotScaleBand::Micro && dryEnoughForSubaerialFeatures &&
-        naturalRestWeight < surfaceAnchorCarvingNaturalRestCutoff && slopeTangent >= 0.48 && strataContrast >= 0.22 &&
-        bedrockHardness >= 0.30) {
+    const double overhangAlcoveWeight =
+        nonMicroBandWeight * subaerialGate *
+        (1.0 - detail::evaluateSmoothStep(surfaceAnchorCarvingNaturalRestCutoff * 0.80,
+                                          surfaceAnchorCarvingNaturalRestCutoff, naturalRestWeight)) *
+        detail::evaluateSmoothStep(0.38, 0.62, slopeTangent) * detail::evaluateSmoothStep(0.16, 0.36, strataContrast) *
+        detail::evaluateSmoothStep(0.24, 0.44, bedrockHardness);
+    if (overhangAlcoveWeight > activationWeightCutoff) {
         mask |= surfaceAnchorAvailabilityOverhangUndercutAlcove;
-        amplitudeMeters = std::max(amplitudeMeters, 1.40 + 1.40 * strataContrast * bedrockHardness);
+        amplitudeMeters =
+            std::max(amplitudeMeters, (1.40 + 1.40 * strataContrast * bedrockHardness) * overhangAlcoveWeight);
     }
 
     const double archRarityRoll =
         detail::convertHashToUnit(detail::mixDeterministicSeedBits(slotSeed ^ surfaceAnchorNaturalArchSalt));
-    if (scaleBand != SurfaceAnchorSlotScaleBand::Micro && dryEnoughForSubaerialFeatures && naturalRestWeight < 0.65 &&
-        slopeTangent >= 0.45 && bedrockHardness >= 0.45 && (outcropExposure >= 0.35 || escarpmentRim >= 0.35) &&
-        (curvature >= 0.12 || dissolutionWeight >= 0.25) && archRarityRoll >= 0.68) {
+    const double naturalArchWeight =
+        nonMicroBandWeight * subaerialGate * (1.0 - detail::evaluateSmoothStep(0.52, 0.70, naturalRestWeight)) *
+        detail::evaluateSmoothStep(0.36, 0.58, slopeTangent) * detail::evaluateSmoothStep(0.36, 0.56, bedrockHardness) *
+        std::max(detail::evaluateSmoothStep(0.26, 0.48, outcropExposure),
+                 detail::evaluateSmoothStep(0.26, 0.48, escarpmentRim)) *
+        std::max(detail::evaluateSmoothStep(0.06, 0.24, curvature),
+                 detail::evaluateSmoothStep(0.18, 0.38, dissolutionWeight)) *
+        detail::evaluateSmoothStep(0.64, 0.78, archRarityRoll);
+    if (naturalArchWeight > activationWeightCutoff) {
         mask |= surfaceAnchorAvailabilityNaturalSpanArch;
-        amplitudeMeters = std::max(amplitudeMeters, 2.40 + 1.60 * bedrockHardness);
+        amplitudeMeters = std::max(amplitudeMeters, (2.40 + 1.60 * bedrockHardness) * naturalArchWeight);
     }
 
-    if (scaleBand != SurfaceAnchorSlotScaleBand::Micro && dryEnoughForSubaerialFeatures && naturalRestWeight < 0.75 &&
-        dissolutionWeight >= 0.22 && slopeTangent >= 0.32) {
+    const double dissolutionCavityWeight = nonMicroBandWeight * subaerialGate *
+                                           (1.0 - detail::evaluateSmoothStep(0.62, 0.80, naturalRestWeight)) *
+                                           detail::evaluateSmoothStep(0.16, 0.36, dissolutionWeight) *
+                                           detail::evaluateSmoothStep(0.22, 0.44, slopeTangent);
+    if (dissolutionCavityWeight > activationWeightCutoff) {
         mask |= surfaceAnchorAvailabilityDissolutionCavityEntrance;
-        amplitudeMeters = std::max(amplitudeMeters, 1.10 + 1.20 * dissolutionWeight * (0.50 + 0.50 * wetness));
+        amplitudeMeters = std::max(amplitudeMeters, (1.10 + 1.20 * dissolutionWeight * (0.50 + 0.50 * wetness)) *
+                                                        dissolutionCavityWeight);
     }
 
-    if (scaleBand != SurfaceAnchorSlotScaleBand::Micro && flowAccumulation >= 0.25 && slopeTangent >= 0.40) {
+    const double cascadeDropLipWeight = nonMicroBandWeight * detail::evaluateSmoothStep(0.18, 0.38, flowAccumulation) *
+                                        detail::evaluateSmoothStep(0.30, 0.52, slopeTangent);
+    if (cascadeDropLipWeight > activationWeightCutoff) {
         mask |= surfaceAnchorAvailabilityCascadeDropLip;
-        amplitudeMeters = std::max(amplitudeMeters, 0.70 + 0.90 * flowAccumulation);
+        amplitudeMeters = std::max(amplitudeMeters, (0.70 + 0.90 * flowAccumulation) * cascadeDropLipWeight);
     }
 
-    if (dryEnoughForSubaerialFeatures && (channelBench >= 0.22 || (outcropExposure >= 0.28 && slopeTangent <= 0.58))) {
+    const double outcropBenchWeight = subaerialGate *
+                                      (1.0 - detail::evaluateSmoothStep(0.76, 0.94, naturalRestWeight)) *
+                                      std::max(detail::evaluateSmoothStep(0.15, 0.36, channelBench),
+                                               detail::evaluateSmoothStep(0.20, 0.42, outcropExposure) *
+                                                   (1.0 - detail::evaluateSmoothStep(0.50, 0.72, slopeTangent)));
+    if (outcropBenchWeight > activationWeightCutoff) {
         mask |= surfaceAnchorAvailabilityOutcropBenchLedge;
-        amplitudeMeters = std::max(amplitudeMeters, 0.60 + 1.20 * std::max(channelBench, outcropExposure));
+        amplitudeMeters =
+            std::max(amplitudeMeters, (0.60 + 1.20 * std::max(channelBench, outcropExposure)) * outcropBenchWeight);
     }
 
     const double scaleMultiplier = scaleBand == SurfaceAnchorSlotScaleBand::Micro

@@ -1,3 +1,5 @@
+// Cohesive SurfaceAnchorSlot regression test suite (260 lines): verifies scale-invariant Micro/Medium/Macro fields,
+// smooth eligibility transitions, cliff/rim clutter suppression, natural rest pockets, and bitwise 1T == NT parity.
 #include "surface-anchor-slot/SurfaceAnchorSlotTests.hpp"
 #include "surface-anchor-slot/SurfaceAnchorSlotGpuParityChecks.hpp"
 
@@ -200,6 +202,43 @@ using namespace surfaceAnchorSlot;
     return true;
 }
 
+[[nodiscard]] bool checkMacroDisruptionSmoothnessAndRestModulation() {
+    float maximumSlopeAmplitudeJump = 0.0f;
+    float previousAmplitude = 0.0f;
+    bool sawActiveMacroDisruption = false;
+    bool sawRestSuppressedPocket = false;
+    for (int stepIndex = 0; stepIndex <= 40; ++stepIndex) {
+        SurfaceAnchorQueryContext context =
+            makeBaseContext({static_cast<double>(stepIndex) * 45.0, 20.0, 120.0}, 42ULL);
+        context.localSlopeTangent = 0.10 + static_cast<double>(stepIndex) * 0.02;
+        context.siteFieldSample.channelBenchWeight = 0.55;
+        context.siteFieldSample.outcropExposureWeight = 0.60;
+        context.siteFieldSample.footslopeApronWeight = 0.50;
+        const SurfaceAnchorSlot macroSlot =
+            evaluateSurfaceAnchorSlotFieldAtPoint(context, SurfaceAnchorSlotScaleBand::Macro);
+        if ((macroSlot.availabilityMask & surfaceAnchorAvailabilityOutcropBenchLedge) != 0U &&
+            macroSlot.featureAmplitudeMeters > 0.5f) {
+            sawActiveMacroDisruption = true;
+        }
+        if (macroSlot.naturalRestWeight > 0.72f) {
+            sawRestSuppressedPocket = true;
+        }
+        // Check amplitude continuity at fixed point while sweeping slope smoothly across old binary thresholds.
+        SurfaceAnchorQueryContext fixedPoint = makeBaseContext({124.0, 18.0, -76.0}, 42ULL);
+        fixedPoint.localSlopeTangent = 0.10 + static_cast<double>(stepIndex) * 0.02;
+        fixedPoint.siteFieldSample.outcropExposureWeight = 0.55;
+        fixedPoint.siteFieldSample.footslopeApronWeight = 0.50;
+        const SurfaceAnchorSlot fixedSlot =
+            evaluateSurfaceAnchorSlotFieldAtPoint(fixedPoint, SurfaceAnchorSlotScaleBand::Medium);
+        if (stepIndex > 0) {
+            maximumSlopeAmplitudeJump =
+                std::max(maximumSlopeAmplitudeJump, std::abs(fixedSlot.featureAmplitudeMeters - previousAmplitude));
+        }
+        previousAmplitude = fixedSlot.featureAmplitudeMeters;
+    }
+    return sawActiveMacroDisruption && sawRestSuppressedPocket && maximumSlopeAmplitudeJump < 0.35f;
+}
+
 } // namespace
 
 bool checkSurfaceAnchorSlots() {
@@ -209,12 +248,13 @@ bool checkSurfaceAnchorSlots() {
     const bool naturalRestOk = checkNaturalRestAreaDistribution();
     const bool determinismOk = checkParallelBitwiseDeterminism();
     const bool cpuGpuPcgParityOk = checkNaturalRestCpuGpuHashParityAtPlanetaryRadius();
+    const bool macroSmoothnessOk = checkMacroDisruptionSmoothnessAndRestModulation();
     std::printf("  [surface-anchor-slot] scale=%d smoothOverlap=%d cliffSuppression=%d naturalRest=%d "
-                "determinism1TvsNT=%d cpuGpuPcgParity=%d\n",
+                "determinism1TvsNT=%d cpuGpuPcgParity=%d macroSmoothness=%d\n",
                 scaleInvarianceOk ? 1 : 0, smoothOverlapOk ? 1 : 0, cliffSuppressionOk ? 1 : 0, naturalRestOk ? 1 : 0,
-                determinismOk ? 1 : 0, cpuGpuPcgParityOk ? 1 : 0);
+                determinismOk ? 1 : 0, cpuGpuPcgParityOk ? 1 : 0, macroSmoothnessOk ? 1 : 0);
     return scaleInvarianceOk && smoothOverlapOk && cliffSuppressionOk && naturalRestOk && determinismOk &&
-           cpuGpuPcgParityOk;
+           cpuGpuPcgParityOk && macroSmoothnessOk;
 }
 
 } // namespace derivean::engine::test

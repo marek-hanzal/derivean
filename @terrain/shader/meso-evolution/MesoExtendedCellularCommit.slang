@@ -1,5 +1,5 @@
 // Cohesive cellular flow/debris commit and world-locked planetary landslide nucleation owner for
-// MesoExtendedOperators.comp.slang (295 lines; strictly physical-geometric mechanisms, zero abbreviations).
+// MesoExtendedOperators.comp.slang (312 lines; strictly physical-geometric mechanisms, zero abbreviations).
 #pragma once
 
 #include "meso-evolution/MesoExtendedOperatorStages.slang"
@@ -33,8 +33,8 @@ float evaluateCellularFlowWeight(uint directionIndex, float headDropMeters, floa
 void executeKarstModeAndCommit(uint2 pixelCoordinate, float2 domainHorizontalMeters, float centerElevation,
                                float4 centerMaterial, float4 centerExtended, float4 centerTransient,
                                float2 gradientEastSouth, float localSlopeMagnitude, float averageNeighborElevation,
-                               float edgeBorderFade, bool isFineLevel, MesoExtendedOperatorUniforms uniforms,
-                               WTexture2D<float> destinationElevationTexture,
+                               float effectiveOperatorWeight, float edgeBorderFade, bool isFineLevel,
+                               MesoExtendedOperatorUniforms uniforms, WTexture2D<float> destinationElevationTexture,
                                WTexture2D<float4> destinationSurfaceMaterialTexture,
                                WTexture2D<float4> destinationExtendedStateTexture,
                                WTexture2D<float4> destinationTransientFlowTexture) {
@@ -42,8 +42,9 @@ void executeKarstModeAndCommit(uint2 pixelCoordinate, float2 domainHorizontalMet
     float4 nextMaterial = centerMaterial;
     float4 nextExtended = centerExtended;
     evaluateKarstDissolutionStep(domainHorizontalMeters, centerElevation, centerMaterial, centerExtended,
-                                 gradientEastSouth, localSlopeMagnitude, averageNeighborElevation, edgeBorderFade,
-                                 isFineLevel, uniforms, nextElevationMeters, nextMaterial, nextExtended);
+                                 gradientEastSouth, localSlopeMagnitude, averageNeighborElevation,
+                                 effectiveOperatorWeight, edgeBorderFade, isFineLevel, uniforms, nextElevationMeters,
+                                 nextMaterial, nextExtended);
     destinationElevationTexture.Store(pixelCoordinate, nextElevationMeters);
     destinationSurfaceMaterialTexture.Store(pixelCoordinate, nextMaterial);
     destinationExtendedStateTexture.Store(pixelCoordinate, nextExtended);
@@ -69,9 +70,10 @@ void commitCellularEffusiveStep(WTexture2D<float> destinationElevationTexture,
                                 WTexture2D<float4> destinationTransientFlowTexture, uint2 pixelCoordinate,
                                 float2 domainHorizontalMeters, float baselineCoarseElevation, float4 centerMaterial,
                                 float4 centerExtended, float4 centerTransient, float remainingDepth,
-                                float incomingDepth, float incomingHeat, float centerTemperature, float edgeBorderFade,
-                                bool isFinalCoarseStep, MesoExtendedOperatorUniforms uniforms) {
-    const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
+                                float incomingDepth, float incomingHeat, float centerTemperature,
+                                float effectiveOperatorWeight, float edgeBorderFade, bool isFinalCoarseStep,
+                                MesoExtendedOperatorUniforms uniforms) {
+    const float operatorWeight = effectiveOperatorWeight;
     float injectedDepth = 0.0;
     float unusedRampart = 0.0;
     evaluateFissureSourceInjection(domainHorizontalMeters, uniforms, injectedDepth, unusedRampart);
@@ -185,12 +187,13 @@ void evaluateLandslideSectorExcavation(uint2 pixelCoordinate, uint gridDimension
 
 // Evaluates one world-locked planetary 2,800 m landslide cell candidate ONCE per workgroup into cache outputs.
 bool evaluatePlanetaryWorldLockedLandslideCellCandidate(
-    Sampler2D sourceElevationTexture, Sampler2D sourceSurfaceMaterialTexture, int2 worldCell, uint gridDimension,
-    MesoExtendedOperatorUniforms uniforms, out float2 candidateWorldMetersOut, out float2 downslopeUnitOut) {
+    Sampler2D sourceElevationTexture, Sampler2D sourceSurfaceMaterialTexture, Sampler2D operatorWeightsBTexture,
+    Sampler2D operatorWeightsCTexture, int2 worldCell, uint gridDimension, MesoExtendedOperatorUniforms uniforms,
+    out float2 candidateWorldMetersOut, out float2 downslopeUnitOut) {
     static const float landslideWorldCellSpanMeters = 2800.0;
     const float cellSpacingMeters = uniforms.cellSpacingDomainWeightAndFlags.x;
     const float domainSpanMeters = uniforms.cellSpacingDomainWeightAndFlags.y;
-    const float slopeThresholdTangent = uniforms.landslideThresholdsAndRunout.x;
+    float slopeThresholdTangent = uniforms.landslideThresholdsAndRunout.x;
     const float minimumFailureElevationMeters = uniforms.worldOriginAndPlanetaryFlags.w + 180.0;
     const uint triggerSeed = uniforms.passModeDimensionIterationAndSeed.w ^ uniforms.landslideSeedAndCounts.x;
     const float2 worldOrigin = uniforms.worldOriginAndPlanetaryFlags.xy;
@@ -209,6 +212,18 @@ bool evaluatePlanetaryWorldLockedLandslideCellCandidate(
     if (candidateTexel.x < borderMarginTexels || candidateTexel.x > maximumValidTexel ||
         candidateTexel.y < borderMarginTexels || candidateTexel.y > maximumValidTexel) {
         return false;
+    }
+    if (uniforms.planetaryExtendedModulators.x > 0.5) {
+        const float2 candidateWeightCoordinate =
+            computeOperatorWeightsTextureCoordinate(uint2(candidateTexel), gridDimension, domainSpanMeters);
+        const float candidateMassWastingWeight =
+            operatorWeightsBTexture.SampleLevel(candidateWeightCoordinate, 0.0).w;
+        const float candidateAnchorWeight =
+            operatorWeightsCTexture.SampleLevel(candidateWeightCoordinate, 0.0).w;
+        if (candidateMassWastingWeight <= 0.03) {
+            return false;
+        }
+        slopeThresholdTangent *= lerp(1.0, 0.80, saturate(candidateAnchorWeight));
     }
     const float4 evaluated = evaluateLandslideCandidateScore(
         sourceElevationTexture, sourceSurfaceMaterialTexture, candidateTexel, gridDimension, cellSpacingMeters,
@@ -239,13 +254,14 @@ void commitPlanetaryLandslideExcavation(uint2 pixelCoordinate, float centerEleva
 
 // Fallback per-pixel world-locked planetary landslide nucleation for domains whose workgroup exceeds 2,800 m.
 void evaluatePlanetaryWorldLockedLandslideExcavation(
-    Sampler2D sourceElevationTexture, Sampler2D sourceSurfaceMaterialTexture, uint2 pixelCoordinate, uint gridDimension,
-    float centerElevation, float4 centerMaterial, float4 centerExtended, MesoExtendedOperatorUniforms uniforms,
+    Sampler2D sourceElevationTexture, Sampler2D sourceSurfaceMaterialTexture, Sampler2D operatorWeightsBTexture,
+    Sampler2D operatorWeightsCTexture, uint2 pixelCoordinate, uint gridDimension, float centerElevation,
+    float4 centerMaterial, float4 centerExtended, float effectiveOperatorWeight, MesoExtendedOperatorUniforms uniforms,
     WTexture2D<float> destinationElevationTexture, WTexture2D<float4> destinationSurfaceMaterialTexture,
     WTexture2D<float4> destinationExtendedStateTexture, WTexture2D<float4> destinationTransientFlowTexture) {
     static const float landslideWorldCellSpanMeters = 2800.0;
     const float domainSpanMeters = uniforms.cellSpacingDomainWeightAndFlags.y;
-    const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
+    const float operatorWeight = effectiveOperatorWeight;
     const float headscarpDropMeters = uniforms.landslideThresholdsAndRunout.y;
     const uint triggerSeed = uniforms.passModeDimensionIterationAndSeed.w ^ uniforms.landslideSeedAndCounts.x;
     const float2 domainHorizontalMeters =
@@ -269,8 +285,9 @@ void evaluatePlanetaryWorldLockedLandslideExcavation(
             float2 candidateWorldMeters = float2(0.0, 0.0);
             float2 downslopeUnit = float2(0.0, 0.0);
             if (!evaluatePlanetaryWorldLockedLandslideCellCandidate(
-                    sourceElevationTexture, sourceSurfaceMaterialTexture, worldCell, gridDimension, uniforms,
-                    candidateWorldMeters, downslopeUnit)) {
+                    sourceElevationTexture, sourceSurfaceMaterialTexture, operatorWeightsBTexture,
+                    operatorWeightsCTexture, worldCell, gridDimension, uniforms, candidateWorldMeters,
+                    downslopeUnit)) {
                 continue;
             }
             const float2 offsetToCandidate = domainHorizontalMeters - candidateWorldMeters;

@@ -21,6 +21,13 @@ struct PlanetaryMesoSeedGrid {
     std::vector<float> biasedElevationMeters;
     // Packed RGBA8_UNORM initial material hints: (sandPotential, alluvialPotential, talusPotential, hardnessHint).
     std::vector<std::uint32_t> packedSeedMasksRgba8;
+    // Packed 128x128 RGBA8_UNORM world-locked continuous operator-space weight control maps (192 KiB total):
+    // A: (hydraulicWeight, talusWeight, glacialWeight, aeolianWeight)
+    // B: (coastalWeight, effusiveWeight, solubleDissolutionWeight, massWastingWeight)
+    // C: (exfoliationWeight, cryogenicOrMoraineWeight, piedmontFanAndTerraceWeight, structuralDipOrAnchorWeight)
+    std::vector<std::uint32_t> operatorWeightsARgba8;
+    std::vector<std::uint32_t> operatorWeightsBRgba8;
+    std::vector<std::uint32_t> operatorWeightsCRgba8;
     PlanetaryTilePhysicalSummary summary{};
 };
 

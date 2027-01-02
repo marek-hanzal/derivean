@@ -277,10 +277,10 @@ constexpr std::array<ComputePrewarmRow, 97U> canonicalComputePrewarmTable{{
      2U},
 
     // Tier 3: Live Meso-Evolution Terrain Compute Shaders (warms driver ISA cache before first tile bake).
-    {{"shader/meso-evolution/MesoTectonicAndStratigraphy.comp", 0U, 0U, 0U, 3U, 1U, 8U, 8U, 1U, 2U}, true, 3U},
-    {{"shader/meso-evolution/MesoHydraulicAndThermal.comp", 0U, 0U, 0U, 4U, 1U, 16U, 16U, 1U, 5U}, true, 3U},
-    {{"shader/meso-evolution/MesoSurfaceTransportOperators.comp", 0U, 0U, 0U, 2U, 1U, 16U, 16U, 1U, 5U}, true, 3U},
-    {{"shader/meso-evolution/MesoExtendedOperators.comp", 0U, 0U, 0U, 4U, 1U, 16U, 16U, 1U, 8U}, true, 3U},
+    {{"shader/meso-evolution/MesoTectonicAndStratigraphy.comp", 0U, 0U, 0U, 3U, 1U, 8U, 8U, 1U, 5U}, true, 3U},
+    {{"shader/meso-evolution/MesoHydraulicAndThermal.comp", 0U, 0U, 0U, 4U, 1U, 16U, 16U, 1U, 8U}, true, 3U},
+    {{"shader/meso-evolution/MesoSurfaceTransportOperators.comp", 0U, 0U, 0U, 2U, 1U, 16U, 16U, 1U, 8U}, true, 3U},
+    {{"shader/meso-evolution/MesoExtendedOperators.comp", 0U, 0U, 0U, 4U, 1U, 16U, 16U, 1U, 11U}, true, 3U},
     {{"shader/meso-evolution/MesoMaskFinalize.comp", 0U, 0U, 0U, 5U, 1U, 8U, 8U, 1U, 6U}, true, 3U},
     {{"shader/meso-evolution/UpsampleMesoSeedGrid.comp", 0U, 0U, 0U, 2U, 1U, 8U, 8U, 1U, 2U}, true, 3U},
     {{"shader/meso-evolution/FinalizeLiveMesoTileSlot.comp", 0U, 1U, 0U, 5U, 1U, 8U, 8U, 1U, 6U}, true, 3U},

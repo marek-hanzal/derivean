@@ -178,6 +178,20 @@ struct MesoEvolutionRecipe {
     float worldOriginEastMeters = 0.0F;
     float worldOriginSouthMeters = 0.0F;
     bool preserveSignedPlanetarySeed = false;
+    bool usePerCellOperatorWeightMaps = false;
+
+    // Continuous planetary physical mechanism modulators (zero-initialized so @catalog presets remain bit-identical).
+    float impactBasinWeight = 0.0F;
+    float impactBasinRadiusMeters = 0.0F;
+    float dipScarpAsymmetry = 0.0F;
+    float coastalCliffRatioHint = 0.5F;
+    float submergedGlacialTroughDepthMeters = 0.0F;
+    float megaduneReliefScale = 0.0F;
+    float solubleTowerFactor = 0.0F;
+    float moraineKettleFactor = 0.0F;
+    float faultGorgeScale = 0.0F;
+    float piedmontFanGain = 0.0F;
+    float fluvialTerraceGain = 0.0F;
 
     TectonicUpliftAndFaultParameters tectonicUpliftAndFault{};
     BedrockStratigraphyHardnessParameters bedrockStratigraphyHardness{};

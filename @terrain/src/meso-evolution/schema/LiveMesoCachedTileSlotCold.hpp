@@ -6,13 +6,15 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
+#include <cstdint>
 #include <glm/vec4.hpp>
+#include <vector>
 
 namespace derivean::terrain::meso_evolution {
 
 // Cold per-tile payload for LiveMesoSurfaceTilePool stored strictly out-of-line from LiveMesoCachedTileSlotHot:
-// holds compiled bake recipes, physical summaries, GPU readback buffers, and 64 KiB Morton-tiled 64x64 envelopes
-// accessed solely during tile bakes, readback harvests, point inspection, and localized elevation queries.
+// holds compiled bake recipes, physical summaries, GPU readback buffers, 64 KiB Morton-tiled 64x64 envelopes, and
+// CPU-only 128x128 operator-space weight maps for honest per-cell [I] surface inspection (0 bytes GPU VRAM).
 struct LiveMesoCachedTileSlotCold {
     MesoEvolutionRecipe compiledRecipe{};
     PlanetaryTilePhysicalSummary physicalSummary{};
@@ -22,6 +24,10 @@ struct LiveMesoCachedTileSlotCold {
     // envelope scans: x = minimumDeltaMeters, y = centerDeltaMeters, z = maximumDeltaMeters,
     // w = centerSignedElevationMeters.
     std::array<glm::vec4, liveMesoReadbackDimension * liveMesoReadbackDimension> cpuElevationEnvelope64x64{};
+    bool hasOperatorWeightMaps = false;
+    std::vector<std::uint32_t> operatorWeightsARgba8;
+    std::vector<std::uint32_t> operatorWeightsBRgba8;
+    std::vector<std::uint32_t> operatorWeightsCRgba8;
 };
 
 } // namespace derivean::terrain::meso_evolution

@@ -1,6 +1,7 @@
-// Cohesive unified compute pass for Operators 8..11 of MesoSurfaceEvolutionPipeline (Modes 0..9, 480 lines):
+// Cohesive unified compute pass for Operators 8..11 of MesoSurfaceEvolutionPipeline (Modes 0..9, 542 lines):
 // deterministic 16x16 workgroups with groupshared tiles (separable 1D+1D Op 8 upsample, 1-workgroup landslide search,
-// workgroup-cached planetary landslide nucleation, and 20x20 cellular flow tiles; zero atomics, zero abbreviations).
+// workgroup-cached planetary landslide nucleation, per-cell operator-weight modulation, and 20x20 cellular flow tiles;
+// zero atomics, zero abbreviations).
 
 #include "meso-evolution/MesoExtendedCellularCommit.slang"
 
@@ -13,6 +14,9 @@ Sampler2D referenceCoarseElevationTexture : register(t4, space0) : register(s4, 
 Sampler2D referenceFineElevationTexture : register(t5, space0) : register(s5, space0);
 Sampler2D referenceFineMaterialTexture : register(t6, space0) : register(s6, space0);
 Sampler2D referenceFineExtendedStateTexture : register(t7, space0) : register(s7, space0);
+Sampler2D operatorWeightsATexture : register(t8, space0) : register(s8, space0);
+Sampler2D operatorWeightsBTexture : register(t9, space0) : register(s9, space0);
+Sampler2D operatorWeightsCTexture : register(t10, space0) : register(s10, space0);
 WTexture2D<float> destinationElevationTexture : register(u0, space1);
 WTexture2D<float4> destinationSurfaceMaterialTexture : register(u1, space1);
 WTexture2D<float4> destinationExtendedStateTexture : register(u2, space1);
@@ -28,6 +32,9 @@ Sampler2D referenceCoarseElevationTexture;
 Sampler2D referenceFineElevationTexture;
 Sampler2D referenceFineMaterialTexture;
 Sampler2D referenceFineExtendedStateTexture;
+Sampler2D operatorWeightsATexture;
+Sampler2D operatorWeightsBTexture;
+Sampler2D operatorWeightsCTexture;
 WTexture2D<float> destinationElevationTexture;
 WTexture2D<float4> destinationSurfaceMaterialTexture;
 WTexture2D<float4> destinationExtendedStateTexture;
@@ -157,11 +164,24 @@ void executeTiledExtendedUpsamplePass(uint3 dispatchThreadIdentifier, uint3 grou
         }
     }
 
+    const bool usePerCellWeightMaps =
+        (extendedUniforms.worldOriginAndPlanetaryFlags.z > 0.5) &&
+        (extendedUniforms.planetaryExtendedModulators.x > 0.5);
+    const float2 operatorWeightsCoordinate = computeOperatorWeightsTextureCoordinate(
+        dispatchThreadIdentifier.xy, gridDimension, extendedUniforms.cellSpacingDomainWeightAndFlags.y);
+    const float4 operatorWeightsB =
+        usePerCellWeightMaps ? operatorWeightsBTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float perCellUpsampleWeight = (passMode == 2u) ? operatorWeightsB.y : operatorWeightsB.w;
+    const float effectiveUpsampleWeight = resolveEffectivePlanetaryOperatorWeight(
+        extendedUniforms.cellSpacingDomainWeightAndFlags.z, perCellUpsampleWeight, usePerCellWeightMaps);
+
     executeMesoExtendedUpsampleWithCachedCoarse(
         sourceSurfaceMaterialTexture, sourceExtendedStateTexture, sourceTransientFlowTexture,
         referenceFineElevationTexture, referenceFineMaterialTexture, referenceFineExtendedStateTexture,
         destinationElevationTexture, destinationSurfaceMaterialTexture, destinationExtendedStateTexture, passMode,
-        dispatchThreadIdentifier.xy, gridDimension, hasPriorExtendedState, prefilteredScalar, extendedUniforms);
+        dispatchThreadIdentifier.xy, gridDimension, hasPriorExtendedState, prefilteredScalar, effectiveUpsampleWeight,
+        extendedUniforms);
 }
 
 void executeLandslideSectorSearchSingleWorkgroup(uint3 groupThreadIdentifier, uint gridDimension) {
@@ -215,8 +235,9 @@ void executeLandslideNucleationPass(uint3 dispatchThreadIdentifier, uint3 groupT
                 float2 candidateWorldMeters = float2(0.0, 0.0);
                 float2 downslopeUnit = float2(0.0, 0.0);
                 const bool active = evaluatePlanetaryWorldLockedLandslideCellCandidate(
-                    sourceElevationTexture, sourceSurfaceMaterialTexture, candidateWorldCell, gridDimension,
-                    extendedUniforms, candidateWorldMeters, downslopeUnit);
+                    sourceElevationTexture, sourceSurfaceMaterialTexture, operatorWeightsBTexture,
+                    operatorWeightsCTexture, candidateWorldCell, gridDimension, extendedUniforms, candidateWorldMeters,
+                    downslopeUnit);
                 tileExtendedElevation[linearLocalIndex] = active ? 1.0 : 0.0;
                 tileSectorCandidates[linearLocalIndex] =
                     float4(candidateWorldMeters.x, candidateWorldMeters.y, downslopeUnit.x, downslopeUnit.y);
@@ -264,12 +285,20 @@ void executeLandslideNucleationPass(uint3 dispatchThreadIdentifier, uint3 groupT
                     }
                 }
             }
+            const bool usePerCellWeightMaps = (extendedUniforms.planetaryExtendedModulators.x > 0.5);
+            const float2 operatorWeightsCoordinate = computeOperatorWeightsTextureCoordinate(
+                dispatchThreadIdentifier.xy, gridDimension, domainSpanMeters);
+            const float4 operatorWeightsB =
+                usePerCellWeightMaps ? operatorWeightsBTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                                     : float4(1.0, 1.0, 1.0, 1.0);
+            const float effectiveMassWastingWeight = resolveEffectivePlanetaryOperatorWeight(
+                extendedUniforms.cellSpacingDomainWeightAndFlags.z, operatorWeightsB.w, usePerCellWeightMaps);
             commitPlanetaryLandslideExcavation(
                 dispatchThreadIdentifier.xy,
                 sampleGridTexelNearest(sourceElevationTexture, centerTexel, gridDimension).x,
                 sampleGridTexelNearest(sourceSurfaceMaterialTexture, centerTexel, gridDimension),
                 sampleGridTexelNearest(sourceExtendedStateTexture, centerTexel, gridDimension), totalExcavatedMeters,
-                selectedRunoutDirection, extendedUniforms.cellSpacingDomainWeightAndFlags.z,
+                selectedRunoutDirection, effectiveMassWastingWeight,
                 computeGridEdgeFade(dispatchThreadIdentifier.xy, gridDimension, 0.46, 0.495),
                 destinationElevationTexture, destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
                 destinationTransientFlowTexture);
@@ -277,13 +306,22 @@ void executeLandslideNucleationPass(uint3 dispatchThreadIdentifier, uint3 groupT
         }
         if (dispatchThreadIdentifier.x >= gridDimension || dispatchThreadIdentifier.y >= gridDimension) { return; }
         const int2 centerTexel = int2(dispatchThreadIdentifier.xy);
+        const bool usePerCellWeightMaps = (extendedUniforms.planetaryExtendedModulators.x > 0.5);
+        const float2 operatorWeightsCoordinate = computeOperatorWeightsTextureCoordinate(
+            dispatchThreadIdentifier.xy, gridDimension, domainSpanMeters);
+        const float4 operatorWeightsB =
+            usePerCellWeightMaps ? operatorWeightsBTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                                 : float4(1.0, 1.0, 1.0, 1.0);
+        const float effectiveMassWastingWeight = resolveEffectivePlanetaryOperatorWeight(
+            extendedUniforms.cellSpacingDomainWeightAndFlags.z, operatorWeightsB.w, usePerCellWeightMaps);
         evaluatePlanetaryWorldLockedLandslideExcavation(
-            sourceElevationTexture, sourceSurfaceMaterialTexture, dispatchThreadIdentifier.xy, gridDimension,
+            sourceElevationTexture, sourceSurfaceMaterialTexture, operatorWeightsBTexture, operatorWeightsCTexture,
+            dispatchThreadIdentifier.xy, gridDimension,
             sampleGridTexelNearest(sourceElevationTexture, centerTexel, gridDimension).x,
             sampleGridTexelNearest(sourceSurfaceMaterialTexture, centerTexel, gridDimension),
-            sampleGridTexelNearest(sourceExtendedStateTexture, centerTexel, gridDimension), extendedUniforms,
-            destinationElevationTexture, destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
-            destinationTransientFlowTexture);
+            sampleGridTexelNearest(sourceExtendedStateTexture, centerTexel, gridDimension), effectiveMassWastingWeight,
+            extendedUniforms, destinationElevationTexture, destinationSurfaceMaterialTexture,
+            destinationExtendedStateTexture, destinationTransientFlowTexture);
         return;
     }
 
@@ -415,6 +453,19 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     const float2 gradientEastSouth =
         float2(eastElevation - westElevation, southElevation - northElevation) / max(2.0 * cellSpacingMeters, 1.0);
     const float localSlopeMagnitude = length(gradientEastSouth);
+    const bool isPlanetarySeed = (extendedUniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    const bool usePerCellWeightMaps = isPlanetarySeed && (extendedUniforms.planetaryExtendedModulators.x > 0.5);
+    const float2 operatorWeightsCoordinate =
+        computeOperatorWeightsTextureCoordinate(dispatchThreadIdentifier.xy, gridDimension, domainSpanMeters);
+    const float4 operatorWeightsA =
+        usePerCellWeightMaps ? operatorWeightsATexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float4 operatorWeightsB =
+        usePerCellWeightMaps ? operatorWeightsBTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float4 operatorWeightsC =
+        usePerCellWeightMaps ? operatorWeightsCTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
 
     if (isCellularFlowMode) {
         const uint centerInner = resolveExtendedInnerIndex(centerX, centerY);
@@ -446,12 +497,14 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
         const float baselineCoarseElevation =
             sampleGridTexelNearest(referenceCoarseElevationTexture, centerTexel, gridDimension).x;
         if (passMode == 1u) {
+            const float effectiveEffusiveWeight = resolveEffectivePlanetaryOperatorWeight(
+                extendedUniforms.cellSpacingDomainWeightAndFlags.z, operatorWeightsB.y, usePerCellWeightMaps);
             commitCellularEffusiveStep(destinationElevationTexture, destinationSurfaceMaterialTexture,
                                        destinationExtendedStateTexture, destinationTransientFlowTexture,
                                        dispatchThreadIdentifier.xy, domainHorizontalMeters, baselineCoarseElevation,
                                        centerMaterial, centerExtended, centerTransient, remainingDepth, incomingDepth,
-                                       incomingHeat, tileExtendedFlowTemperature[centerShared], edgeBorderFade,
-                                       isFinalCoarseStep, extendedUniforms);
+                                       incomingHeat, tileExtendedFlowTemperature[centerShared],
+                                       effectiveEffusiveWeight, edgeBorderFade, isFinalCoarseStep, extendedUniforms);
             return;
         }
         commitCellularMassWastingStep(destinationElevationTexture, destinationSurfaceMaterialTexture,
@@ -462,19 +515,28 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
         return;
     }
     if (passMode == 3u) {
+        const float localSolubleModulated =
+            saturate(operatorWeightsB.z * (0.85 + 0.15 * operatorWeightsA.x) * (1.0 + 0.25 * operatorWeightsC.w));
+        const float effectiveSolubleWeight = resolveEffectivePlanetaryOperatorWeight(
+            extendedUniforms.cellSpacingDomainWeightAndFlags.z, localSolubleModulated, usePerCellWeightMaps);
         executeKarstModeAndCommit(dispatchThreadIdentifier.xy, domainHorizontalMeters, centerElevation, centerMaterial,
                                   centerExtended, centerTransient, gradientEastSouth, localSlopeMagnitude,
                                   0.25 * (eastElevation + westElevation + southElevation + northElevation),
-                                  edgeBorderFade, isFineLevel, extendedUniforms, destinationElevationTexture,
-                                  destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
-                                  destinationTransientFlowTexture);
+                                  effectiveSolubleWeight, edgeBorderFade, isFineLevel, extendedUniforms,
+                                  destinationElevationTexture, destinationSurfaceMaterialTexture,
+                                  destinationExtendedStateTexture, destinationTransientFlowTexture);
         return;
     }
+    const float localExfoliationWeight =
+        usePerCellWeightMaps ? operatorWeightsC.x : extendedUniforms.exfoliationStrengthSpacingAndHardness.x;
+    const float localCryoMoraineWeight =
+        usePerCellWeightMaps ? operatorWeightsC.y : extendedUniforms.cryogenicElevationAndStrengths.y;
     executeFreezeThawAndExfoliationMode(referenceCoarseElevationTexture, referenceFineElevationTexture,
                                         sourceTransientFlowTexture, destinationElevationTexture,
                                         destinationSurfaceMaterialTexture, destinationExtendedStateTexture,
                                         destinationTransientFlowTexture, dispatchThreadIdentifier.xy, centerTexel,
                                         gridDimension, cellSpacingMeters, domainHorizontalMeters, centerElevation,
                                         centerMaterial, centerExtended, centerTransient, localSlopeMagnitude,
+                                        localExfoliationWeight, localCryoMoraineWeight, usePerCellWeightMaps,
                                         edgeBorderFade, isFineLevel, extendedUniforms);
 }

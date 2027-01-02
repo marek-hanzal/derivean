@@ -1,4 +1,4 @@
-// Cohesive regional archetype affinity competition (352 lines): evaluates coupled sea-level-relative and multiscale
+// Cohesive regional archetype affinity competition (358 lines): evaluates coupled sea-level-relative and multiscale
 // geometric (Regional -> Meso -> Site) affinities across fluid, cryosphere, tectonic, sedimentary, karst, humus,
 // impact, and submerged-remainder regimes in one ordered pass while guaranteeing zero-fallback coverage.
 #pragma once
@@ -84,7 +84,9 @@ namespace derivean::engine::terrainArchetypes::detail {
         waterAffinity = std::clamp(depthSignal * subcriticalWaterGate * (1.0 - moltenAffinity), 0.0, 1.0);
     }
 
-    const bool canEvaluateTerrestrial = waterDepthMeters < liquidWaterFullDepthMeters;
+    const double terrestrialDryGate =
+        1.0 - evaluateHermiteSmoothStep(liquidWaterMinimumDepthMeters, liquidWaterFullDepthMeters, waterDepthMeters);
+    const bool canEvaluateTerrestrial = terrestrialDryGate > 1.0e-6;
     const double coarseSiliciclasticMeters = sanitizeNonNegativeDouble(worldContext.coarseSiliciclasticThicknessMeters);
     const double fineSiliciclasticMeters = sanitizeNonNegativeDouble(worldContext.fineSiliciclasticThicknessMeters);
     const double carbonateMeters = sanitizeNonNegativeDouble(worldContext.carbonateThicknessMeters);
@@ -107,9 +109,7 @@ namespace derivean::engine::terrainArchetypes::detail {
     }
 
     double stratifiedIncisionAffinity = 0.0;
-    if (isEnabled(ArchetypeIdentifier::StratifiedFluvialIncision) && canEvaluateTerrestrial &&
-        sedimentThicknessMeters > 18.0 && lithificationFraction > 0.35 && elevationAboveSeaLevelMeters >= -500.0 &&
-        temperatureKelvin > 268.0) {
+    if (isEnabled(ArchetypeIdentifier::StratifiedFluvialIncision) && canEvaluateTerrestrial) {
         const double sedimentSignal = evaluateHermiteSmoothStep(18.0, 95.0, sedimentThicknessMeters);
         const double lithificationSignal = evaluateHermiteSmoothStep(0.35, 0.68, lithificationFraction);
         const double plateauElevationSignal =
@@ -136,21 +136,32 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double vegetationCarbon = sanitizeNonNegativeDouble(worldContext.vegetationCarbonKilogramsPerSquareMeter);
     const double soilThicknessMeters = sanitizeNonNegativeDouble(worldContext.soilThicknessMeters);
     const double budykoAridityIndex = sanitizeFiniteDouble(worldContext.budykoAridityIndex, 1.0);
-    const bool humusEligibleForPlateauValleys =
-        isEnabled(ArchetypeIdentifier::HumusCanopyFloor) && canEvaluateTerrestrial && temperatureKelvin >= 268.0 &&
-        elevationAboveSeaLevelMeters >= -250.0 && elevationAboveSeaLevelMeters <= 1'550.0 && vegetationCarbon >= 0.30 &&
-        (soilThicknessMeters >= 0.15 || vegetationCarbon >= 1.5) && budykoAridityIndex < 1.85;
+    // Smooth continuous humus plateau-valley eligibility (replaces hard boolean cutoff across climate/soil gradients).
+    const double humusPlateauValleyEligibility =
+        (isEnabled(ArchetypeIdentifier::HumusCanopyFloor) && canEvaluateTerrestrial && vegetationCarbon > 0.24 &&
+         temperatureKelvin > 268.0 && budykoAridityIndex < 1.90)
+            ? std::clamp(evaluateHermiteSmoothStep(268.0, 276.0, temperatureKelvin) *
+                             evaluateHermiteSmoothStep(-250.0, -150.0, elevationAboveSeaLevelMeters) *
+                             (1.0 - evaluateHermiteSmoothStep(1'300.0, 1'580.0, elevationAboveSeaLevelMeters)) *
+                             evaluateHermiteSmoothStep(0.24, 0.72, vegetationCarbon) *
+                             std::max(evaluateHermiteSmoothStep(0.12, 0.42, soilThicknessMeters),
+                                      evaluateHermiteSmoothStep(1.2, 3.2, vegetationCarbon)) *
+                             (1.0 - evaluateHermiteSmoothStep(1.30, 1.90, budykoAridityIndex)),
+                         0.0, 1.0)
+            : 0.0;
 
     // Quartz-arenite-dominant lithified sedimentary tablelands with moderate tectonic jointing (< 1,600 m a.s.l.):
     // pillars concentrate along eroded plateau escarpments & fracture rims while broad valleys open to meadow/fluvial.
     double jointedAreniteAffinity = 0.0;
     if (isEnabled(ArchetypeIdentifier::JointedArenitePillarField) && canEvaluateTerrestrial &&
-        coarseSiliciclasticMeters >= 18.0 && coarseSiliciclasticMeters >= fineSiliciclasticMeters * 1.15 &&
-        lithificationFraction >= 0.45 && brittleDamage > 0.03 && elevationAboveSeaLevelMeters >= 40.0 &&
-        elevationAboveSeaLevelMeters < 1'600.0 && temperatureKelvin > 268.0) {
+        coarseSiliciclasticMeters > 18.0 && lithificationFraction > 0.45 && brittleDamage > 0.03 &&
+        temperatureKelvin > 268.0) {
         const double coarseThicknessSignal = evaluateHermiteSmoothStep(18.0, 58.0, coarseSiliciclasticMeters);
+        const double coarseToFineRatio = coarseSiliciclasticMeters / std::max(fineSiliciclasticMeters, 1.0e-6);
+        const double coarseOverFineSignal = evaluateHermiteSmoothStep(0.95, 1.35, coarseToFineRatio);
         const double coarseDominanceRatio = coarseSiliciclasticMeters / std::max(sedimentThicknessMeters, 1.0e-6);
-        const double coarseDominanceSignal = evaluateHermiteSmoothStep(0.48, 0.66, coarseDominanceRatio);
+        const double coarseDominanceSignal =
+            evaluateHermiteSmoothStep(0.46, 0.66, coarseDominanceRatio) * coarseOverFineSignal;
         const double lithificationSignal = evaluateHermiteSmoothStep(0.45, 0.70, lithificationFraction);
         const double tectonicJointingSignal = evaluateHermiteSmoothStep(0.03, 0.09, brittleDamage);
         const double elevationBandSignal =
@@ -165,25 +176,24 @@ namespace derivean::engine::terrainArchetypes::detail {
                            (1.0 - 0.85 * orogenicAffinity * (1.0 - lowElevationOrogenShield)),
                        0.0, 1.0);
 
-        const double aridIncisedChannelOpening = (!humusEligibleForPlateauValleys && stratifiedIncisionAffinity > 0.05)
-                                                     ? (evaluateHermiteSmoothStep(0.44, 0.80, valleyCorridor) *
-                                                        evaluateHermiteSmoothStep(0.32, 0.72, drainageProximity) *
-                                                        (1.0 - evaluateHermiteSmoothStep(0.28, 0.62, escarpmentFocus)))
-                                                     : 0.0;
+        const double aridIncisedChannelOpening = (1.0 - humusPlateauValleyEligibility) *
+                                                 evaluateHermiteSmoothStep(0.02, 0.14, stratifiedIncisionAffinity) *
+                                                 evaluateHermiteSmoothStep(0.44, 0.80, valleyCorridor) *
+                                                 evaluateHermiteSmoothStep(0.32, 0.72, drainageProximity) *
+                                                 (1.0 - evaluateHermiteSmoothStep(0.28, 0.62, escarpmentFocus));
         // Humid sandstone basins (Budyko < 1.2) blanket broad valleys & flat interiors with woodland humus, leaving
         // jointed pillars strictly along escarpment margins; semi-arid tablelands (Budyko 1.3..1.8) restrict meadow
         // incursion to moisture-converging valley corridors.
         const double humidPlateauMeadowDriver =
-            humusEligibleForPlateauValleys ? ((1.0 - evaluateHermiteSmoothStep(1.10, 1.52, budykoAridityIndex)) +
-                                              evaluateHermiteSmoothStep(1.10, 1.52, budykoAridityIndex) *
-                                                  evaluateHermiteSmoothStep(0.55, 0.85, valleyCorridor) *
-                                                  evaluateHermiteSmoothStep(0.40, 0.78, drainageProximity))
-                                           : 0.0;
+            humusPlateauValleyEligibility * ((1.0 - evaluateHermiteSmoothStep(1.10, 1.52, budykoAridityIndex)) +
+                                             evaluateHermiteSmoothStep(1.10, 1.52, budykoAridityIndex) *
+                                                 evaluateHermiteSmoothStep(0.55, 0.85, valleyCorridor) *
+                                                 evaluateHermiteSmoothStep(0.40, 0.78, drainageProximity));
         const double valleyMeadowOpening =
             std::clamp(humidPlateauMeadowDriver * (1.0 - escarpmentConcentration), 0.0, 1.0);
-        const double plateauLocalizationFactor =
-            humusEligibleForPlateauValleys ? (1.0 - 0.82 * valleyMeadowOpening)
-                                           : (1.0 - 0.82 * aridIncisedChannelOpening * stratifiedIncisionAffinity);
+        const double plateauLocalizationFactor = std::clamp(
+            1.0 - 0.82 * std::max(valleyMeadowOpening, aridIncisedChannelOpening * stratifiedIncisionAffinity), 0.0,
+            1.0);
         jointedAreniteAffinity = std::clamp(baseJointedAffinity * plateauLocalizationFactor, 0.0, 1.0);
 
         const double fluvialSuppressionByJointed = baseJointedAffinity * (1.0 - 0.90 * aridIncisedChannelOpening);
@@ -197,24 +207,21 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double poreMoistureFraction = sanitizeClampedUnitDouble(worldContext.poreMoistureFraction);
     const double runoffDischarge = sanitizeNonNegativeDouble(worldContext.runoffDischargeCubicMetersPerSecond);
     const double carbonateDominanceRatio = carbonateMeters / std::max(sedimentThicknessMeters, 1.0e-6);
-    const bool hasExposedCarbonate =
-        (carbonateFraction >= 0.35 && (carbonateMeters >= 12.0 || carbonateFraction >= 0.50)) ||
-        (carbonateMeters >= 12.0 && carbonateDominanceRatio >= 0.75);
-    const bool hasCarbonateDominance = (sedimentThicknessMeters < 1.0) || (carbonateDominanceRatio >= 0.30);
-    const bool hasActiveKarstHydrology =
-        (budykoAridityIndex < 1.8) && ((poreMoistureFraction >= 0.12) || (runoffDischarge >= 8.0));
-    if (isEnabled(ArchetypeIdentifier::CarbonateCascadeTerrace) && canEvaluateTerrestrial && hasExposedCarbonate &&
-        hasCarbonateDominance && hasActiveKarstHydrology && temperatureKelvin >= 273.0 &&
-        elevationAboveSeaLevelMeters >= 20.0 && elevationAboveSeaLevelMeters <= 1'400.0) {
-        const double exposedCarbonateSignal = std::max(evaluateHermiteSmoothStep(0.35, 0.68, carbonateFraction),
-                                                       evaluateHermiteSmoothStep(0.75, 0.90, carbonateDominanceRatio));
-        const double thicknessSignal = std::max(evaluateHermiteSmoothStep(12.0, 48.0, carbonateMeters),
-                                                evaluateHermiteSmoothStep(0.50, 0.68, carbonateFraction));
-        const double carbonateSignal = exposedCarbonateSignal * thicknessSignal;
-        const double climateMoistureGate = 1.0 - evaluateHermiteSmoothStep(1.45, 1.80, budykoAridityIndex);
+    if (isEnabled(ArchetypeIdentifier::CarbonateCascadeTerrace) && canEvaluateTerrestrial &&
+        (carbonateFraction > 0.30 || carbonateDominanceRatio > 0.68) && temperatureKelvin > 273.0 &&
+        budykoAridityIndex < 1.85) {
+        const double exposedCarbonateSignal = std::max(evaluateHermiteSmoothStep(0.30, 0.65, carbonateFraction),
+                                                       evaluateHermiteSmoothStep(0.68, 0.90, carbonateDominanceRatio));
+        const double thicknessSignal = std::max(evaluateHermiteSmoothStep(10.0, 48.0, carbonateMeters),
+                                                evaluateHermiteSmoothStep(0.46, 0.68, carbonateFraction));
+        const double carbonateDominanceGate =
+            std::max(1.0 - evaluateHermiteSmoothStep(0.5, 2.5, sedimentThicknessMeters),
+                     evaluateHermiteSmoothStep(0.24, 0.42, carbonateDominanceRatio));
+        const double carbonateSignal = exposedCarbonateSignal * thicknessSignal * carbonateDominanceGate;
+        const double climateMoistureGate = 1.0 - evaluateHermiteSmoothStep(1.40, 1.85, budykoAridityIndex);
         const double hydrologySignal =
-            climateMoistureGate * std::max(evaluateHermiteSmoothStep(0.12, 0.36, poreMoistureFraction),
-                                           evaluateHermiteSmoothStep(8.0, 32.0, runoffDischarge));
+            climateMoistureGate * std::max(evaluateHermiteSmoothStep(0.10, 0.36, poreMoistureFraction),
+                                           evaluateHermiteSmoothStep(6.0, 32.0, runoffDischarge));
         const double elevationBandSignal =
             evaluateHermiteSmoothStep(20.0, 85.0, elevationAboveSeaLevelMeters) *
             (1.0 - evaluateHermiteSmoothStep(1'150.0, 1'400.0, elevationAboveSeaLevelMeters));
@@ -253,10 +260,8 @@ namespace derivean::engine::terrainArchetypes::detail {
     double humusCanopyFloorAffinity = 0.0;
     const double valleyElevationDropMeters = mountainValleyOpening * (720.0 + std::max(0.0, -signedMesoReliefMeters));
     const double effectiveMeadowUpperElevationMeters = elevationAboveSeaLevelMeters - valleyElevationDropMeters;
-    if (isEnabled(ArchetypeIdentifier::HumusCanopyFloor) && canEvaluateTerrestrial && temperatureKelvin >= 268.0 &&
-        elevationAboveSeaLevelMeters >= -250.0 && effectiveMeadowUpperElevationMeters <= 1'550.0 &&
-        vegetationCarbon >= 0.30 && (soilThicknessMeters >= 0.15 || vegetationCarbon >= 1.5) &&
-        budykoAridityIndex < 1.85) {
+    if (isEnabled(ArchetypeIdentifier::HumusCanopyFloor) && canEvaluateTerrestrial && vegetationCarbon > 0.30 &&
+        temperatureKelvin > 268.0 && budykoAridityIndex < 1.85) {
         const double warmSurfaceSignal = evaluateHermiteSmoothStep(268.0, 278.0, temperatureKelvin);
         const double elevationBandSignal =
             evaluateHermiteSmoothStep(-250.0, -150.0, elevationAboveSeaLevelMeters) *
@@ -299,21 +304,22 @@ namespace derivean::engine::terrainArchetypes::detail {
 
     // Dry heavily brittle-damaged impact-scarred crust with weak fluvial/glacial/vegetative resurfacing.
     double bolideImpactAffinity = 0.0;
-    if (isEnabled(ArchetypeIdentifier::BolideImpactField) && canEvaluateTerrestrial && brittleDamage >= 0.24 &&
-        vegetationCarbon < 0.20 && poreMoistureFraction < 0.16 && sedimentThicknessMeters < 24.0 &&
-        glacialErosionDepthMeters < 35.0 && surfaceIceFraction < 0.22 && elevationAboveSeaLevelMeters >= -2'000.0 &&
-        elevationAboveSeaLevelMeters <= 1'600.0) {
+    if (isEnabled(ArchetypeIdentifier::BolideImpactField) && canEvaluateTerrestrial && brittleDamage > 0.24 &&
+        vegetationCarbon < 0.20 && poreMoistureFraction < 0.16 && sedimentThicknessMeters < 24.0) {
         const double damageSignal = evaluateHermiteSmoothStep(0.24, 0.50, brittleDamage);
         const double barrenSignal = 1.0 - evaluateHermiteSmoothStep(0.05, 0.20, vegetationCarbon);
         const double drynessSignal = 1.0 - evaluateHermiteSmoothStep(0.04, 0.16, poreMoistureFraction);
         const double lowSedimentSignal = 1.0 - evaluateHermiteSmoothStep(8.0, 24.0, sedimentThicknessMeters);
         const double unglaciatedSignal = (1.0 - evaluateHermiteSmoothStep(8.0, 35.0, glacialErosionDepthMeters)) *
                                          (1.0 - evaluateHermiteSmoothStep(0.08, 0.22, surfaceIceFraction));
+        const double elevationBandSignal =
+            evaluateHermiteSmoothStep(-2'200.0, -1'750.0, elevationAboveSeaLevelMeters) *
+            (1.0 - evaluateHermiteSmoothStep(1'350.0, 1'680.0, elevationAboveSeaLevelMeters));
         const double highlandOrogenShield =
             (1.0 - evaluateHermiteSmoothStep(950.0, 1'450.0, elevationAboveSeaLevelMeters)) *
             (1.0 - evaluateHermiteSmoothStep(35'000.0, 42'000.0, crustalTotalThicknessMeters));
         bolideImpactAffinity = std::clamp(
-            damageSignal * barrenSignal * drynessSignal * lowSedimentSignal * unglaciatedSignal *
+            damageSignal * barrenSignal * drynessSignal * lowSedimentSignal * unglaciatedSignal * elevationBandSignal *
                 (1.0 - moltenAffinity) * (1.0 - waterAffinity) * (1.0 - glacialAffinity) *
                 (1.0 - stratifiedIncisionAffinity) * (1.0 - jointedAreniteAffinity) * (1.0 - carbonateCascadeAffinity) *
                 (1.0 - humusCanopyFloorAffinity) * (1.0 - 0.85 * orogenicAffinity * (1.0 - highlandOrogenShield)),

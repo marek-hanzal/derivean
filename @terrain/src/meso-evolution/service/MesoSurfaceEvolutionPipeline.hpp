@@ -7,6 +7,7 @@
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 
 namespace derivean::terrain::meso_evolution {
@@ -34,6 +35,11 @@ class MesoSurfaceEvolutionPipeline final {
     void shutdown() noexcept;
     [[nodiscard]] bool ensureScratchTexturesAllocated(std::string* errorMessageOut = nullptr);
     void releaseScratchTextures() noexcept;
+
+    [[nodiscard]] bool uploadOperatorWeightMaps(SDL_GPUCommandBuffer* commandBuffer,
+                                                std::span<const std::uint32_t> operatorWeightsARgba8,
+                                                std::span<const std::uint32_t> operatorWeightsBRgba8,
+                                                std::span<const std::uint32_t> operatorWeightsCRgba8) noexcept;
 
     [[nodiscard]] bool recordEvolutionBake(SDL_GPUCommandBuffer* commandBuffer, const MesoEvolutionRecipe& recipe,
                                            SDL_GPUTexture* externalSeedElevationTexture,
@@ -111,6 +117,13 @@ class MesoSurfaceEvolutionPipeline final {
 
     SDL_GPUDevice* gpuDevice_ = nullptr;
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
+    SDL_GPUSampler* linearClampSampler_ = nullptr;
+
+    // Tiny persistent 128x128 RGBA8_UNORM continuous operator-space weight maps (0.375 MiB total incl. staging).
+    SDL_GPUTexture* operatorWeightsATexture_ = nullptr;
+    SDL_GPUTexture* operatorWeightsBTexture_ = nullptr;
+    SDL_GPUTexture* operatorWeightsCTexture_ = nullptr;
+    SDL_GPUTransferBuffer* operatorWeightsUploadTransferBuffer_ = nullptr;
 
     SDL_GPUComputePipeline* tectonicStratigraphyPipeline_ = nullptr;
     SDL_GPUComputePipeline* hydraulicThermalPipeline_ = nullptr;

@@ -38,6 +38,7 @@ void accumulateSmoothExfoliationArchShell(float2 domeLocalMeters, float2 archCen
 // the vaulted back, summit crown & curving shoulders of the towering Half Dome granite monolith!
 void evaluateExfoliationSheetingTargetOffset(float2 domainHorizontalMeters, float baselineElevationMeters,
                                              float bedrockHardness, float4 smoothDomeField,
+                                             float localExfoliationWeight, float localCryoMoraineWeight,
                                              MesoExtendedOperatorUniforms uniforms, out float targetOffsetMetersOut,
                                              out float spallMaskOut) {
     const float sheetingStrength = uniforms.exfoliationStrengthSpacingAndHardness.x;
@@ -47,9 +48,10 @@ void evaluateExfoliationSheetingTargetOffset(float2 domainHorizontalMeters, floa
     targetOffsetMetersOut = 0.0;
     spallMaskOut = 0.0;
     if (uniforms.worldOriginAndPlanetaryFlags.z > 0.5) {
-        evaluateWorldLockedPlanetaryExfoliationAndCryogenic(domainHorizontalMeters, baselineElevationMeters,
-                                                            bedrockHardness, smoothDomeField, uniforms,
-                                                            targetOffsetMetersOut, spallMaskOut);
+        const float moraineKettleFactor = uniforms.planetaryExtendedModulators.z;
+        evaluateWorldLockedPlanetaryExfoliationAndCryogenic(
+            domainHorizontalMeters, baselineElevationMeters, bedrockHardness, smoothDomeField, localExfoliationWeight,
+            localCryoMoraineWeight, moraineKettleFactor, uniforms, targetOffsetMetersOut, spallMaskOut);
         return;
     }
     if (sheetingStrength <= 0.01) {

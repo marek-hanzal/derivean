@@ -13,6 +13,9 @@
 #ifdef DERIVEAN_DXIL
 Sampler2D seedElevationTexture : register(t0, space0) : register(s0, space0);
 Sampler2D seedSecondaryTexture : register(t1, space0) : register(s1, space0);
+Sampler2D operatorWeightsATexture : register(t2, space0) : register(s2, space0);
+Sampler2D operatorWeightsBTexture : register(t3, space0) : register(s3, space0);
+Sampler2D operatorWeightsCTexture : register(t4, space0) : register(s4, space0);
 WTexture2D<float> destinationElevationTexture : register(u0, space1);
 WTexture2D<float4> destinationSurfaceMaterialTexture : register(u1, space1);
 WTexture2D<float4> destinationSeedMasksTexture : register(u2, space1);
@@ -21,6 +24,9 @@ ConstantBuffer<MesoTectonicStratigraphyUniforms> tectonicUniforms : register(b0,
 ConstantBuffer<MesoTectonicStratigraphyUniforms> tectonicUniforms;
 Sampler2D seedElevationTexture;
 Sampler2D seedSecondaryTexture;
+Sampler2D operatorWeightsATexture;
+Sampler2D operatorWeightsBTexture;
+Sampler2D operatorWeightsCTexture;
 WTexture2D<float> destinationElevationTexture;
 WTexture2D<float4> destinationSurfaceMaterialTexture;
 WTexture2D<float4> destinationSeedMasksTexture;
@@ -108,13 +114,31 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         threadIdentifier.xy, gridDimension, domainSpanMeters, tectonicUniforms.worldOriginAndPlanetaryFlags.xy);
     const uint flags = tectonicUniforms.passModeDimensionSeedAndFlags.w;
     const bool isPlanetarySeed = (tectonicUniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    const bool usePerCellWeightMaps =
+        isPlanetarySeed && (tectonicUniforms.planetaryImpactAndDipParameters.w > 0.5);
+    const float2 operatorWeightsCoordinate =
+        computeOperatorWeightsTextureCoordinate(threadIdentifier.xy, gridDimension, domainSpanMeters);
+    const float4 operatorWeightsA =
+        usePerCellWeightMaps ? operatorWeightsATexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float4 operatorWeightsB =
+        usePerCellWeightMaps ? operatorWeightsBTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float4 operatorWeightsC =
+        usePerCellWeightMaps ? operatorWeightsCTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
 
     if (passMode == 1u) {
         const float elevationMeters = sampleGridTexelNearest(seedElevationTexture, texelCoordinate, gridDimension).x;
         const float4 existingMaterial = sampleGridTexelNearest(seedSecondaryTexture, texelCoordinate, gridDimension);
         const float stratigraphyWeight = tectonicUniforms.domainSpanHalfExtentAndWeights.w;
-        const float computedHardness =
+        float computedHardness =
             evaluateBedrockStratigraphyHardness(domainHorizontalMeters, elevationMeters, tectonicUniforms);
+        if (usePerCellWeightMaps) {
+            computedHardness = clamp(
+                computedHardness + operatorWeightsC.x * 0.14 + operatorWeightsB.x * 0.08 - operatorWeightsC.z * 0.08,
+                0.08, 0.96);
+        }
         const float blendedHardness = lerp(existingMaterial.x, computedHardness, saturate(stratigraphyWeight));
         destinationSurfaceMaterialTexture.Store(
             threadIdentifier.xy,
@@ -149,10 +173,12 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 length(float2(eastElevation - westElevation, southElevation - northElevation)) /
                 max(4.0 * cellSpacingMeters, 1.0);
             structuralReliefMeters = evaluatePlanetarySeedStructuralReliefMeters(
-                domainHorizontalMeters, seedElevationMeters, localSeedSlope, seedMasks, tectonicUniforms);
+                domainHorizontalMeters, seedElevationMeters, localSeedSlope, seedMasks, operatorWeightsA,
+                operatorWeightsB, operatorWeightsC, tectonicUniforms);
             destinationSurfaceMaterialTexture.Store(
                 threadIdentifier.xy,
                 evaluatePlanetarySeedInitialMaterial(domainHorizontalMeters, seedElevationMeters, seedMasks,
+                                                     operatorWeightsA, operatorWeightsB, operatorWeightsC,
                                                      tectonicUniforms));
         } else {
             destinationSurfaceMaterialTexture.Store(threadIdentifier.xy, float4(0.5, 0.0, 0.0, 0.0));

@@ -1,6 +1,7 @@
 // Cohesive Operator 3 (HydraulicErosionAndAlluvialPass, Modes 0/1/2) & Operator 4 (ThermalTalusPass, Modes 1/3)
-// compute pass (253 lines): deterministic synchronous ping-pong 8-neighbor Holmgren/Quinn slope-adaptive MFD hydraulic
-// incision + alluvial deposition + critical-angle thermal talus relaxation in 16x16 groupshared tiles (zero atomics).
+// compute pass (294 lines): deterministic synchronous ping-pong 8-neighbor Holmgren/Quinn slope-adaptive MFD hydraulic
+// incision + alluvial deposition + per-cell operator-weight modulation + critical-angle thermal talus relaxation in
+// 16x16 groupshared tiles (zero atomics, zero abbreviations).
 
 #include "meso-evolution/MesoHydraulicStages.slang"
 
@@ -10,6 +11,9 @@ Sampler2D sourceFlowTexture : register(t1, space0) : register(s1, space0);
 Sampler2D referenceElevationTexture : register(t2, space0) : register(s2, space0);
 Sampler2D sourceSeedMasksTexture : register(t3, space0) : register(s3, space0);
 Sampler2D sourceSurfaceMaterialTexture : register(t4, space0) : register(s4, space0);
+Sampler2D operatorWeightsATexture : register(t5, space0) : register(s5, space0);
+Sampler2D operatorWeightsBTexture : register(t6, space0) : register(s6, space0);
+Sampler2D operatorWeightsCTexture : register(t7, space0) : register(s7, space0);
 WTexture2D<float> destinationElevationTexture : register(u0, space1);
 WTexture2D<float4> destinationFlowTexture : register(u1, space1);
 WTexture2D<float4> destinationSeedMasksTexture : register(u2, space1);
@@ -22,6 +26,9 @@ Sampler2D sourceFlowTexture;
 Sampler2D referenceElevationTexture;
 Sampler2D sourceSeedMasksTexture;
 Sampler2D sourceSurfaceMaterialTexture;
+Sampler2D operatorWeightsATexture;
+Sampler2D operatorWeightsBTexture;
+Sampler2D operatorWeightsCTexture;
 WTexture2D<float> destinationElevationTexture;
 WTexture2D<float4> destinationFlowTexture;
 WTexture2D<float4> destinationSeedMasksTexture;
@@ -160,6 +167,35 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
     const float centerHeight = tileElevationMeters[centerShared];
     const float centerResistance = tileRockResistance[centerShared];
     const int2 centerTexel = int2(dispatchThreadIdentifier.xy);
+    const bool isPlanetarySeed = (hydraulicUniforms.worldOriginAndPlanetaryFlags.z > 0.5);
+    const bool usePerCellWeightMaps =
+        isPlanetarySeed && (hydraulicUniforms.planetaryModulationParameters.x > 0.5);
+    const float2 operatorWeightsCoordinate =
+        computeOperatorWeightsTextureCoordinate(dispatchThreadIdentifier.xy, gridDimension, domainSpanMeters);
+    const float4 operatorWeightsA =
+        usePerCellWeightMaps ? operatorWeightsATexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float4 operatorWeightsB =
+        usePerCellWeightMaps ? operatorWeightsBTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(0.0, 0.0, 0.0, 0.0);
+    const float4 operatorWeightsC =
+        usePerCellWeightMaps ? operatorWeightsCTexture.SampleLevel(operatorWeightsCoordinate, 0.0)
+                             : float4(1.0, 1.0, 1.0, 1.0);
+    const float effectiveHydraulicWeight =
+        thermalOnlyMode ? 0.0
+                        : resolveEffectivePlanetaryOperatorWeight(hydraulicWeight, operatorWeightsA.x,
+                                                                  usePerCellWeightMaps);
+    const float effectiveThermalWeight =
+        resolveEffectivePlanetaryOperatorWeight(thermalWeight, operatorWeightsA.y, usePerCellWeightMaps);
+    const float coastalTerraceAttenuation =
+        usePerCellWeightMaps ? (1.0 - 0.70 * smoothstep(0.35, 0.85, operatorWeightsB.x)) : 1.0;
+    const float localPiedmontTerraceWeight =
+        (usePerCellWeightMaps
+             ? operatorWeightsC.z
+             : (isPlanetarySeed ? max(hydraulicUniforms.planetaryModulationParameters.z,
+                                      hydraulicUniforms.planetaryModulationParameters.w)
+                                : 0.0)) *
+        coastalTerraceAttenuation;
     const bool hasPriorFlowState =
         (!thermalOnlyMode) || (hydraulicUniforms.cellSpacingAndOperatorWeights.y > 0.0);
     const float4 previousFlowState =
@@ -197,42 +233,47 @@ void computeMain(uint3 dispatchThreadIdentifier : SV_DispatchThreadID,
                 incomingSediment += tileOutflowSedimentMeters[neighborInner] * shareToCenter;
             }
         }
-        if (thermalWeight > 1.0e-4) {
+        if (effectiveThermalWeight > 1.0e-4) {
             const float heightDifference = centerHeight - neighborHeight;
             const float criticalSlope = resolveMesoThermalCriticalSlope(
                 parameters, preserveMode, centerResistance, tileRockResistance[neighborShared], heightDifference);
             const float excessDropMeters = abs(heightDifference) - criticalSlope * neighborDistanceMeters;
             if (excessDropMeters > 0.0) {
                 thermalHeightDelta += (heightDifference > 0.0 ? -1.0 : 1.0) * excessDropMeters *
-                                      parameters.thermalRelaxationRate * thermalWeight * directionalFactor;
+                                      parameters.thermalRelaxationRate * effectiveThermalWeight * directionalFactor;
             }
         }
+    }
+
+    const float averageNeighborElevation = neighborHeightWeightedSum * (1.0 / 6.82842712);
+    const float localSlopeMagnitude = computeHydraulicSobelSlope(centerX, centerY, cellSpacingMeters);
+    if (isPlanetarySeed && preserveMode == mesoHydraulicModeGeneralRecipe && effectiveThermalWeight > 1.0e-4) {
+        const float diffusiveFoothillGate =
+            (1.0 - smoothstep(0.26, 0.58, localSlopeMagnitude)) * (1.0 - centerResistance * 0.62);
+        thermalHeightDelta += (averageNeighborElevation - centerHeight) * parameters.thermalRelaxationRate * 0.42 *
+                              effectiveThermalWeight * diffusiveFoothillGate;
     }
 
     const float edgeBorderFade = computeGridEdgeFade(dispatchThreadIdentifier.xy, gridDimension, 0.465, 0.495);
     float erodedMeters = 0.0, depositedMeters = 0.0, alluvialDeltaMeters = 0.0;
     float nextWater = previousFlowState.x, nextSediment = previousFlowState.y;
     if (!thermalOnlyMode) {
-        const float localConcavityNormalized =
-            (neighborHeightWeightedSum * (1.0 / 6.82842712) - centerHeight) / max(cellSpacingMeters, 1.0);
-        const float localSlopeMagnitude = computeHydraulicSobelSlope(centerX, centerY, cellSpacingMeters);
+        const float localConcavityNormalized = (averageNeighborElevation - centerHeight) / max(cellSpacingMeters, 1.0);
         const float outgoingWater = tileOutflowWaterMeters[centerInner];
         const float arrivedSediment =
             max(tileSedimentDepthMeters[centerShared] - tileOutflowSedimentMeters[centerInner] + incomingSediment, 0.0);
         const float rainLowEdge = (preserveMode == mesoHydraulicModeGeneralRecipe && parameters.channelBaseLevelMeters > 1.0)
                                       ? (parameters.channelBaseLevelMeters - 2.0) : 54.0;
         const float orographicHeightMeters =
-            (hydraulicUniforms.worldOriginAndPlanetaryFlags.z > 0.5)
-                ? (centerHeight - hydraulicUniforms.worldOriginAndPlanetaryFlags.w)
-                : centerHeight;
+            isPlanetarySeed ? (centerHeight - hydraulicUniforms.worldOriginAndPlanetaryFlags.w) : centerHeight;
         nextWater = (max(centerWater - outgoingWater + incomingWater, 0.0) * (1.0 - parameters.evaporationFraction) +
                      parameters.rainfallMeters * (1.0 + 0.45 * smoothstep(280.0, 1500.0, orographicHeightMeters)) *
                          smoothstep(rainLowEdge, rainLowEdge + 76.0, centerHeight)) * edgeBorderFade;
-        computeMesoErosionAndDepositionMeters(parameters, preserveMode, cellSpacingMeters, hydraulicWeight,
-                                              0.5 * (outgoingWater + incomingWater), localSlopeMagnitude,
-                                              localConcavityNormalized, centerResistance, arrivedSediment, centerHeight,
-                                              lowestNeighborHeight, highestNeighborHeight, erodedMeters, depositedMeters,
-                                              alluvialDeltaMeters);
+        computeMesoErosionAndDepositionMeters(
+            parameters, preserveMode, cellSpacingMeters, effectiveHydraulicWeight, 0.5 * (outgoingWater + incomingWater),
+            localSlopeMagnitude, localConcavityNormalized, centerResistance, arrivedSediment, centerHeight,
+            lowestNeighborHeight, highestNeighborHeight, averageNeighborElevation, localPiedmontTerraceWeight,
+            isPlanetarySeed, erodedMeters, depositedMeters, alluvialDeltaMeters);
         nextSediment =
             max(arrivedSediment + erodedMeters * parameters.sedimentYieldFraction - depositedMeters, 0.0) * edgeBorderFade;
     }

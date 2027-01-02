@@ -1,5 +1,7 @@
 #pragma once
 
+#include "meso-evolution/schema/PlanetaryOperatorWeightsSample.hpp"
+
 namespace derivean::terrain::meso_evolution {
 
 // Continuous aggregated physical observables sampled across one 128x128 haloed planetary tile.
@@ -63,6 +65,10 @@ struct PlanetaryTilePhysicalSummary {
     float meanOrogenicBeltEnvelope = 0.0F;
     float meanWatershedConvergence = 0.0F;
     float meanMacroStructuralIntensity = 0.0F;
+
+    // Continuous 12-channel per-cell operator-space maxima sampled across the 128x128 tile grid.
+    bool hasPerCellOperatorWeightMaps = false;
+    PlanetaryOperatorWeightsSample maximumOperatorWeights{};
 
     [[nodiscard]] bool operator==(const PlanetaryTilePhysicalSummary&) const = default;
 };

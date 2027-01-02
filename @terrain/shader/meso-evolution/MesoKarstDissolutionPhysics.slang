@@ -105,10 +105,11 @@ float evaluateMonumentalPlateauCollapseDolinesMeters(float2 domainHorizontalMete
 
 void evaluateKarstDissolutionStep(float2 domainHorizontalMeters, float centerElevationMeters, float4 centerMaterial,
                                   float4 centerExtended, float2 gradientEastSouth, float localSlopeMagnitude,
-                                  float averageNeighborElevation, float edgeBorderFade, bool isFineLevel,
-                                  MesoExtendedOperatorUniforms uniforms, out float nextElevationMetersOut,
-                                  out float4 nextMaterialOut, out float4 nextExtendedOut) {
-    const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
+                                  float averageNeighborElevation, float effectiveOperatorWeight, float edgeBorderFade,
+                                  bool isFineLevel, MesoExtendedOperatorUniforms uniforms,
+                                  out float nextElevationMetersOut, out float4 nextMaterialOut,
+                                  out float4 nextExtendedOut) {
+    const float operatorWeight = effectiveOperatorWeight;
     const uint seedSalt = uniforms.passModeDimensionIterationAndSeed.w;
     const float solubleHardnessThreshold = uniforms.karstHardnessAndFractures.x;
     const float fractureSpacingMeters = uniforms.karstHardnessAndFractures.y;
@@ -124,11 +125,17 @@ void evaluateKarstDissolutionStep(float2 domainHorizontalMeters, float centerEle
     const float carbonateSolubility =
         smoothstep(solubleHardnessThreshold - 0.26, solubleHardnessThreshold + 0.08, centerMaterial.x);
 
-    // Plateau caprock bench (West/SW: material.x >= 0.85) hosts the 5 monumental collapse dolines & blind dry valleys;
-    // standalone Guilin fenglin towers (East/Center) stay crisp & self-contained with gentle basal polje planation
-    // and subtle horizontal limestone bedding facets (ZERO vertical organ-pipe chutes, ZERO chewed ridge mass!).
+    // Continuously transition between elevated soluble collapse-doline plateaus (plateauBenchZone -> 1) and standalone
+    // clustered soluble towers with bedding fluting + basal polje planation (plateauBenchZone -> 0) — zero planetary clamp!
     const bool isPlanetarySeed = (uniforms.worldOriginAndPlanetaryFlags.z > 0.5);
-    const float plateauBenchZone = isPlanetarySeed ? 1.0 : smoothstep(0.80, 0.87, centerMaterial.x);
+    const float planetaryProvinceWave =
+        evaluateSimplexFractalNoise2D(domainHorizontalMeters * 0.00028 + float2(-1.9, 2.7), 2u, seedSalt ^ 0x5B29u) *
+            0.5 +
+        0.5;
+    const float planetaryPlateauBenchZone = smoothstep(
+        0.34, 0.72, planetaryProvinceWave * 0.72 + smoothstep(0.58, 0.84, centerMaterial.x) * 0.28);
+    const float plateauBenchZone =
+        isPlanetarySeed ? planetaryPlateauBenchZone : smoothstep(0.80, 0.87, centerMaterial.x);
     const float elevatedRockGate = smoothstep(32.0, 96.0, heightAbovePoljeMeters);
     const float monumentalDolines =
         isPlanetarySeed

@@ -1,3 +1,5 @@
+// Cohesive regional archetype erosion, transition smoothness, adaptive inverse-temperature, and moraine-weight
+// regression checks (271 lines).
 #pragma once
 
 #include "terrain-archetypes/TerrainArchetypeTestHelpers.hpp"
@@ -221,6 +223,46 @@ namespace derivean::engine::test::detail {
                      "(sharp=%d/%d linear=%d/%d orog=%d canyon=%d maxJump20m=%.3f)\n",
                      sharpDominantCount, sampleCount, linearDominantCount, sampleCount, sawOrogenicWinner,
                      sawCanyonWinner, maximumStepJump);
+        return false;
+    }
+
+    // 4. Smooth Hermite continuity across previously binary archetype boundaries & interior adaptive beta blending.
+    WorldArchetypeContext rampContext{};
+    rampContext.unitDirection = core::normalizeVector(core::Vector3Double{0.42, 0.56, 0.71});
+    rampContext.planetRadiusMeters = defaultPlanetRadiusMeters;
+    rampContext.elevationMeters = 420.0;
+    rampContext.solidSeabedElevationMeters = 420.0;
+    rampContext.worldPositionMeters = makeRadialQueryPosition(rampContext, 0.0);
+    rampContext.surfaceTemperatureKelvin = 286.0;
+    rampContext.coarseSiliciclasticThicknessMeters = 45.0;
+    rampContext.fineSiliciclasticThicknessMeters = 40.0;
+    rampContext.carbonateThicknessMeters = 18.0;
+    rampContext.carbonateFraction = 0.20;
+    rampContext.sedimentLithificationFraction = 0.72;
+    rampContext.brittleDamage = 0.14;
+    rampContext.vegetationCarbonKilogramsPerSquareMeter = 0.75;
+    rampContext.soilThicknessMeters = 0.45;
+    rampContext.poreMoistureFraction = 0.30;
+    rampContext.localSlopeGradient = 0.02;
+    rampContext.planetSeed = 42U;
+    double maximumCoarseFineJump = 0.0;
+    double previousJointedAffinity = 0.0;
+    for (int ratioStep = 0; ratioStep <= 40; ++ratioStep) {
+        WorldArchetypeContext probe = rampContext;
+        probe.coarseSiliciclasticThicknessMeters = 36.0 + static_cast<double>(ratioStep) * 0.5;
+        const auto affinities =
+            terrainArchetypes::detail::evaluateRegionalArchetypeAffinities(probe, ArchetypeDebugSettings{});
+        const double jointedAffinity =
+            affinities[archetypeIdentifierIndex(ArchetypeIdentifier::JointedArenitePillarField)];
+        if (ratioStep > 0) {
+            maximumCoarseFineJump =
+                std::max(maximumCoarseFineJump, std::abs(jointedAffinity - previousJointedAffinity));
+        }
+        previousJointedAffinity = jointedAffinity;
+    }
+    if (maximumCoarseFineJump > 0.12) {
+        std::fprintf(stderr, "[FAIL] TerrainArchetypeTests: coarse/fine boundary jump=%.4f (> 0.12)\n",
+                     maximumCoarseFineJump);
         return false;
     }
     return true;

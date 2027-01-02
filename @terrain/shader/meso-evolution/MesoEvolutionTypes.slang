@@ -12,7 +12,7 @@ static const uint mesoHydraulicModeDiffusiveUpland = 2u;
 static const uint mesoHydraulicModeSteppedBlock = 3u;
 static const uint mesoHydraulicModeConcentricRimCone = 4u;
 
-// Matches C++ MesoTectonicStratigraphyUniforms (192 bytes, 12 x 16B std140).
+// Matches C++ MesoTectonicStratigraphyUniforms (208 bytes, 13 x 16B std140).
 struct MesoTectonicStratigraphyUniforms {
     uint4 passModeDimensionSeedAndFlags;
     float4 domainSpanHalfExtentAndWeights;
@@ -26,9 +26,10 @@ struct MesoTectonicStratigraphyUniforms {
     float4 duneWavelengthAndWaterDatum;
     float4 structuralDomeAndPoljeParameters;
     float4 worldOriginAndPlanetaryFlags;
+    float4 planetaryImpactAndDipParameters;
 };
 
-// Matches C++ MesoHydraulicThermalUniforms (128 bytes, 8 x 16B std140).
+// Matches C++ MesoHydraulicThermalUniforms (144 bytes, 9 x 16B std140).
 struct MesoHydraulicThermalUniforms {
     uint4 passModeDimensionRegimeAndIteration;
     float4 cellSpacingAndOperatorWeights;
@@ -38,9 +39,10 @@ struct MesoHydraulicThermalUniforms {
     float4 thermalParameters;
     float4 troughAxisAndSeed;
     float4 worldOriginAndPlanetaryFlags;
+    float4 planetaryModulationParameters;
 };
 
-// Matches C++ MesoTransportOperatorUniforms (128 bytes, 8 x 16B std140).
+// Matches C++ MesoTransportOperatorUniforms (144 bytes, 9 x 16B std140).
 struct MesoTransportOperatorUniforms {
     uint4 passModeDimensionIterationAndSeed;
     float4 cellSpacingDomainAndWeights;
@@ -50,9 +52,10 @@ struct MesoTransportOperatorUniforms {
     float4 coastalWaterAndWaves;
     float4 coastalAbrasionAndDrift;
     float4 worldOriginAndPlanetaryFlags;
+    float4 planetaryTransportModulators;
 };
 
-// Matches C++ MesoExtendedOperatorUniforms (192 bytes, 12 x 16B std140).
+// Matches C++ MesoExtendedOperatorUniforms (208 bytes, 13 x 16B std140).
 struct MesoExtendedOperatorUniforms {
     uint4 passModeDimensionIterationAndSeed;
     float4 cellSpacingDomainWeightAndFlags;
@@ -66,6 +69,7 @@ struct MesoExtendedOperatorUniforms {
     float4 cryogenicElevationAndStrengths;
     float4 exfoliationStrengthSpacingAndHardness;
     float4 worldOriginAndPlanetaryFlags;
+    float4 planetaryExtendedModulators;
 };
 
 // Matches C++ MesoMaskFinalizeUniforms (96 bytes, 6 x 16B std140).
@@ -177,4 +181,19 @@ float computeGridEdgeFade(uint2 pixelCoordinate, uint gridDimension, float start
     const float edgeDistance = max(abs(float(pixelCoordinate.x) - halfDimension),
                                    abs(float(pixelCoordinate.y) - halfDimension));
     return 1.0 - smoothstep(float(gridDimension) * startFraction, float(gridDimension) * endFraction, edgeDistance);
+}
+
+// World-locked texture coordinate into the 128x128 (100 m spacing, +-6,350 m extent) per-cell operator-weight maps.
+// Bit-identical across adjacent 10 km tiles' 2,048 m overlap halos (exact 100-texel stride).
+float2 computeOperatorWeightsTextureCoordinate(uint2 pixelCoordinate, uint gridDimension, float domainSpanMeters) {
+    const float inverseSpanIndex = 1.0 / max(float(gridDimension - 1u), 1.0);
+    const float2 tileOffsetMeters =
+        (float2(pixelCoordinate) * inverseSpanIndex - float2(0.5, 0.5)) * max(domainSpanMeters, 100.0);
+    const float2 seedTexelCoordinate = (tileOffsetMeters + float2(6350.0, 6350.0)) * 0.01;
+    return clamp((seedTexelCoordinate + float2(0.5, 0.5)) * (1.0 / 128.0), float2(0.5 / 128.0, 0.5 / 128.0),
+                 float2(127.5 / 128.0, 127.5 / 128.0));
+}
+
+float resolveEffectivePlanetaryOperatorWeight(float uniformWeight, float perCellWeight, bool usePerCellWeightMaps) {
+    return usePerCellWeightMaps ? saturate(perCellWeight) : uniformWeight;
 }

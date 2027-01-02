@@ -49,20 +49,26 @@ float evaluateCoastalWaveExposure(Sampler2D elevationTexture, int2 centerTexel, 
     return saturate(openWaterFraction / max(weightSum, 1.0e-4));
 }
 
-// Evaluates parabolic U-trough widening, cirque headwall steepening, and basal glacial scour above equilibrium line.
+// Evaluates parabolic U-trough widening, cirque headwall steepening, and basal glacial scour (including submerged
+// cold-coast glacial troughs down below seaLevelReference when per-cell planetary weights are active; #675).
 void evaluateGlacialTroughStep(float centerElevation, float bedrockHardness, float localSlopeMagnitude,
                                float localConcavityNormalized, float averageNeighborElevation,
+                               float effectiveOperatorWeight, bool usePerCellWeightMaps,
                                MesoTransportOperatorUniforms uniforms, float edgeBorderFade,
                                out float elevationDeltaMetersOut, out float talusDeltaMetersOut) {
-    const float operatorWeight = uniforms.cellSpacingDomainAndWeights.z;
     const float equilibriumElevationMeters = uniforms.glacialParameters.x;
     const float scourStrength = uniforms.glacialParameters.y;
     const float troughWideningFactor = uniforms.glacialParameters.z;
     const float cirqueHeadwallSteepening = uniforms.glacialParameters.w;
     const float resolutionScale = (uniforms.cellSpacingDomainAndWeights.w > 0.5) ? 0.22 : 1.0;
+    const float waterDatumMeters = uniforms.aeolianDuneAndSlipFace.w;
 
     const float elevationAboveEquilibrium =
-        smoothstep(equilibriumElevationMeters - 120.0, equilibriumElevationMeters + 260.0, centerElevation);
+        usePerCellWeightMaps
+            ? ((waterDatumMeters > 1.0)
+                   ? smoothstep(max(waterDatumMeters - 150.0, 24.0), waterDatumMeters + 95.0, centerElevation)
+                   : 1.0)
+            : smoothstep(equilibriumElevationMeters - 120.0, equilibriumElevationMeters + 260.0, centerElevation);
     const float concavityMask = smoothstep(0.004, 0.095, localConcavityNormalized);
     const float lowerWallMask = smoothstep(0.18, 0.55, localSlopeMagnitude) *
                                 (1.0 - smoothstep(0.65, 1.25, localSlopeMagnitude));
@@ -78,19 +84,20 @@ void evaluateGlacialTroughStep(float centerElevation, float bedrockHardness, flo
 
     const float rawDeltaMeters =
         (-(basalScour + parabolicWidening + headwallRetreat) + smoothingBlend) * elevationAboveEquilibrium *
-        operatorWeight * resolutionScale * edgeBorderFade;
+        effectiveOperatorWeight * resolutionScale * edgeBorderFade;
     elevationDeltaMetersOut = clamp(rawDeltaMeters, -4.5 * resolutionScale, 2.0 * resolutionScale);
-    talusDeltaMetersOut = max(headwallRetreat * 0.35 * elevationAboveEquilibrium * operatorWeight * resolutionScale, 0.0);
+    talusDeltaMetersOut =
+        max(headwallRetreat * 0.35 * elevationAboveEquilibrium * effectiveOperatorWeight * resolutionScale, 0.0);
 }
 
-// Evaluates coastal cliff abrasion, flat wave-cut shore platform planation, and sheltered longshore beach/spit drift.
+// Evaluates unified coastal beach <-> cliff abrasion, wave-cut platforms, and sheltered longshore beach/spit drift.
 void evaluateCoastalAbrasionAndDriftStep(Sampler2D elevationTexture, Sampler2D materialTexture, int2 centerTexel,
                                          uint gridDimension, float centerElevation, float4 centerMaterial,
                                          float2 surfaceGradientEastSouth, float localSlopeMagnitude,
-                                         float averageNeighborElevation, MesoTransportOperatorUniforms uniforms,
+                                         float averageNeighborElevation, float effectiveOperatorWeight,
+                                         bool isPlanetarySeed, MesoTransportOperatorUniforms uniforms,
                                          float edgeBorderFade, out float nextElevationMetersOut,
                                          out float4 nextMaterialOut) {
-    const float operatorWeight = uniforms.cellSpacingDomainAndWeights.z;
     const float resolutionScale = (uniforms.cellSpacingDomainAndWeights.w > 0.5) ? 0.20 : 1.0;
     const float waterLevelMeters = uniforms.coastalWaterAndWaves.x;
     const float waveEnergy = uniforms.coastalWaterAndWaves.y;
@@ -105,6 +112,11 @@ void evaluateCoastalAbrasionAndDriftStep(Sampler2D elevationTexture, Sampler2D m
     const float heightAboveWater = centerElevation - waterLevelMeters;
     const float waveExposure =
         evaluateCoastalWaveExposure(elevationTexture, centerTexel, gridDimension, waterLevelMeters, waveDirectionUnit);
+    // Universal Transition 2: continuous per-cell cliffRatio in [0..1] unifying flat sandy beaches <-> sheer cliffs.
+    const float planetaryCliffRatio = saturate(
+        smoothstep(0.08, 0.42, localSlopeMagnitude) * lerp(0.50, 1.30, bedrockHardness) * (0.45 + 0.55 * waveExposure));
+    const float cliffAbrasionScale = isPlanetarySeed ? lerp(0.35, 1.35, planetaryCliffRatio) : 1.0;
+    const float beachAccretionScale = isPlanetarySeed ? lerp(1.35, 0.28, planetaryCliffRatio) : 1.0;
 
     // 1. Wave-cut abrasion platform & basal cliff undercutting on exposed headlands and soft bay shores.
     //    Plane rocky cliff bases toward a visible low-tide shore bench (+1.8 m) rather than drowning them underwater,
@@ -123,7 +135,8 @@ void evaluateCoastalAbrasionAndDriftStep(Sampler2D elevationTexture, Sampler2D m
 
     if (waveExposure > 0.28 && surfZoneBand > 0.01) {
         const float platformCutStrength =
-            headlandAbrasionRate * waveEnergy * waveExposure * rockErodibility * surfZoneBand * 0.42;
+            headlandAbrasionRate * waveEnergy * waveExposure * rockErodibility * surfZoneBand * 0.42 *
+            cliffAbrasionScale;
         const float targetPlatformPull = clamp(platformElevationMeters - centerElevation, -6.0, 0.0);
         elevationDeltaMeters += targetPlatformPull * platformCutStrength;
     }
@@ -131,7 +144,8 @@ void evaluateCoastalAbrasionAndDriftStep(Sampler2D elevationTexture, Sampler2D m
     // Undercutting retreat steepens hard headland faces into sheer wave-cut cliffs while carving back soft bays.
     if (waveExposure > 0.36 && cliffNotchBand > 0.01) {
         const float steepCliffUndercut =
-            headlandAbrasionRate * waveEnergy * waveExposure * cliffNotchBand * lerp(2.2, 0.72, bedrockHardness);
+            headlandAbrasionRate * waveEnergy * waveExposure * cliffNotchBand * lerp(2.2, 0.72, bedrockHardness) *
+            cliffAbrasionScale;
         elevationDeltaMeters -= steepCliffUndercut;
     }
 
@@ -161,19 +175,22 @@ void evaluateCoastalAbrasionAndDriftStep(Sampler2D elevationTexture, Sampler2D m
         longshoreDriftRate * waveEnergy * (shelterFactor * beachElevationBand + spitPromotion * 0.85) *
         saturate(beachWidthMeters / 260.0) * (1.0 - smoothstep(0.55, 0.85, bedrockHardness) * 0.75);
     const float beachAccretionMeters =
-        max(beachProfileTarget - centerElevation, 0.0) * beachFillFactor * 0.34 +
-        spitPromotion * longshoreDriftRate * (0.65 + 0.04 * min(upDriftMaterialAlluvial, 12.0));
+        (max(beachProfileTarget - centerElevation, 0.0) * beachFillFactor * 0.34 +
+         spitPromotion * longshoreDriftRate * (0.65 + 0.04 * min(upDriftMaterialAlluvial, 12.0))) *
+        beachAccretionScale;
 
     elevationDeltaMeters += beachAccretionMeters;
     // Gentle shoreline smoothing strictly inside soft sandy embayments (zero blur on hard headland cliffs!).
     const float softBeachSmooth =
-        shelterFactor * beachElevationBand * (1.0 - smoothstep(0.42, 0.72, bedrockHardness)) * 0.22;
+        shelterFactor * beachElevationBand * (1.0 - smoothstep(0.42, 0.72, bedrockHardness)) * 0.22 *
+        beachAccretionScale;
     elevationDeltaMeters += (averageNeighborElevation - centerElevation) * softBeachSmooth;
 
-    const float scaledDelta = clamp(elevationDeltaMeters * operatorWeight * resolutionScale * edgeBorderFade, -5.0, 3.8);
+    const float scaledDelta =
+        clamp(elevationDeltaMeters * effectiveOperatorWeight * resolutionScale * edgeBorderFade, -5.0, 3.8);
     nextElevationMetersOut = max(centerElevation + scaledDelta, 24.0);
 
-    alluvialDeltaMeters = max(beachAccretionMeters * operatorWeight * resolutionScale * edgeBorderFade, 0.0);
+    alluvialDeltaMeters = max(beachAccretionMeters * effectiveOperatorWeight * resolutionScale * edgeBorderFade, 0.0);
     // Dry upper beach & back-beach bar supplies sand for subsequent coastal aeolian foredune ridges.
     const float dryBackBeachMask =
         smoothstep(waterLevelMeters + 0.5, waterLevelMeters + 4.0, nextElevationMetersOut) *

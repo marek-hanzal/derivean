@@ -72,8 +72,9 @@ void computeMesoErosionAndDepositionMeters(MesoHydraulicResolvedParameters param
                                            float localSlopeMagnitude, float localConcavityNormalized,
                                            float centerResistance, float arrivedSediment, float centerHeight,
                                            float lowestNeighborHeight, float highestNeighborHeight,
-                                           out float erodedMetersOut, out float depositedMetersOut,
-                                           out float alluvialDeltaOut) {
+                                           float averageNeighborElevation, float piedmontAndTerraceWeight,
+                                           bool isPlanetarySeed, out float erodedMetersOut,
+                                           out float depositedMetersOut, out float alluvialDeltaOut) {
     erodedMetersOut = 0.0;
     depositedMetersOut = 0.0;
     alluvialDeltaOut = 0.0;
@@ -139,8 +140,10 @@ void computeMesoErosionAndDepositionMeters(MesoHydraulicResolvedParameters param
                                               max(centerHeight - lowestNeighborHeight, 0.0) * 0.45));
     } else {
         const bool usesSoftFanProfile = isDendritic || isUpland || isRimCone || isGeneralRecipe;
+        const float planetaryPiedmontGain = (isPlanetarySeed && isGeneralRecipe) ? saturate(piedmontAndTerraceWeight) : 0.0;
         const float toeDepositionBoost =
-            1.0 + smoothstep(0.015, 0.11, localConcavityNormalized) * (usesSoftFanProfile ? 0.35 : 0.55);
+            (1.0 + smoothstep(0.015, 0.11, localConcavityNormalized) * (usesSoftFanProfile ? 0.35 : 0.55)) *
+            (1.0 + 0.80 * planetaryPiedmontGain);
         const float regimeDepositionGuard =
             isSteppedBlock
                 ? ((1.0 - smoothstep(0.24, 0.55, centerResistance)) * smoothstep(0.10, 0.24, localSlopeMagnitude) *
@@ -148,8 +151,10 @@ void computeMesoErosionAndDepositionMeters(MesoHydraulicResolvedParameters param
                 : (isRimCone ? ((1.0 - smoothstep(0.45, 0.80, centerResistance)) *
                                 (1.0 - smoothstep(0.010, 0.045, -localConcavityNormalized)))
                              : 1.0);
-        const float fanSlopeGate = usesSoftFanProfile ? (1.0 - smoothstep(0.04, 0.44, localSlopeMagnitude))
-                                                      : (1.0 - smoothstep(0.16, 0.42, localSlopeMagnitude));
+        const float baseFanSlopeGate = usesSoftFanProfile ? (1.0 - smoothstep(0.04, 0.44, localSlopeMagnitude))
+                                                          : (1.0 - smoothstep(0.16, 0.42, localSlopeMagnitude));
+        const float fanSlopeGate =
+            lerp(baseFanSlopeGate, 1.0 - smoothstep(0.08, 0.54, localSlopeMagnitude), planetaryPiedmontGain * 0.65);
         const float baseLevelDeltaBoost =
             (isGeneralRecipe && parameters.channelBaseLevelMeters > 1.0)
                 ? (1.0 + 0.85 * (1.0 - baseLevelTransportFactor) *
@@ -163,6 +168,36 @@ void computeMesoErosionAndDepositionMeters(MesoHydraulicResolvedParameters param
             min(arrivedSediment, min(rawDeposition, max(highestNeighborHeight - centerHeight, 0.0) * 0.42 + 0.38));
         if (isGeneralRecipe) {
             alluvialDeltaOut = depositedMetersOut;
+        }
+    }
+
+    // Universal Transition 3 (River <-> Bank stepped paired fluvial terraces, point-bar gravel & valley planation).
+    if (isPlanetarySeed && isGeneralRecipe && piedmontAndTerraceWeight > 0.01) {
+        const float dryCorridorGate =
+            (parameters.channelBaseLevelMeters > 1.0)
+                ? smoothstep(parameters.channelBaseLevelMeters + 1.0, parameters.channelBaseLevelMeters + 14.0,
+                             centerHeight)
+                : 1.0;
+        const float lowSlopeCorridor =
+            (1.0 - smoothstep(0.04, 0.20, localSlopeMagnitude)) * saturate(piedmontAndTerraceWeight) * dryCorridorGate;
+        const float fineStepScale = (cellSpacingMeters < 12.0) ? 0.22 : 1.0;
+        const float valleyPlanationStrength =
+            parameters.valleyFlatteningFactor * lowSlopeCorridor * hydraulicWeight * fineStepScale;
+        if (valleyPlanationStrength > 1.0e-3) {
+            const float planationDelta =
+                clamp((averageNeighborElevation - centerHeight) * valleyPlanationStrength * 0.14, -0.32, 0.32);
+            const float terracePhaseRadians = (centerHeight / 18.0) * 6.28318530718;
+            const float steppedBenchBias =
+                sin(terracePhaseRadians) * 0.08 * valleyPlanationStrength * smoothstep(0.02, 0.14, localSlopeMagnitude);
+            const float netTerraceAdjustment = planationDelta + steppedBenchBias;
+            if (netTerraceAdjustment >= 0.0) {
+                depositedMetersOut += netTerraceAdjustment;
+            } else {
+                erodedMetersOut += min(-netTerraceAdjustment, max(centerHeight - lowestNeighborHeight, 0.0) * 0.35);
+            }
+            const float pointBarDeposit =
+                0.08 * lowSlopeCorridor * smoothstep(0.005, 0.06, localConcavityNormalized) * hydraulicWeight;
+            alluvialDeltaOut += pointBarDeposit + max(planationDelta, 0.0) * 0.50;
         }
     }
 }

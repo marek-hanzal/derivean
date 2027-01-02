@@ -79,10 +79,11 @@ float evaluateArcuateHeadscarpCarveMeters(float2 domainHorizontalMeters, float2 
 // Fine 2048x2048 landslide projection: crisp arcuate horseshoe crown + smooth-sculpted broad macro hummock debris lobe.
 // Strictly uses world-space band-limited noise (ZERO spatially-varying dot(P, u(P)) radial moire / fingerprint rings!).
 void evaluateFineLandslideReliefProjection(float2 domainHorizontalMeters, float baseFineElevationMeters,
-                                           float coarseDeltaMeters, float4 coarseTransientFlow, float edgeGuard,
+                                           float coarseDeltaMeters, float4 coarseTransientFlow,
+                                           float effectiveOperatorWeight, float edgeGuard,
                                            MesoExtendedOperatorUniforms uniforms, out float finalElevationMetersOut,
                                            out float massWastingMaskMetersOut) {
-    const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
+    const float operatorWeight = effectiveOperatorWeight;
     const float hummockAmplitudeMeters = uniforms.landslideThresholdsAndRunout.w;
     const uint seedSalt = uniforms.passModeDimensionIterationAndSeed.w ^ uniforms.landslideSeedAndCounts.x;
 

@@ -46,7 +46,7 @@ void executeMesoExtendedUpsampleWithCachedCoarse(
     Sampler2D referenceFineExtendedStateTexture, WTexture2D<float> destinationElevationTexture,
     WTexture2D<float4> destinationSurfaceMaterialTexture, WTexture2D<float4> destinationExtendedStateTexture,
     uint passMode, uint2 pixelCoordinate, uint gridDimension, bool hasPriorExtendedState,
-    float prefilteredCoarseScalar, MesoExtendedOperatorUniforms uniforms) {
+    float prefilteredCoarseScalar, float effectiveOperatorWeight, MesoExtendedOperatorUniforms uniforms) {
     if (pixelCoordinate.x >= gridDimension || pixelCoordinate.y >= gridDimension) {
         return;
     }
@@ -84,8 +84,8 @@ void executeMesoExtendedUpsampleWithCachedCoarse(
         float finalEffusiveMeters = 0.0;
         float finalTephraMeters = 0.0;
         evaluateFineEffusiveAndTephraProjection(domainHorizontalMeters, baseFineElevation, smoothedBaseElevation,
-                                                solidifiedSmoothMeters, edgeGuard, uniforms, finalElevationMeters,
-                                                finalEffusiveMeters, finalTephraMeters);
+                                                solidifiedSmoothMeters, effectiveOperatorWeight, edgeGuard, uniforms,
+                                                finalElevationMeters, finalEffusiveMeters, finalTephraMeters);
         destinationElevationTexture.Store(pixelCoordinate, finalElevationMeters);
         destinationSurfaceMaterialTexture.Store(pixelCoordinate, blendedMaterial);
         destinationExtendedStateTexture.Store(
@@ -115,8 +115,8 @@ void executeMesoExtendedUpsampleWithCachedCoarse(
         float finalElevationMeters = baseFineElevation;
         float massWastingMaskMeters = 0.0;
         evaluateFineLandslideReliefProjection(domainHorizontalMeters, baseFineElevation, coarseDeltaMeters,
-                                              smoothCoarseTransient, edgeGuard, uniforms, finalElevationMeters,
-                                              massWastingMaskMeters);
+                                              smoothCoarseTransient, effectiveOperatorWeight, edgeGuard, uniforms,
+                                              finalElevationMeters, massWastingMaskMeters);
         destinationElevationTexture.Store(pixelCoordinate, finalElevationMeters);
         destinationSurfaceMaterialTexture.Store(pixelCoordinate, blendedMaterial);
         destinationExtendedStateTexture.Store(
@@ -146,8 +146,9 @@ void executeFreezeThawAndExfoliationMode(Sampler2D referenceCoarseElevationTextu
                                          int2 centerTexel, uint gridDimension, float cellSpacingMeters,
                                          float2 domainHorizontalMeters, float centerElevationMeters,
                                          float4 centerMaterial, float4 centerExtended, float4 centerTransient,
-                                         float localSlopeMagnitude, float edgeFade, bool isFineLevel,
-                                         MesoExtendedOperatorUniforms uniforms) {
+                                         float localSlopeMagnitude, float localExfoliationWeight,
+                                         float localCryoMoraineWeight, bool usePerCellWeightMaps, float edgeFade,
+                                         bool isFineLevel, MesoExtendedOperatorUniforms uniforms) {
     float4 smoothDomeField = centerTransient;
     float baselineMeters = centerElevationMeters;
     if (!isFineLevel) {
@@ -182,11 +183,12 @@ void executeFreezeThawAndExfoliationMode(Sampler2D referenceCoarseElevationTextu
     float cryogenicTargetMeters = 0.0;
     float cryogenicMaskMeters = 0.0;
     evaluateExfoliationSheetingTargetOffset(domainHorizontalMeters, baselineMeters, centerMaterial.x, smoothDomeField,
-                                            uniforms, exfoliationTargetMeters, exfoliationSpallMeters);
+                                            localExfoliationWeight, localCryoMoraineWeight, uniforms,
+                                            exfoliationTargetMeters, exfoliationSpallMeters);
     evaluateCryogenicTerraceAndLobeTargetOffset(domainHorizontalMeters, baselineMeters, centerMaterial.x,
                                                 smoothDomeField, uniforms, cryogenicTargetMeters, cryogenicMaskMeters);
 
-    const float operatorWeight = uniforms.cellSpacingDomainWeightAndFlags.z;
+    const float operatorWeight = usePerCellWeightMaps ? 1.0 : uniforms.cellSpacingDomainWeightAndFlags.z;
     const float targetElevationMeters =
         baselineMeters + (exfoliationTargetMeters + cryogenicTargetMeters) * operatorWeight * edgeFade;
     const float appliedDeltaMeters =

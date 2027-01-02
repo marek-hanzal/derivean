@@ -137,6 +137,9 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
              recipe.effusiveFlowAndTephra.weight > 0.0F ? recipe.effusiveFlowAndTephra.primarySourceEastMeters : 0.0F,
              recipe.effusiveFlowAndTephra.weight > 0.0F ? recipe.effusiveFlowAndTephra.primarySourceSouthMeters : 0.0F},
         .worldOriginAndPlanetaryFlags = packMesoWorldOriginAndPlanetaryFlags(recipe),
+        .planetaryImpactAndDipParameters = {recipe.impactBasinWeight, recipe.impactBasinRadiusMeters,
+                                            recipe.dipScarpAsymmetry,
+                                            recipe.usePerCellOperatorWeightMaps ? 1.0F : 0.0F},
     };
 }
 
@@ -168,6 +171,8 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
                               recipe.tectonicUpliftAndFault.axialTroughChannelWidthMeters,
                               recipe.tectonicUpliftAndFault.regionalSlopeSouth, static_cast<float>(recipe.seedSalt)},
         .worldOriginAndPlanetaryFlags = packMesoWorldOriginAndPlanetaryFlags(recipe),
+        .planetaryModulationParameters = {recipe.usePerCellOperatorWeightMaps ? 1.0F : 0.0F, recipe.dipScarpAsymmetry,
+                                          recipe.piedmontFanGain, recipe.fluvialTerraceGain},
     };
 }
 
@@ -199,6 +204,9 @@ template <std::size_t SamplerCount, std::size_t OutputCount, typename UniformStr
                                     recipe.coastalAbrasionAndDrift.longshoreDriftRate,
                                     std::max(recipe.coastalAbrasionAndDrift.embaymentBeachWidthMeters, 30.0F)},
         .worldOriginAndPlanetaryFlags = packMesoWorldOriginAndPlanetaryFlags(recipe),
+        .planetaryTransportModulators = {recipe.usePerCellOperatorWeightMaps ? 1.0F : 0.0F,
+                                         recipe.coastalCliffRatioHint, recipe.submergedGlacialTroughDepthMeters,
+                                         recipe.megaduneReliefScale},
     };
 }
 

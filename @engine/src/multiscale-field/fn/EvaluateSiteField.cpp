@@ -23,6 +23,10 @@ SiteFieldSample evaluateSiteField(const PlanetaryTruthSample& planetaryTruthSamp
         surfacePointMeters, unitNormal, siteOutcropWavelengthMeters, planetSeed, siteOutcropOctaveSalt);
     const detail::RotatedPotentialSample detailOctave = detail::evaluateRotatedNonicPotential(
         surfacePointMeters, unitNormal, siteDetailWavelengthMeters, planetSeed, siteDetailOctaveSalt);
+    const double siteScaleModulation =
+        0.78 + 0.40 * detail::evaluateSmoothStep(-0.70, 0.70,
+                                                 0.58 * outcropOctave.potentialValue +
+                                                     0.42 * (regionalFieldSample.macroStructuralIntensity * 2.0 - 1.0));
 
     constexpr double siteLaplacianScale = 9.6;
     const double siteConvexity = 0.65 * (-outcropOctave.dimensionlessSurfaceLaplacian / siteLaplacianScale) +
@@ -46,7 +50,7 @@ SiteFieldSample evaluateSiteField(const PlanetaryTruthSample& planetaryTruthSamp
     });
     const double outcropExposureWeight =
         std::clamp(structuralExposureDriver * (0.38 + 0.62 * std::max(localConvexKnoll, 0.70 * siteSlope)) *
-                       (1.0 - 0.75 * valleyFloor) * submergedAttenuation,
+                       (1.0 - 0.75 * valleyFloor) * siteScaleModulation * submergedAttenuation,
                    0.0, 1.0);
 
     const double rimSharpness =

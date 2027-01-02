@@ -41,6 +41,34 @@ namespace {
     return std::clamp(combinedAmplitudeMeters, 0.0, maximumMesoReliefAmplitudeMeters);
 }
 
+[[nodiscard]] double evaluateLowFrequencyTrilinearModulation(const core::Vector3Double& surfacePointMeters,
+                                                             double wavelengthMeters, std::uint64_t planetSeed,
+                                                             std::uint64_t domainSalt) noexcept {
+    const double inverseWavelength = 1.0 / wavelengthMeters;
+    const double scaledX = surfacePointMeters.coordinateX * inverseWavelength;
+    const double scaledY = surfacePointMeters.coordinateY * inverseWavelength;
+    const double scaledZ = surfacePointMeters.coordinateZ * inverseWavelength;
+    const double floorX = std::floor(scaledX);
+    const double floorY = std::floor(scaledY);
+    const double floorZ = std::floor(scaledZ);
+    const auto baseX = static_cast<std::int64_t>(floorX);
+    const auto baseY = static_cast<std::int64_t>(floorY);
+    const auto baseZ = static_cast<std::int64_t>(floorZ);
+    const double smoothX = detail::evaluateSmoothStep(0.0, 1.0, scaledX - floorX);
+    const double smoothY = detail::evaluateSmoothStep(0.0, 1.0, scaledY - floorY);
+    const double smoothZ = detail::evaluateSmoothStep(0.0, 1.0, scaledZ - floorZ);
+    const std::uint64_t octaveSeed = detail::mixDeterministicSeedBits(planetSeed ^ domainSalt);
+    const auto corner = [&](std::int64_t offsetX, std::int64_t offsetY, std::int64_t offsetZ) noexcept {
+        return detail::convertHashToSignedUnit(
+            detail::hashThreeDimensionalLatticeNode(baseX + offsetX, baseY + offsetY, baseZ + offsetZ, octaveSeed));
+    };
+    const double blendX00 = std::lerp(corner(0, 0, 0), corner(1, 0, 0), smoothX);
+    const double blendX10 = std::lerp(corner(0, 1, 0), corner(1, 1, 0), smoothX);
+    const double blendX01 = std::lerp(corner(0, 0, 1), corner(1, 0, 1), smoothX);
+    const double blendX11 = std::lerp(corner(0, 1, 1), corner(1, 1, 1), smoothX);
+    return std::lerp(std::lerp(blendX00, blendX10, smoothY), std::lerp(blendX01, blendX11, smoothY), smoothZ);
+}
+
 } // namespace
 
 MesoFieldSample evaluateMesoField(const PlanetaryTruthSample& planetaryTruthSample,
@@ -72,16 +100,31 @@ MesoFieldSample evaluateMesoField(const PlanetaryTruthSample& planetaryTruthSamp
     const detail::RotatedPotentialSample tertiaryOctave = detail::evaluateRotatedNonicPotential(
         surfacePointMeters, unitNormal, mesoTertiaryWavelengthMeters, planetSeed, mesoTertiaryOctaveSalt);
 
+    // Low-frequency world-locked regional modulation (~24 km scale & orientation drift) so adjacent 10 km^2 regions
+    // naturally shift between broad domes, medium ridges, and finely dissected hills while preserving Gauss zero-mean.
+    constexpr double mesoScaleModulationWavelengthMeters = 24'000.0;
+    constexpr std::uint64_t mesoScaleModulationSalt = 0x4D45534F5343414CULL;
+    const double scaleModulationWave = evaluateLowFrequencyTrilinearModulation(
+        surfacePointMeters, mesoScaleModulationWavelengthMeters, planetSeed, mesoScaleModulationSalt);
+    const double orientationModulationWave =
+        0.58 * scaleModulationWave + 0.42 * (regionalFieldSample.macroStructuralIntensity * 2.0 - 1.0);
+    const double scaleShiftFactor = detail::evaluateSmoothStep(-0.72, 0.72, scaleModulationWave);
+    const double amplitudeModulation = 0.90 + 0.20 * detail::evaluateSmoothStep(-0.75, 0.75, orientationModulationWave);
+    const double primaryOctaveWeight = 0.66 - 0.22 * scaleShiftFactor;
+    const double secondaryOctaveWeight = 0.26 + 0.08 * scaleShiftFactor;
+    const double tertiaryOctaveWeight = 1.0 - primaryOctaveWeight - secondaryOctaveWeight;
+
     // Exact linear combination of spherical surface Laplacians (-Delta_S Phi): provably zero-mean on the sphere by
     // Gauss's Divergence Theorem and strictly bounded within < 1-2% of amplitude over any 100 km parent cell patch.
     constexpr double laplacianNormalizationScale = 9.6;
     const double primaryConvexity = -primaryOctave.dimensionlessSurfaceLaplacian / laplacianNormalizationScale;
     const double secondaryConvexity = -secondaryOctave.dimensionlessSurfaceLaplacian / laplacianNormalizationScale;
     const double tertiaryConvexity = -tertiaryOctave.dimensionlessSurfaceLaplacian / laplacianNormalizationScale;
-    const double zeroMeanNormalizedRelief =
-        0.56 * primaryConvexity + 0.30 * secondaryConvexity + 0.14 * tertiaryConvexity;
+    const double zeroMeanNormalizedRelief = primaryOctaveWeight * primaryConvexity +
+                                            secondaryOctaveWeight * secondaryConvexity +
+                                            tertiaryOctaveWeight * tertiaryConvexity;
 
-    const double reliefAmplitudeMeters = computeMesoReliefAmplitudeMeters(planetaryTruthSample);
+    const double reliefAmplitudeMeters = computeMesoReliefAmplitudeMeters(planetaryTruthSample) * amplitudeModulation;
     const double signedMesoReliefMeters = reliefAmplitudeMeters * submergedAttenuation * zeroMeanNormalizedRelief;
 
     // Combine isotropic curvature with strike-perpendicular curvature so tectonic belts organize elongated spines

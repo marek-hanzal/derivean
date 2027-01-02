@@ -1,8 +1,9 @@
-// Cohesive RAII lifecycle & top-level operator scheduling (537 lines) for MesoSurfaceEvolutionPipeline; owns all GPU
-// compute pipelines, lazily allocated & idle-releasable ping-pong scratch textures, and conditional zero-work dispatch
-// ordering for Operators 1..11.
+// Cohesive RAII lifecycle & top-level operator scheduling (660 lines) for MesoSurfaceEvolutionPipeline; owns all GPU
+// compute pipelines, lazily allocated & idle-releasable ping-pong scratch textures, 3x 128x128 RGBA8_UNORM per-cell
+// operator-space weight maps (0.375 MiB total), and conditional zero-work dispatch ordering for Operators 1..11.
 #include "meso-evolution/service/MesoSurfaceEvolutionPipeline.hpp"
 
+#include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
 #include "meso-evolution/fn/MesoEvolutionPipelineHelpers.hpp"
 #include "resource/fn/TerrainComputePipelineLoading.hpp"
 
@@ -79,6 +80,42 @@ constexpr std::uint32_t mesoDummyTextureDimension = 16U;
     return submitted;
 }
 
+[[nodiscard]] bool initializeUnitOperatorWeightTextures(SDL_GPUDevice* gpuDevice, SDL_GPUTransferBuffer* stagingBuffer,
+                                                        SDL_GPUTexture* weightsATexture,
+                                                        SDL_GPUTexture* weightsBTexture,
+                                                        SDL_GPUTexture* weightsCTexture) noexcept {
+    void* mappedMemory = SDL_MapGPUTransferBuffer(gpuDevice, stagingBuffer, true);
+    if (mappedMemory == nullptr) {
+        return false;
+    }
+    std::memset(mappedMemory, 0xFF, liveMesoOperatorWeightsTotalUploadBytes);
+    SDL_UnmapGPUTransferBuffer(gpuDevice, stagingBuffer);
+
+    SDL_GPUCommandBuffer* uploadCommandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+    if (uploadCommandBuffer == nullptr) {
+        return false;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(uploadCommandBuffer);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(uploadCommandBuffer);
+        return false;
+    }
+    const std::array<SDL_GPUTexture*, 3U> targets{weightsATexture, weightsBTexture, weightsCTexture};
+    for (std::uint32_t layerIndex = 0U; layerIndex < 3U; ++layerIndex) {
+        const SDL_GPUTextureTransferInfo source{
+            stagingBuffer,
+            layerIndex * liveMesoOperatorWeightsLayerUploadBytes,
+            liveMesoSeedGridDimension,
+            liveMesoSeedGridDimension,
+        };
+        const SDL_GPUTextureRegion destination{targets[layerIndex],       0U, 0U, 0U, 0U, 0U, liveMesoSeedGridDimension,
+                                               liveMesoSeedGridDimension, 1U};
+        SDL_UploadToGPUTexture(copyPass, &source, &destination, true);
+    }
+    SDL_EndGPUCopyPass(copyPass);
+    return SDL_SubmitGPUCommandBuffer(uploadCommandBuffer);
+}
+
 } // namespace
 
 MesoSurfaceEvolutionPipeline::~MesoSurfaceEvolutionPipeline() {
@@ -109,9 +146,14 @@ bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::str
     samplerInformation.min_lod = 0.0f;
     samplerInformation.max_lod = 16.0f;
     nearestClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &samplerInformation);
-    if (nearestClampSampler_ == nullptr) {
+    SDL_GPUSamplerCreateInfo linearSamplerInformation = samplerInformation;
+    linearSamplerInformation.min_filter = SDL_GPU_FILTER_LINEAR;
+    linearSamplerInformation.mag_filter = SDL_GPU_FILTER_LINEAR;
+    linearSamplerInformation.max_lod = 0.0f;
+    linearClampSampler_ = SDL_CreateGPUSampler(gpuDevice_, &linearSamplerInformation);
+    if (nearestClampSampler_ == nullptr || linearClampSampler_ == nullptr) {
         errorMessageOut =
-            std::format("Failed to create nearest clamp sampler for MesoSurfaceEvolutionPipeline: {}", SDL_GetError());
+            std::format("Failed to create clamp samplers for MesoSurfaceEvolutionPipeline: {}", SDL_GetError());
         shutdown();
         return false;
     }
@@ -131,7 +173,7 @@ bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::str
         .threadCountX = 8U,
         .threadCountY = 8U,
         .threadCountZ = 1U,
-        .samplerCount = 2U,
+        .samplerCount = 5U,
     });
     hydraulicThermalPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
         .resourcePath = "shader/meso-evolution/MesoHydraulicAndThermal.comp",
@@ -140,7 +182,7 @@ bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::str
         .threadCountX = 16U,
         .threadCountY = 16U,
         .threadCountZ = 1U,
-        .samplerCount = 5U,
+        .samplerCount = 8U,
     });
     surfaceTransportPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
         .resourcePath = "shader/meso-evolution/MesoSurfaceTransportOperators.comp",
@@ -149,7 +191,7 @@ bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::str
         .threadCountX = 16U,
         .threadCountY = 16U,
         .threadCountZ = 1U,
-        .samplerCount = 5U,
+        .samplerCount = 8U,
     });
     extendedOperatorsPipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
         .resourcePath = "shader/meso-evolution/MesoExtendedOperators.comp",
@@ -158,7 +200,7 @@ bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::str
         .threadCountX = 16U,
         .threadCountY = 16U,
         .threadCountZ = 1U,
-        .samplerCount = 8U,
+        .samplerCount = 11U,
     });
     maskFinalizePipeline_ = resolveComputePipeline(EmbeddedComputePipelineSpecification{
         .resourcePath = "shader/meso-evolution/MesoMaskFinalize.comp",
@@ -190,17 +232,35 @@ bool MesoSurfaceEvolutionPipeline::initialize(SDL_GPUDevice* gpuDevice, std::str
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, mesoDummyTextureDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
     dummySampledRgba16fTexture_ = createMesoEvolutionDummyTexture(
         gpuDevice_, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, mesoDummyTextureDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    operatorWeightsATexture_ = createMesoEvolutionDummyTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                               liveMesoSeedGridDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    operatorWeightsBTexture_ = createMesoEvolutionDummyTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                               liveMesoSeedGridDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    operatorWeightsCTexture_ = createMesoEvolutionDummyTexture(gpuDevice_, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+                                                               liveMesoSeedGridDimension, SDL_GPU_TEXTUREUSAGE_SAMPLER);
+    const SDL_GPUTransferBufferCreateInfo operatorWeightsTransferDescription{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = liveMesoOperatorWeightsTotalUploadBytes,
+        .props = 0U,
+    };
+    operatorWeightsUploadTransferBuffer_ = SDL_CreateGPUTransferBuffer(gpuDevice_, &operatorWeightsTransferDescription);
     if (dummyStorageRgba8Texture_ == nullptr || dummyStorageRgba16fTexture_ == nullptr ||
         dummySampledRgba8Texture_ == nullptr || dummySampledRgba16fTexture_ == nullptr ||
+        operatorWeightsATexture_ == nullptr || operatorWeightsBTexture_ == nullptr ||
+        operatorWeightsCTexture_ == nullptr || operatorWeightsUploadTransferBuffer_ == nullptr ||
         !initializeZeroedSampledDummyTextures(gpuDevice_, dummySampledRgba8Texture_, dummySampledRgba16fTexture_,
-                                              mesoDummyTextureDimension)) {
+                                              mesoDummyTextureDimension) ||
+        !initializeUnitOperatorWeightTextures(gpuDevice_, operatorWeightsUploadTransferBuffer_,
+                                              operatorWeightsATexture_, operatorWeightsBTexture_,
+                                              operatorWeightsCTexture_)) {
         errorMessageOut =
-            std::format("Failed to allocate MesoSurfaceEvolutionPipeline dummy textures: {}", SDL_GetError());
+            std::format("Failed to allocate MesoSurfaceEvolutionPipeline persistent textures: {}", SDL_GetError());
         shutdown();
         return false;
     }
     allocatedPersistentGpuBytes_ =
-        2ULL * static_cast<std::size_t>(mesoDummyTextureDimension) * mesoDummyTextureDimension * (4ULL + 8ULL);
+        2ULL * static_cast<std::size_t>(mesoDummyTextureDimension) * mesoDummyTextureDimension * (4ULL + 8ULL) +
+        2ULL * static_cast<std::size_t>(liveMesoOperatorWeightsTotalUploadBytes);
 
     if (allocateScratchImmediately && !ensureScratchTexturesAllocated(&errorMessageOut)) {
         shutdown();
@@ -384,15 +444,24 @@ void MesoSurfaceEvolutionPipeline::shutdown() noexcept {
         }
     }
     for (SDL_GPUTexture** slot : {&dummyStorageRgba8Texture_, &dummyStorageRgba16fTexture_, &dummySampledRgba8Texture_,
-                                  &dummySampledRgba16fTexture_}) {
+                                  &dummySampledRgba16fTexture_, &operatorWeightsATexture_, &operatorWeightsBTexture_,
+                                  &operatorWeightsCTexture_}) {
         if (*slot != nullptr) {
             SDL_ReleaseGPUTexture(gpuDevice_, *slot);
             *slot = nullptr;
         }
     }
+    if (operatorWeightsUploadTransferBuffer_ != nullptr) {
+        SDL_ReleaseGPUTransferBuffer(gpuDevice_, operatorWeightsUploadTransferBuffer_);
+        operatorWeightsUploadTransferBuffer_ = nullptr;
+    }
     if (nearestClampSampler_ != nullptr) {
         SDL_ReleaseGPUSampler(gpuDevice_, nearestClampSampler_);
         nearestClampSampler_ = nullptr;
+    }
+    if (linearClampSampler_ != nullptr) {
+        SDL_ReleaseGPUSampler(gpuDevice_, linearClampSampler_);
+        linearClampSampler_ = nullptr;
     }
     allocatedPersistentGpuBytes_ = 0U;
     ownsComputePipelines_ = true;
@@ -413,6 +482,60 @@ bool MesoSurfaceEvolutionPipeline::copyTexture2D(SDL_GPUCommandBuffer* commandBu
         .texture = destinationTexture, .mip_level = 0U, .layer = 0U, .x = 0U, .y = 0U, .z = 0U};
     SDL_CopyGPUTextureToTexture(copyPass, &sourceLocation, &destinationLocation, dimension, dimension, 1U,
                                 cycleDestination);
+    SDL_EndGPUCopyPass(copyPass);
+    return true;
+}
+
+bool MesoSurfaceEvolutionPipeline::uploadOperatorWeightMaps(
+    SDL_GPUCommandBuffer* commandBuffer, std::span<const std::uint32_t> operatorWeightsARgba8,
+    std::span<const std::uint32_t> operatorWeightsBRgba8,
+    std::span<const std::uint32_t> operatorWeightsCRgba8) noexcept {
+    constexpr std::size_t expectedTexelCount =
+        static_cast<std::size_t>(liveMesoSeedGridDimension) * static_cast<std::size_t>(liveMesoSeedGridDimension);
+    if (gpuDevice_ == nullptr || commandBuffer == nullptr || operatorWeightsUploadTransferBuffer_ == nullptr ||
+        operatorWeightsATexture_ == nullptr || operatorWeightsBTexture_ == nullptr ||
+        operatorWeightsCTexture_ == nullptr || operatorWeightsARgba8.size() < expectedTexelCount ||
+        operatorWeightsBRgba8.size() < expectedTexelCount || operatorWeightsCRgba8.size() < expectedTexelCount) {
+        return false;
+    }
+    void* mappedMemory = SDL_MapGPUTransferBuffer(gpuDevice_, operatorWeightsUploadTransferBuffer_, true);
+    if (mappedMemory == nullptr) {
+        return false;
+    }
+    auto* mappedBytes = static_cast<std::byte*>(mappedMemory);
+    std::memcpy(mappedBytes, operatorWeightsARgba8.data(), liveMesoOperatorWeightsLayerUploadBytes);
+    std::memcpy(mappedBytes + liveMesoOperatorWeightsLayerUploadBytes, operatorWeightsBRgba8.data(),
+                liveMesoOperatorWeightsLayerUploadBytes);
+    std::memcpy(mappedBytes + liveMesoOperatorWeightsLayerUploadBytes * 2U, operatorWeightsCRgba8.data(),
+                liveMesoOperatorWeightsLayerUploadBytes);
+    SDL_UnmapGPUTransferBuffer(gpuDevice_, operatorWeightsUploadTransferBuffer_);
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (copyPass == nullptr) {
+        return false;
+    }
+    const std::array<SDL_GPUTexture*, 3U> targets{operatorWeightsATexture_, operatorWeightsBTexture_,
+                                                  operatorWeightsCTexture_};
+    for (std::uint32_t layerIndex = 0U; layerIndex < 3U; ++layerIndex) {
+        const SDL_GPUTextureTransferInfo source{
+            .transfer_buffer = operatorWeightsUploadTransferBuffer_,
+            .offset = layerIndex * liveMesoOperatorWeightsLayerUploadBytes,
+            .pixels_per_row = liveMesoSeedGridDimension,
+            .rows_per_layer = liveMesoSeedGridDimension,
+        };
+        const SDL_GPUTextureRegion destination{
+            .texture = targets[layerIndex],
+            .mip_level = 0U,
+            .layer = 0U,
+            .x = 0U,
+            .y = 0U,
+            .z = 0U,
+            .w = liveMesoSeedGridDimension,
+            .h = liveMesoSeedGridDimension,
+            .d = 1U,
+        };
+        SDL_UploadToGPUTexture(copyPass, &source, &destination, true);
+    }
     SDL_EndGPUCopyPass(copyPass);
     return true;
 }

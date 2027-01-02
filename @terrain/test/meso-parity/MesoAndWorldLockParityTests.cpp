@@ -1,6 +1,7 @@
 // Cohesive Deep Review #849 terrain math, world-lock invariance, crevasse Lipschitz, cellular temperature, and
-// planetary Meso recipe/seed-grid continuity verification suite (305 lines).
+// planetary Meso recipe/seed-grid continuity verification suite (314 lines).
 #include "meso-parity/MesoAndWorldLockParityTests.hpp"
+#include "meso-parity/OperatorSpaceVarietyChecks.hpp"
 
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
 #include "meso-evolution/fn/CompilePlanetaryMesoTileRecipe.hpp"
@@ -298,10 +299,16 @@ bool checkMesoAndWorldLockParity() {
     const bool worldLockPassed = checkExactWorldLockReanchorInvariance();
     const bool lipschitzAndTemperaturePassed = checkGlacialCrevasseLipschitzAndEffusiveTemperatureBound();
     const bool seabedContinuityPassed = checkSeedGridContinuityAcrossEightyMeterSeabed();
-    std::printf("  [meso-parity] recipe=%d worldLock=%d crevasseLipschitzAndTemperature=%d seabedContinuity=%d\n",
+    const bool operatorContinuityPassed = detail::checkContinuousOperatorBlendingNoBinaryJumps();
+    const bool mechanismsAndInspectorPassed = detail::checkAllPlanetaryMechanismsReachableAndInspectorHonest();
+    const bool operatorHaloParityPassed = detail::checkOperatorWeightMapsHaloBitParityAndDeterminism();
+    std::printf("  [meso-parity] recipe=%d worldLock=%d crevasseLipschitzAndTemperature=%d seabedContinuity=%d "
+                "operatorContinuity=%d mechanismsAndInspector=%d operatorHaloParity=%d\n",
                 recipePassed ? 1 : 0, worldLockPassed ? 1 : 0, lipschitzAndTemperaturePassed ? 1 : 0,
-                seabedContinuityPassed ? 1 : 0);
-    return recipePassed && worldLockPassed && lipschitzAndTemperaturePassed && seabedContinuityPassed;
+                seabedContinuityPassed ? 1 : 0, operatorContinuityPassed ? 1 : 0, mechanismsAndInspectorPassed ? 1 : 0,
+                operatorHaloParityPassed ? 1 : 0);
+    return recipePassed && worldLockPassed && lipschitzAndTemperaturePassed && seabedContinuityPassed &&
+           operatorContinuityPassed && mechanismsAndInspectorPassed && operatorHaloParityPassed;
 }
 
 } // namespace derivean::terrain::test

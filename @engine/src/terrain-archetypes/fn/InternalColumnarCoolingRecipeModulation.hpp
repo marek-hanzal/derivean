@@ -52,7 +52,8 @@ inline void applyDataDrivenColumnarCoolingModulation(const WorldArchetypeContext
     recipeInOut.sharpEdgeBevelMeters = std::min(recipeInOut.sharpEdgeBevelMeters, 0.04);
     // Reduce smooth scree mantle thickening on columnar crowns so stepped polygonal column tops stay crisply exposed.
     recipeInOut.talusDepositThicknessMeters *= (1.0 - 0.80 * quantizedColumnarWeight);
-    // Embedded surface megablock clutter is disabled while tuning primary terrain geometry and local sites.
+    // Columnar cooling outcrops scatter collapsed hexagonal prism segments instead of generic erratic rock boulders.
+    recipeInOut.embeddedMegablockWeight *= (1.0 - quantizedColumnarWeight);
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

@@ -23,6 +23,12 @@ RegionalFieldSample evaluateRegionalField(const PlanetaryTruthSample& planetaryT
     const detail::RotatedPotentialSample strikeSecondarySample =
         detail::evaluateRotatedNonicPotential(surfacePointMeters, unitNormal, regionalStrikeSecondaryWavelengthMeters,
                                               planetSeed, regionalStrikeSecondarySalt);
+    const detail::RotatedPotentialSample beltPrimarySample = detail::evaluateRotatedNonicPotential(
+        surfacePointMeters, unitNormal, regionalBeltPrimaryWavelengthMeters, planetSeed, regionalBeltPrimarySalt);
+    const detail::RotatedPotentialSample beltSecondarySample = detail::evaluateRotatedNonicPotential(
+        surfacePointMeters, unitNormal, regionalBeltSecondaryWavelengthMeters, planetSeed, regionalBeltSecondarySalt);
+    const double orientationModulationValue =
+        0.60 * beltPrimarySample.potentialValue - 0.40 * beltSecondarySample.potentialValue;
 
     bool hasValidMacroStrike = false;
     core::Vector3Double baseStrikeTangent =
@@ -30,7 +36,8 @@ RegionalFieldSample evaluateRegionalField(const PlanetaryTruthSample& planetaryT
     if (hasValidMacroStrike) {
         const double deviationAngleRadians =
             regionalMaximumStrikeDeviationRadians *
-            (0.68 * strikePrimarySample.potentialValue + 0.32 * strikeSecondarySample.potentialValue);
+            (0.58 * strikePrimarySample.potentialValue + 0.26 * strikeSecondarySample.potentialValue +
+             0.16 * orientationModulationValue);
         baseStrikeTangent = detail::rotateUnitTangentAroundNormal(baseStrikeTangent, unitNormal, deviationAngleRadians);
     } else {
         const core::Vector3Double primaryCurl =
@@ -56,12 +63,9 @@ RegionalFieldSample evaluateRegionalField(const PlanetaryTruthSample& planetaryT
             baseStrikeTangent = detail::projectTangentUnitVector(core::computeCrossProduct(referenceAxis, unitNormal),
                                                                  unitNormal, validCurl);
         }
+        baseStrikeTangent =
+            detail::rotateUnitTangentAroundNormal(baseStrikeTangent, unitNormal, 0.24 * orientationModulationValue);
     }
-
-    const detail::RotatedPotentialSample beltPrimarySample = detail::evaluateRotatedNonicPotential(
-        surfacePointMeters, unitNormal, regionalBeltPrimaryWavelengthMeters, planetSeed, regionalBeltPrimarySalt);
-    const detail::RotatedPotentialSample beltSecondarySample = detail::evaluateRotatedNonicPotential(
-        surfacePointMeters, unitNormal, regionalBeltSecondaryWavelengthMeters, planetSeed, regionalBeltSecondarySalt);
 
     const double elevationAboveSeaLevelMeters =
         detail::sanitizeFiniteScalar(planetaryTruthSample.elevationAboveSeaLevelMeters, 0.0);
