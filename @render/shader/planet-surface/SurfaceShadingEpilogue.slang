@@ -4,6 +4,7 @@
 
 #include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "world/CameraDisplayTransform.slang"
+#include "world/OctahedralNormalEncoding.slang"
 #include "world/SkyAtmosphericShell.slang"
 
 void evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
@@ -31,7 +32,7 @@ void evaluateSurfaceAtmosphericDirectAndSkyIrradiance(
 }
 
 void evaluateSurfaceAtmosphericDirectAndSkyIrradianceWithLookup(
-    Sampler2D directTransmittanceTexture, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
+    Sampler2D<half4> directTransmittanceTexture, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
     float3 surfaceNormalUnit, float3 sunDirectionUnit, float planetRadiusMeters, float densityScaleHeightMeters,
     float atmospherePressureScale, float solarAngularRadiusRadians, float solarIrradianceScale,
     float solarElevationFactor, float horizonSkyVisibility, float skyDomeOcclusionFactor,
@@ -70,7 +71,7 @@ void evaluateSurfaceAtmosphericDirectAndSkyIrradianceWithLookup(
 }
 
 float3 evaluateSurfaceDirectMoonIrradianceOverPiWithLookup(
-    Sampler2D directTransmittanceTexture, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
+    Sampler2D<half4> directTransmittanceTexture, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
     float3 moonDirectionUnit, float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
     AtmosphericOpticalUniforms optics, float3 lunarTintRgb, float directMoonVisibility, float lunarIrradianceScale,
     out float3 directMoonTransmittanceOut
@@ -97,13 +98,12 @@ float3 evaluateSurfaceDirectMoonIrradianceOverPiWithLookup(
     return lunarTintRgb * directMoonTransmittanceOut * (directMoonVisibility * lunarIrradianceScale);
 }
 
-// Evaluates linear RGB lunar light chromaticity: cool silver-white moonlight outside eclipse, smoothly transitioning
-// to coppery-red refracted terrestrial umbra during total lunar eclipse on atmospheric planets (strictly neutral on
-// airless worlds where total eclipse irradiance drops to zero).
+// Evaluates linear RGB lunar light chromaticity in native fp16 wave math: cool silver-white moonlight outside eclipse,
+// smoothly transitioning to coppery-red refracted terrestrial umbra during total lunar eclipse on atmospheric planets.
 float3 evaluateSurfaceLunarLightTintRgb(float lunarEclipseUmbraDepth, float atmospherePressureScale) {
-    const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
-    return lerp(float3(0.90, 0.94, 1.00), float3(1.00, 0.28, 0.08),
-                saturate(lunarEclipseUmbraDepth) * atmosphericPresence);
+    const half atmosphericPresence = half(smoothstep(0.0, 0.25, atmospherePressureScale));
+    const half umbraBlend = half(saturate(lunarEclipseUmbraDepth)) * atmosphericPresence;
+    return float3(lerp(half3(0.90h, 0.94h, 1.00h), half3(1.00h, 0.28h, 0.08h), umbraBlend));
 }
 
 float3 evaluateSurfaceDirectMoonIrradianceOverPi(
@@ -141,7 +141,12 @@ float3 applySurfaceAtmosphericAerialPerspective(
         planetRadiusMeters, densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics,
         transmittance, viewDistanceMeters, eclipseGeometry, enableLunarEclipse
     );
-    return surfaceRadiance * transmittance + inscatter;
+    const half3 safeSurfaceRadiance = clampLinearRadianceToSafeHalf3(surfaceRadiance);
+    const half3 safeTransmittance = half3(saturate(transmittance));
+    const half3 safeInscatter = clampLinearRadianceToSafeHalf3(inscatter);
+    return float3(min(safeSurfaceRadiance * safeTransmittance + safeInscatter,
+                      half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
+                            half(maximumSafeHalfFloatRadiance))));
 }
 
 float3 applyPremultipliedAtmosphericAerialPerspective(
@@ -163,14 +168,20 @@ float3 applyPremultipliedAtmosphericAerialPerspective(
         densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics, airTransmittance,
         opticalDistanceMeters, eclipseGeometry, enableLunarEclipse
     );
-    return premultipliedRadiance * airTransmittance + alpha * airInscatter;
+    const half3 safePremultiplied = clampLinearRadianceToSafeHalf3(premultipliedRadiance);
+    const half3 safeTransmittance = half3(saturate(airTransmittance));
+    const half3 safeInscatter = clampLinearRadianceToSafeHalf3(airInscatter);
+    const half clampedAlpha = half(saturate(alpha));
+    return float3(min(safePremultiplied * safeTransmittance + clampedAlpha * safeInscatter,
+                      half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
+                            half(maximumSafeHalfFloatRadiance))));
 }
 
 float4 resolveSurfaceDisplayOutput(float3 sceneRadiance, float alpha, float requestedExposure, bool linearHdrOutput) {
     const float cameraExposure = requestedExposure > 0.0 ? requestedExposure : 0.94;
     if (linearHdrOutput) {
-        const float3 exposedRadiance = max(sceneRadiance * cameraExposure, float3(0.0, 0.0, 0.0));
-        return float4(min(exposedRadiance, float3(65000.0, 65000.0, 65000.0)), alpha);
+        const half3 safeExposedRadiance = clampLinearRadianceToSafeHalf3(sceneRadiance * cameraExposure);
+        return float4(float3(safeExposedRadiance), alpha);
     }
     const float3 displayLinear = applyAgxToneMapping(sceneRadiance, cameraExposure);
     const float3 color = encodeLinearToSrgb(displayLinear);

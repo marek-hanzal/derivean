@@ -136,6 +136,8 @@ target("derivean-render")
                         if targetFormat == "dxil" then
                             table.insert(arguments, "-profile")
                             table.insert(arguments, "sm_6_2")
+                            table.insert(arguments, "-Xdxc")
+                            table.insert(arguments, "-enable-16bit-types")
                             table.insert(arguments, "-DDERIVEAN_DXIL")
                         end
                         print("[slang] " .. relativePath .. " -> " .. path.unix(path.relative(outputPath, renderDirectory)))

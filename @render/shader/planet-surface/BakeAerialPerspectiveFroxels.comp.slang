@@ -6,16 +6,16 @@
 // slices using 2nd-order Strang splitting for interleaved atmosphere + clouds.
 // References: Hillaire (2020); Bruneton & Neyret (2008); Wrenninge (2012, 2013); ISO/CIE 11664-2:2022 (docs/credits.md).
 #ifdef DERIVEAN_DXIL
-Sampler3D volumetricCloudShapeTexture : register(t0, space0) : register(s0, space0);
-Sampler3D volumetricCloudDetailTexture : register(t1, space0) : register(s1, space0);
+Sampler3D<half4> volumetricCloudShapeTexture : register(t0, space0) : register(s0, space0);
+Sampler3D<half4> volumetricCloudDetailTexture : register(t1, space0) : register(s1, space0);
 RWTexture3D<float4> aerialInscatterOutput : register(u0, space1);
 RWTexture3D<float4> aerialOpticalDepthOutput : register(u1, space1);
 ConstantBuffer<AerialPerspectiveFroxelBakeUniforms> bakeUniforms : register(b0, space2);
 #else
 // SDL's Metal compute ABI binds uniforms before buffers and sampled textures before writable storage textures.
 ConstantBuffer<AerialPerspectiveFroxelBakeUniforms> bakeUniforms;
-Sampler3D volumetricCloudShapeTexture;
-Sampler3D volumetricCloudDetailTexture;
+Sampler3D<half4> volumetricCloudShapeTexture;
+Sampler3D<half4> volumetricCloudDetailTexture;
 RWTexture3D<float4> aerialInscatterOutput;
 RWTexture3D<float4> aerialOpticalDepthOutput;
 #endif

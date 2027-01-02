@@ -5,6 +5,7 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
 #include "world/CameraDisplayTransform.slang"
+#include "world/OctahedralNormalEncoding.slang"
 #include "world/PlanetaryRayGeometry.slang"
 
 struct PlanetSurfaceSkyRayContext {
@@ -42,14 +43,14 @@ PlanetSurfaceSkyRayContext buildPlanetSurfaceSkyRayContext(
     return context;
 }
 
-float4 resolvePlanetSurfaceSkyDisplayOutput(
+half4 resolvePlanetSurfaceSkyDisplayOutput(
     float3 radiance, PlanetSurfaceSkyUniforms skyUniforms, float2 clipPositionPixels
 ) {
     if (skyUniforms.atmosphericShellParameters.w > 0.5) {
-        const float3 exposedRadiance =
-            max(radiance * skyUniforms.worldLookAndExposure.w, float3(0.0, 0.0, 0.0));
-        return float4(min(exposedRadiance, float3(65000.0, 65000.0, 65000.0)), 1.0);
+        return half4(clampLinearRadianceToSafeHalf3(radiance * skyUniforms.worldLookAndExposure.w), half(1.0h));
     }
-    return float4(encodeLinearToDitheredSrgb(
-        applyAgxToneMapping(radiance, skyUniforms.worldLookAndExposure.w), clipPositionPixels), 1.0);
+    return half4(
+        half3(encodeLinearToDitheredSrgb(applyAgxToneMapping(radiance, skyUniforms.worldLookAndExposure.w),
+                                         clipPositionPixels)),
+        half(1.0h));
 }

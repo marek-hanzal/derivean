@@ -26,7 +26,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
     float screenSpaceContactShadow, float3 bentAmbientNormalUnit, float screenSpaceSkyVisibility,
     bool visibilityBitmaskOcclusionActive, float visibilityBitmaskOcclusion, float3 visibilityBitmaskMicroBounceRgb,
-    Sampler2D atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
+    Sampler2D<half4> atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
     VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer, uint channelIdentifier,
     bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
     float3 anchorPointMeters, float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters,

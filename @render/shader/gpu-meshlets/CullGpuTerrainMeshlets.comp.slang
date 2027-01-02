@@ -26,7 +26,7 @@ Sampler2D hiZPyramidTexture;
 
 GpuTerrainMeshletDescriptor loadMeshletDescriptor(uint meshletIndex) {
 #ifdef DERIVEAN_DXIL
-    return meshletDescriptors.Load<GpuTerrainMeshletDescriptor>(meshletIndex * 64u);
+    return meshletDescriptors.Load<GpuTerrainMeshletDescriptor>(meshletIndex * gpuTerrainMeshletDescriptorByteStride);
 #else
     return meshletDescriptors[meshletIndex];
 #endif
@@ -57,7 +57,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     }
 
     const GpuTerrainMeshletDescriptor descriptor = loadMeshletDescriptor(meshletIndex);
-    const uint descriptorFlags = asuint(descriptor.elevationBoundsAndFlags.w);
+    const uint descriptorFlags = descriptor.packedConeElevationAndFlags.w;
     if ((descriptorFlags & gpuTerrainDescriptorFlagActive) == 0u) {
         return;
     }
@@ -87,10 +87,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     // 3. Conservative backface normal-cone culling.
     if (cullUniforms.hiZNearFarAndOptions.z > 0.5) {
-        const float coneCutoff = descriptor.backfaceNormalCone.w;
+        const float coneCutoff = asfloat(descriptor.packedConeElevationAndFlags.y);
         const float centerDistance = length(sphereCenterEyeRelative);
         if (coneCutoff < 0.99 && centerDistance > boundingRadiusMeters * 1.15) {
-            if (dot(sphereCenterEyeRelative, descriptor.backfaceNormalCone.xyz) >=
+            const float3 coneAxisUnit = unpackOctahedralNormalSnorm16x2(descriptor.packedConeElevationAndFlags.x);
+            if (dot(sphereCenterEyeRelative, coneAxisUnit) >=
                 coneCutoff * centerDistance + boundingRadiusMeters) {
                 return;
             }

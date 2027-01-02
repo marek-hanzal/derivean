@@ -60,6 +60,13 @@ float3 decodeProceduralPbrTangentNormal(float2 packedNormalXy) {
     return float3(signedNormalXy, normalZ);
 }
 
+half3 decodeProceduralPbrTangentNormalHalf(half2 packedNormalXy) {
+    const half2 signedNormalXy =
+        clamp(packedNormalXy * half(2.0h) - half2(1.0h, 1.0h), half2(-0.995h, -0.995h), half2(0.995h, 0.995h));
+    const half normalZ = sqrt(max(half(1.0h) - dot(signedNormalXy, signedNormalXy), half(1.0e-3h)));
+    return half3(signedNormalXy, normalZ);
+}
+
 float2 encodeProceduralPbrTangentNormal(float3 unitTangentNormal) {
     return saturate(unitTangentNormal.xy * 0.5 + 0.5);
 }

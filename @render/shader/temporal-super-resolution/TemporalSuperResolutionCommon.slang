@@ -102,8 +102,8 @@ float3 clipHistoryToNeighborhoodBoxYCoCg(float3 historyYCoCg, float3 boxMinimumY
     return clamp(historyYCoCg, boxMinimumYCoCg, boxMaximumYCoCg);
 }
 
-// 5-tap Catmull-Rom bicubic history resampling (Jimenez et al. 2016) clamped to active viewport texels.
-float4 sampleCatmullRomFiveTap(Sampler2D historyTexture, float2 sampleTextureCoordinate, float2 backingTextureSize,
+// 5-tap Catmull-Rom bicubic history resampling (Jimenez et al. 2016) sampling RGBA16F natively as half4.
+float4 sampleCatmullRomFiveTap(Sampler2D<half4> historyTexture, float2 sampleTextureCoordinate, float2 backingTextureSize,
                                float2 inverseBackingTextureSize, float2 minimumCenterCoordinate,
                                float2 maximumCenterCoordinate) {
     const float2 texelPosition = sampleTextureCoordinate * backingTextureSize;
@@ -134,17 +134,18 @@ float4 sampleCatmullRomFiveTap(Sampler2D historyTexture, float2 sampleTextureCoo
     const float totalWeight = weightTop + weightLeft + weightCenter + weightRight + weightBottom;
 
     float4 accumulated =
-        historyTexture.SampleLevel(float2(coordinateOneTwo.x, coordinateZero.y), 0.0) * weightTop +
-        historyTexture.SampleLevel(float2(coordinateZero.x, coordinateOneTwo.y), 0.0) * weightLeft +
-        historyTexture.SampleLevel(coordinateOneTwo, 0.0) * weightCenter +
-        historyTexture.SampleLevel(float2(coordinateThree.x, coordinateOneTwo.y), 0.0) * weightRight +
-        historyTexture.SampleLevel(float2(coordinateOneTwo.x, coordinateThree.y), 0.0) * weightBottom;
+        float4(historyTexture.SampleLevel(float2(coordinateOneTwo.x, coordinateZero.y), 0.0)) * weightTop +
+        float4(historyTexture.SampleLevel(float2(coordinateZero.x, coordinateOneTwo.y), 0.0)) * weightLeft +
+        float4(historyTexture.SampleLevel(coordinateOneTwo, 0.0)) * weightCenter +
+        float4(historyTexture.SampleLevel(float2(coordinateThree.x, coordinateOneTwo.y), 0.0)) * weightRight +
+        float4(historyTexture.SampleLevel(float2(coordinateOneTwo.x, coordinateThree.y), 0.0)) * weightBottom;
     accumulated /= max(totalWeight, 1.0e-5);
     return float4(sanitizeTemporalLinearRadiance(accumulated.rgb), clamp(accumulated.a, 0.0, 32.0));
 }
 
 // HDR-safe AMD FidelityFX Robust Contrast-Adaptive Sharpening (RCAS) evaluated in Karis tone-compressed
-// space so emissive molten features and solar limbs never suffer negative dark ringing halos.
+// space using native fp16 (half/half3) wave math for 5-tap lobe & noise analysis while keeping the Karis 1/(1-L)
+// round-trip in float32 so 100,000+ solar photosphere and molten highlights never quantize or overflow.
 float3 evaluateRobustContrastAdaptiveSharpening(float3 centerLinearRgb, float3 northLinearRgb, float3 southLinearRgb,
                                                 float3 westLinearRgb, float3 eastLinearRgb, float sharpeningStrength) {
     const float3 centerCompressed = applyKarisLuminanceCompression(centerLinearRgb);
@@ -156,33 +157,46 @@ float3 evaluateRobustContrastAdaptiveSharpening(float3 centerLinearRgb, float3 n
     const float3 westCompressed = applyKarisLuminanceCompression(westLinearRgb);
     const float3 eastCompressed = applyKarisLuminanceCompression(eastLinearRgb);
 
-    const float3 minimumFour = min(min(northCompressed, southCompressed), min(westCompressed, eastCompressed));
-    const float3 maximumFour = max(max(northCompressed, southCompressed), max(westCompressed, eastCompressed));
-    const float3 minimumFive = min(minimumFour, centerCompressed);
-    const float3 maximumFive = max(maximumFour, centerCompressed);
+    const half3 centerCompressedHalf = half3(clamp(centerCompressed, float3(0.0, 0.0, 0.0), float3(32.0, 32.0, 32.0)));
+    const half3 northCompressedHalf = half3(clamp(northCompressed, float3(0.0, 0.0, 0.0), float3(32.0, 32.0, 32.0)));
+    const half3 southCompressedHalf = half3(clamp(southCompressed, float3(0.0, 0.0, 0.0), float3(32.0, 32.0, 32.0)));
+    const half3 westCompressedHalf = half3(clamp(westCompressed, float3(0.0, 0.0, 0.0), float3(32.0, 32.0, 32.0)));
+    const half3 eastCompressedHalf = half3(clamp(eastCompressed, float3(0.0, 0.0, 0.0), float3(32.0, 32.0, 32.0)));
 
-    const float3 lowerBoundLobe = minimumFive / max(4.0 * maximumFour, float3(1.0e-5, 1.0e-5, 1.0e-5));
-    const float3 upperBoundLobe =
-        (float3(1.0, 1.0, 1.0) - maximumFive) / min(4.0 * minimumFour - float3(4.0, 4.0, 4.0), float3(-1.0e-5, -1.0e-5, -1.0e-5));
-    const float3 lobePerChannel = max(-lowerBoundLobe, upperBoundLobe);
-    const float peakChannelLobe = max(lobePerChannel.r, max(lobePerChannel.g, lobePerChannel.b));
-    float lobeWeight = max(-temporalSuperResolutionSharpeningLimit, min(peakChannelLobe, 0.0)) * saturate(sharpeningStrength);
+    const half3 minimumFour =
+        min(min(northCompressedHalf, southCompressedHalf), min(westCompressedHalf, eastCompressedHalf));
+    const half3 maximumFour =
+        max(max(northCompressedHalf, southCompressedHalf), max(westCompressedHalf, eastCompressedHalf));
+    const half3 minimumFive = min(minimumFour, centerCompressedHalf);
+    const half3 maximumFive = max(maximumFour, centerCompressedHalf);
 
-    // FidelityFX RCAS noise attenuation protects fine sub-pixel noise from over-sharpening.
-    const float centerLuminance = computeTemporalLuminance(centerCompressed);
-    const float northLuminance = computeTemporalLuminance(northCompressed);
-    const float southLuminance = computeTemporalLuminance(southCompressed);
-    const float westLuminance = computeTemporalLuminance(westCompressed);
-    const float eastLuminance = computeTemporalLuminance(eastCompressed);
-    const float maximumFiveLuminance =
+    const half3 lowerBoundLobe = minimumFive / max(half(4.0h) * maximumFour, half3(1.0e-3h, 1.0e-3h, 1.0e-3h));
+    const half3 upperBoundLobe =
+        (half3(1.0h, 1.0h, 1.0h) - maximumFive) /
+        min(half(4.0h) * minimumFour - half3(4.0h, 4.0h, 4.0h), half3(-1.0e-3h, -1.0e-3h, -1.0e-3h));
+    const half3 lobePerChannel = max(-lowerBoundLobe, upperBoundLobe);
+    const half peakChannelLobe = max(lobePerChannel.r, max(lobePerChannel.g, lobePerChannel.b));
+    half lobeWeightHalf =
+        max(half(-temporalSuperResolutionSharpeningLimit), min(peakChannelLobe, half(0.0h))) *
+        half(saturate(sharpeningStrength));
+
+    // FidelityFX RCAS noise attenuation in native fp16 protects fine sub-pixel noise from over-sharpening.
+    const half3 lumaWeights = half3(0.2126h, 0.7152h, 0.0722h);
+    const half centerLuminance = max(dot(centerCompressedHalf, lumaWeights), half(0.0h));
+    const half northLuminance = max(dot(northCompressedHalf, lumaWeights), half(0.0h));
+    const half southLuminance = max(dot(southCompressedHalf, lumaWeights), half(0.0h));
+    const half westLuminance = max(dot(westCompressedHalf, lumaWeights), half(0.0h));
+    const half eastLuminance = max(dot(eastCompressedHalf, lumaWeights), half(0.0h));
+    const half maximumFiveLuminance =
         max(centerLuminance, max(max(northLuminance, southLuminance), max(westLuminance, eastLuminance)));
-    const float minimumFiveLuminance =
+    const half minimumFiveLuminance =
         min(centerLuminance, min(min(northLuminance, southLuminance), min(westLuminance, eastLuminance)));
-    const float noiseMetric =
-        abs(0.25 * (northLuminance + southLuminance + westLuminance + eastLuminance) - centerLuminance) /
-        max(maximumFiveLuminance - minimumFiveLuminance, 1.0e-4);
-    lobeWeight *= (1.0 - 0.5 * saturate(noiseMetric));
+    const half noiseMetric =
+        abs(half(0.25h) * (northLuminance + southLuminance + westLuminance + eastLuminance) - centerLuminance) /
+        max(maximumFiveLuminance - minimumFiveLuminance, half(1.0e-3h));
+    lobeWeightHalf *= (half(1.0h) - half(0.5h) * saturate(noiseMetric));
 
+    const float lobeWeight = float(lobeWeightHalf);
     const float3 neighborSum = northCompressed + southCompressed + westCompressed + eastCompressed;
     const float3 sharpenedCompressed = (neighborSum * lobeWeight + centerCompressed) / (4.0 * lobeWeight + 1.0);
     return invertKarisLuminanceCompression(sharpenedCompressed);

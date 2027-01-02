@@ -162,11 +162,9 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         sharedProjectedPositions[vertexSlot] = projectPlanetChartPointToAnchorMeters(
             planetRadiusMeters, float2(eastMeters, southMeters), centerElevation, unusedOutwardUnit);
 
-        GpuTerrainMeshletVertex vertex;
-        vertex.chartPositionAndSkirt = float4(eastMeters, centerElevation, southMeters, 0.0);
-        vertex.chartNormalAndSlope = float4(chartNormalUnit, resolvedSlope);
-        vertex.morphDeltaAndRingRange =
-            float4(coarseElevationDeltaMeters, morphStartMeters, ringMorphEndMeters, float(ringIndex));
+        const GpuTerrainMeshletVertex vertex = packGpuTerrainMeshletVertex(
+            float4(eastMeters, centerElevation, southMeters, 0.0), chartNormalUnit, resolvedSlope,
+            coarseElevationDeltaMeters, morphStartMeters, ringMorphEndMeters, ringIndex);
         meshletVertices[baseVertexOffset + vertexSlot] = vertex;
     }
     AllMemoryBarrierWithGroupSync();

@@ -6,14 +6,14 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms : register(b0, space3);
 ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 #endif
 
-[[vk::binding(2, 2)]] Sampler2D halfResolutionSkyInscatterTexture : register(t2, space2) : register(s2, space2);
-[[vk::binding(3, 2)]] Sampler2D halfResolutionSkyOpticalDepthTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(2, 2)]] Sampler2D<half4> halfResolutionSkyInscatterTexture : register(t2, space2) : register(s2, space2);
+[[vk::binding(3, 2)]] Sampler2D<half4> halfResolutionSkyOpticalDepthTexture : register(t3, space2) : register(s3, space2);
 
 // Full-resolution planet-surface sky composite: bilinearly upsamples the offscreen half-resolution atmospheric
 // shell + volumetric cloud layer (interpolating Beer-Lambert optical depth so transmittance upsamples geometrically)
 // and composites crisp full-resolution analytical Sun/Moon/planets/stars/Milky Way against the hardware depth buffer.
 [shader("fragment")]
-float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
+half4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     const float3 rightRayStep = ddx(input.worldRay);
     const float3 downRayStep = ddy(input.worldRay);
     const PlanetSurfaceSkyRayContext rayContext = buildPlanetSurfaceSkyRayContext(uniforms, input.worldRay);
@@ -31,10 +31,11 @@ float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
             max(dot(uniforms.worldUp.xyz, uniforms.worldUp.xyz), 1.0e-8);
         const float2 skyTextureCoordinate =
             saturate(float2(0.5 * normalizedDeviceX + 0.5, 0.5 - 0.5 * normalizedDeviceY));
-        totalInscatter = halfResolutionSkyInscatterTexture.SampleLevel(skyTextureCoordinate, 0.0).rgb;
+        totalInscatter = float3(halfResolutionSkyInscatterTexture.SampleLevel(skyTextureCoordinate, 0.0).rgb);
         if (!rayContext.occludedBySolidPlanet) {
-            const float3 interpolatedOpticalDepth =
-                max(halfResolutionSkyOpticalDepthTexture.SampleLevel(skyTextureCoordinate, 0.0).rgb, float3(0.0, 0.0, 0.0));
+            const float3 interpolatedOpticalDepth = float3(
+                max(halfResolutionSkyOpticalDepthTexture.SampleLevel(skyTextureCoordinate, 0.0).rgb,
+                    half3(0.0h, 0.0h, 0.0h)));
             totalTransmittance = exp(-interpolatedOpticalDepth);
         } else {
             totalTransmittance = float3(0.0, 0.0, 0.0);

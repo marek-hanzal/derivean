@@ -6,7 +6,7 @@
 #include "world/VolumetricCloudSpanMarch.slang"
 
 VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume,
+    Sampler3D<half4> cloudShapeVolume, Sampler3D<half4> cloudDetailVolume,
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale,
     float3 moonDirectionUnit, float lunarIrradianceScale,
     float3 observerPositionMeters, float planetRadiusMeters, float densityScaleHeightMeters,

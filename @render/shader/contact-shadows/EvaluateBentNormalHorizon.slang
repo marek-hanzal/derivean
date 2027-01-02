@@ -70,8 +70,9 @@ void evaluateBentNormalAndSkyVisibility(uint2 pixelCoordinate, float3 centerEyeR
     const int2 maximumPixel = int2(int(min(viewportOriginX + viewportWidthPixels, targetWidthPixels) - 1u),
                                    int(min(viewportOriginY + viewportHeightPixels, targetHeightPixels) - 1u));
 
-    float skyVisibilitySum = 0.0;
-    float3 bentNormalSum = float3(0.0, 0.0, 0.0);
+    half skyVisibilitySum = half(0.0h);
+    half3 bentNormalSum = half3(0.0h, 0.0h, 0.0h);
+    const half3 surfaceNormalHalf = half3(surfaceNormalUnit);
     const float stepRadii[2] = {
         screenRadiusPixels * (0.34 + 0.16 * radialJitter),
         screenRadiusPixels * (0.74 + 0.26 * radialJitter),
@@ -86,11 +87,11 @@ void evaluateBentNormalAndSkyVisibility(uint2 pixelCoordinate, float3 centerEyeR
         const float3 projectedTangent =
             screenSliceWorld - surfaceNormalUnit * dot(screenSliceWorld, surfaceNormalUnit);
         const float projectedTangentLength = length(projectedTangent);
-        const float3 sliceTangentUnit =
-            projectedTangentLength > 1.0e-5 ? (projectedTangent / projectedTangentLength) : float3(0.0, 0.0, 0.0);
+        const half3 sliceTangentHalf =
+            projectedTangentLength > 1.0e-5 ? half3(projectedTangent / projectedTangentLength) : half3(0.0h, 0.0h, 0.0h);
 
-        float maximumCosinePositive = 0.0;
-        float maximumCosineNegative = 0.0;
+        half maximumCosinePositive = half(0.0h);
+        half maximumCosineNegative = half(0.0h);
 
         [unroll]
         for (uint stepIndex = 0u; stepIndex < 2u; ++stepIndex) {
@@ -99,34 +100,38 @@ void evaluateBentNormalAndSkyVisibility(uint2 pixelCoordinate, float3 centerEyeR
             const int2 negativePixel = clamp(int2(round(float2(pixelCoordinate) - pixelOffset)), minimumPixel, maximumPixel);
             maximumCosinePositive = max(
                 maximumCosinePositive,
-                sampleBentNormalHorizonCosine(positivePixel, centerPixel, centerEyeRay, rayStepPerPixelX,
-                                              rayStepPerPixelY, surfaceEyeRelative, surfaceNormalUnit,
-                                              targetWidthPixels, nearPlaneMeters, farPlaneMeters,
-                                              inverseRadiusSquared));
+                half(sampleBentNormalHorizonCosine(positivePixel, centerPixel, centerEyeRay, rayStepPerPixelX,
+                                                   rayStepPerPixelY, surfaceEyeRelative, surfaceNormalUnit,
+                                                   targetWidthPixels, nearPlaneMeters, farPlaneMeters,
+                                                   inverseRadiusSquared)));
             maximumCosineNegative = max(
                 maximumCosineNegative,
-                sampleBentNormalHorizonCosine(negativePixel, centerPixel, centerEyeRay, rayStepPerPixelX,
-                                              rayStepPerPixelY, surfaceEyeRelative, surfaceNormalUnit,
-                                              targetWidthPixels, nearPlaneMeters, farPlaneMeters,
-                                              inverseRadiusSquared));
+                half(sampleBentNormalHorizonCosine(negativePixel, centerPixel, centerEyeRay, rayStepPerPixelX,
+                                                   rayStepPerPixelY, surfaceEyeRelative, surfaceNormalUnit,
+                                                   targetWidthPixels, nearPlaneMeters, farPlaneMeters,
+                                                   inverseRadiusSquared)));
         }
 
-        const float sinePositive = sqrt(max(1.0 - maximumCosinePositive * maximumCosinePositive, 0.0));
-        const float sineNegative = sqrt(max(1.0 - maximumCosineNegative * maximumCosineNegative, 0.0));
-        skyVisibilitySum += 0.5 * (sinePositive * sinePositive + sineNegative * sineNegative);
+        const half sinePositiveSquared = max(half(1.0h) - maximumCosinePositive * maximumCosinePositive, half(0.0h));
+        const half sineNegativeSquared = max(half(1.0h) - maximumCosineNegative * maximumCosineNegative, half(0.0h));
+        const half sinePositive = sqrt(sinePositiveSquared);
+        const half sineNegative = sqrt(sineNegativeSquared);
+        skyVisibilitySum += half(0.5h) * (sinePositiveSquared + sineNegativeSquared);
 
-        const float normalWeight =
-            (2.0 - maximumCosinePositive * maximumCosinePositive * maximumCosinePositive -
+        const half inverseThree = half(1.0 / 3.0);
+        const half normalWeight =
+            (half(2.0h) - maximumCosinePositive * maximumCosinePositive * maximumCosinePositive -
              maximumCosineNegative * maximumCosineNegative * maximumCosineNegative) *
-            (1.0 / 3.0);
-        const float tangentWeight =
-            (sinePositive * sinePositive * sinePositive - sineNegative * sineNegative * sineNegative) * (1.0 / 3.0);
-        bentNormalSum += surfaceNormalUnit * normalWeight + sliceTangentUnit * tangentWeight;
+            inverseThree;
+        const half tangentWeight =
+            (sinePositiveSquared * sinePositive - sineNegativeSquared * sineNegative) * inverseThree;
+        bentNormalSum += surfaceNormalHalf * normalWeight + sliceTangentHalf * tangentWeight;
     }
 
-    const float rawSkyVisibility = saturate(skyVisibilitySum * (1.0 / float(bentNormalSliceCount)));
-    const float bentLength = length(bentNormalSum);
-    const float3 rawBentNormal = bentLength > 1.0e-5 ? (bentNormalSum / bentLength) : surfaceNormalUnit;
+    const half rawSkyVisibility = saturate(skyVisibilitySum * half(1.0 / float(bentNormalSliceCount)));
+    const float3 bentNormalSumFloat = float3(bentNormalSum);
+    const float bentLength = length(bentNormalSumFloat);
+    const float3 rawBentNormal = bentLength > 1.0e-5 ? (bentNormalSumFloat / bentLength) : surfaceNormalUnit;
     bentNormalUnitOut = normalize(lerp(surfaceNormalUnit, rawBentNormal, distanceFade));
-    skyVisibilityOut = lerp(1.0, rawSkyVisibility, distanceFade);
+    skyVisibilityOut = lerp(1.0, float(rawSkyVisibility), distanceFade);
 }

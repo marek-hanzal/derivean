@@ -13,17 +13,17 @@
 
 bool trySampleVirtualTerrainAtlasLevel(
     VirtualTerrainStateReadBuffer stateBuffer, VirtualTerrainPageTableReadBuffer pageTableBuffer,
-    Sampler2D albedoRoughnessAtlasTexture, Sampler2D normalDetailAtlasTexture, float levelZeroTexelMeters,
-    float2 inverseAtlasExtentTexels, int clipmapLevel, float2 chartEastSouthMeters, out float4 albedoRoughnessOut,
-    out float4 normalDetailOut
+    Sampler2D<half4> albedoRoughnessAtlasTexture, Sampler2D<half4> normalDetailAtlasTexture, float levelZeroTexelMeters,
+    float2 inverseAtlasExtentTexels, int clipmapLevel, float2 chartEastSouthMeters, out half4 albedoRoughnessOut,
+    out half4 normalDetailOut
 ) {
     const float inversePageMeters = computeVirtualTerrainLevelInversePageMeters(levelZeroTexelMeters, clipmapLevel);
     const float2 scaledChart = chartEastSouthMeters * inversePageMeters;
     const int2 globalPage = int2(floor(scaledChart));
     const int2 minimumWindowPage = loadVirtualTerrainClipmapMinimumPage(stateBuffer, clipmapLevel);
     if (!isVirtualTerrainPageInsideWindow(globalPage, minimumWindowPage, 0)) {
-        albedoRoughnessOut = float4(0.0, 0.0, 0.0, 0.0);
-        normalDetailOut = float4(0.5, 0.5, 1.0, 0.0);
+        albedoRoughnessOut = half4(0.0h, 0.0h, 0.0h, 0.0h);
+        normalDetailOut = half4(0.5h, 0.5h, 1.0h, 0.0h);
         return false;
     }
 
@@ -31,8 +31,8 @@ bool trySampleVirtualTerrainAtlasLevel(
     const uint entry = loadVirtualTerrainPageTableEntry(pageTableBuffer, slotIndex);
     const uint requiredFlags = virtualTerrainFlagAllocated | virtualTerrainFlagResident;
     if ((entry & requiredFlags) != requiredFlags) {
-        albedoRoughnessOut = float4(0.0, 0.0, 0.0, 0.0);
-        normalDetailOut = float4(0.5, 0.5, 1.0, 0.0);
+        albedoRoughnessOut = half4(0.0h, 0.0h, 0.0h, 0.0h);
+        normalDetailOut = half4(0.5h, 0.5h, 1.0h, 0.0h);
         return false;
     }
 
@@ -50,7 +50,7 @@ bool trySampleVirtualTerrainAtlasLevel(
 // a resident hit, or false to fall back seamlessly to analytic shading.
 bool trySampleVirtualTerrainMaterialDirect(
     VirtualTerrainStateReadBuffer stateBuffer, VirtualTerrainPageTableReadBuffer pageTableBuffer,
-    Sampler2D albedoRoughnessAtlasTexture, Sampler2D normalDetailAtlasTexture,
+    Sampler2D<half4> albedoRoughnessAtlasTexture, Sampler2D<half4> normalDetailAtlasTexture,
     ProceduralPbrCacheUniforms cacheUniforms, ResolvedSurfaceSample sample, float3 materialCoordinatesMeters,
     float3 surfaceNormalUnit, float3 radialUpUnit, float3 viewDirectionUnit, float3 sunDirectionUnit,
     float eyeDistanceMeters, uint4 surfaceGrid, out VolumetricMatterShadingResult shadingResultOut,
@@ -96,8 +96,8 @@ bool trySampleVirtualTerrainMaterialDirect(
     const float levelZeroTexelMeters = max(observerChartAndRange.z, 1.0e-4);
     const float2 inverseAtlasExtentTexels = atlasMetricsAndActiveFlag.xy;
     int resolvedLevel = -1;
-    float4 packedAlbedoRoughness = float4(0.0, 0.0, 0.0, 0.0);
-    float4 packedNormalDetail = float4(0.5, 0.5, 1.0, 0.0);
+    half4 packedAlbedoRoughness = half4(0.0h, 0.0h, 0.0h, 0.0h);
+    half4 packedNormalDetail = half4(0.5h, 0.5h, 1.0h, 0.0h);
 
     const uint primarySlotIndex = computeVirtualTerrainSlotIndex(uint(optimalLevel), primaryGlobalPage);
     const uint primaryEntry = loadVirtualTerrainPageTableEntry(pageTableBuffer, primarySlotIndex);
@@ -129,23 +129,25 @@ bool trySampleVirtualTerrainMaterialDirect(
 
     if (resolvedLevel == optimalLevel && coarseCrossFadeWeight > 0.01 &&
         optimalLevel + 1 < int(virtualTerrainClipmapLevelCount)) {
-        float4 coarseAlbedoRoughness = float4(0.0, 0.0, 0.0, 0.0);
-        float4 coarseNormalDetail = float4(0.5, 0.5, 1.0, 0.0);
+        half4 coarseAlbedoRoughness = half4(0.0h, 0.0h, 0.0h, 0.0h);
+        half4 coarseNormalDetail = half4(0.5h, 0.5h, 1.0h, 0.0h);
         if (trySampleVirtualTerrainAtlasLevel(stateBuffer, pageTableBuffer, albedoRoughnessAtlasTexture,
                                               normalDetailAtlasTexture, levelZeroTexelMeters, inverseAtlasExtentTexels,
                                               optimalLevel + 1, materialCoordinatesMeters.xz, coarseAlbedoRoughness,
                                               coarseNormalDetail)) {
-            packedAlbedoRoughness = lerp(packedAlbedoRoughness, coarseAlbedoRoughness, coarseCrossFadeWeight);
-            packedNormalDetail = lerp(packedNormalDetail, coarseNormalDetail, coarseCrossFadeWeight);
+            const half crossFadeHalf = half(saturate(coarseCrossFadeWeight));
+            packedAlbedoRoughness = lerp(packedAlbedoRoughness, coarseAlbedoRoughness, crossFadeHalf);
+            packedNormalDetail = lerp(packedNormalDetail, coarseNormalDetail, crossFadeHalf);
         }
     }
 
-    const float3 linearAlbedoRgb = min(packedAlbedoRoughness.rgb * packedAlbedoRoughness.rgb, float3(0.98, 0.98, 0.98));
-    const float resolvedRoughness = clamp(packedAlbedoRoughness.a, 0.10, 0.97);
-    const float resolvedCavityOcclusion = clamp(0.5 + 0.5 * packedNormalDetail.b, 0.84, 1.0);
-    const float effectiveFilmWetness = saturate(packedNormalDetail.a);
+    const float3 linearAlbedoRgb =
+        float3(min(packedAlbedoRoughness.rgb * packedAlbedoRoughness.rgb, half3(0.98h, 0.98h, 0.98h)));
+    const float resolvedRoughness = float(clamp(packedAlbedoRoughness.a, half(0.10h), half(0.97h)));
+    const float resolvedCavityOcclusion = float(clamp(half(0.5h) + half(0.5h) * packedNormalDetail.b, half(0.84h), half(1.0h)));
+    const float effectiveFilmWetness = float(saturate(packedNormalDetail.a));
 
-    const float3 tangentPerturbedNormal = decodeOctahedralNormalUnorm2(packedNormalDetail.rg);
+    const float3 tangentPerturbedNormal = float3(decodeOctahedralNormalUnorm8x2Half(packedNormalDetail.rg));
     const float2 tangentSlope = -tangentPerturbedNormal.xz / max(tangentPerturbedNormal.y, 0.35);
 
     const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);

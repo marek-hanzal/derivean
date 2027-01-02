@@ -57,7 +57,7 @@ float evaluateArchetypeFluidClipmapShadow(
 }
 
 ArchetypeFluidIncidentLighting evaluateArchetypeFluidIncidentLighting(
-    Sampler2D atmosphereDirectTransmittanceTexture, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
+    Sampler2D<half4> atmosphereDirectTransmittanceTexture, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
     PlanetSurfaceUniforms uniforms, float3 planetCenteredPosition, float3 surfacePointMeters,
     float2 chartPositionMeters, float fluidElevationMeters, float3 radialUpUnit, float3 baseNormalUnit,
     float planetRadiusMeters

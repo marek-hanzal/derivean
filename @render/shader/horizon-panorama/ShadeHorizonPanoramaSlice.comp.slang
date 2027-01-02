@@ -8,7 +8,7 @@
 #include "horizon-panorama/HorizonPanoramaSurfaceShading.slang"
 
 #ifdef DERIVEAN_DXIL
-Sampler2D atmosphereDirectTransmittanceTexture : register(t0, space0) : register(s0, space0);
+Sampler2D<half4> atmosphereDirectTransmittanceTexture : register(t0, space0) : register(s0, space0);
 Sampler2D panoramaRadialDistanceTexture : register(t1, space0) : register(s1, space0);
 ByteAddressBuffer columnContextClipmap : register(t2, space0);
 WTexture2D<float4> panoramaRadianceAndCoverageOutput : register(u0, space1);
@@ -22,7 +22,7 @@ ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms : regi
 [[vk::binding(1, 2)]] ConstantBuffer<PlanetSurfaceUniforms> surfaceUniforms;
 [[vk::binding(2, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
 [[vk::binding(3, 2)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
-[[vk::binding(0, 0)]] Sampler2D atmosphereDirectTransmittanceTexture;
+[[vk::binding(0, 0)]] Sampler2D<half4> atmosphereDirectTransmittanceTexture;
 [[vk::binding(1, 0)]] Sampler2D panoramaRadialDistanceTexture;
 [[vk::binding(2, 0)]] StructuredBuffer<GpuColumnContextCell> columnContextClipmap;
 [[vk::binding(0, 1)]] WTexture2D<float4> panoramaRadianceAndCoverageOutput;

@@ -82,24 +82,24 @@ void composeLocalValleyHeightHaze(
     const float forwardScatterPhase = evaluateHenyeyGreensteinPhase(cosineScatteringAngle, phaseAsymmetry);
     const float forwardScatterGain = clamp(lerp(0.58, 2.05, saturate(forwardScatterPhase * 2.5)), 0.52, 2.05);
 
-    const float3 planetarySkyTintRgb = max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.25, 0.30, 0.38));
-    const float3 humidMistRgb = lerp(float3(0.56, 0.72, 0.94), planetarySkyTintRgb, 0.35);
-    const float3 aridDustHazeRgb = lerp(float3(0.90, 0.72, 0.56), float3(1.00, 0.82, 0.62), saturate(cosineScatteringAngle * 0.5 + 0.5));
-    const float3 baseHazeChromaticityRgb = lerp(humidMistRgb, aridDustHazeRgb, climaticAridity);
+    const half3 planetarySkyTintRgb = half3(max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.25, 0.30, 0.38)));
+    const half3 humidMistRgb = lerp(half3(0.56h, 0.72h, 0.94h), planetarySkyTintRgb, half(0.35h));
+    const half3 aridDustHazeRgb =
+        lerp(half3(0.90h, 0.72h, 0.56h), half3(1.00h, 0.82h, 0.62h), half(saturate(cosineScatteringAngle * 0.5 + 0.5)));
+    const half3 baseHazeChromaticityRgb = lerp(humidMistRgb, aridDustHazeRgb, half(climaticAridity));
 
-    const float twilightWarmthWeight = (1.0 - smoothstep(0.05, 0.36, solarZenithCosine)) * daylightWeight;
-    const float3 sunlightTintRgb = lerp(float3(1.00, 0.96, 0.90), float3(1.00, 0.74, 0.52), twilightWarmthWeight);
+    const half twilightWarmthWeight = half((1.0 - smoothstep(0.05, 0.36, solarZenithCosine)) * daylightWeight);
+    const half3 sunlightTintRgb = lerp(half3(1.00h, 0.96h, 0.90h), half3(1.00h, 0.74h, 0.52h), twilightWarmthWeight);
     const float effectiveSolarScale = max(solarLuminosityScale, 0.0) * referenceSolarIrradianceOverPi;
-    const float3 sunlitScatterRadianceRgb =
-        baseHazeChromaticityRgb * sunlightTintRgb * (0.22 * effectiveSolarScale * daylightWeight * forwardScatterGain);
-    const float3 ambientSkyScatterRadianceRgb =
-        baseHazeChromaticityRgb * (0.075 * effectiveSolarScale * daylightWeight + 0.004 * atmosphericPresence);
-    const float3 hazeSourceRadianceRgb = sunlitScatterRadianceRgb + ambientSkyScatterRadianceRgb;
+    const half sunlitScaleHalf = half(min(0.22 * effectiveSolarScale * daylightWeight * forwardScatterGain, 64000.0));
+    const half ambientScaleHalf = half(min(0.075 * effectiveSolarScale * daylightWeight + 0.004 * atmosphericPresence, 64000.0));
+    const half3 hazeSourceRadianceRgb =
+        baseHazeChromaticityRgb * (sunlightTintRgb * sunlitScaleHalf + half3(ambientScaleHalf, ambientScaleHalf, ambientScaleHalf));
 
-    const float valleyTransmittance = exp(-valleyOpticalDepth);
-    const float3 valleyInscatterRgb = hazeSourceRadianceRgb * (1.0 - valleyTransmittance);
+    const half valleyTransmittance = half(exp(-valleyOpticalDepth));
+    const half3 valleyInscatterRgb = hazeSourceRadianceRgb * (half(1.0h) - valleyTransmittance);
 
     // Radiative order: terrain -> lower-boundary valley mist -> upper-troposphere aerial perspective -> observer.
-    airInscatterInOut = airInscatterInOut + airTransmittanceInOut * valleyInscatterRgb;
-    airTransmittanceInOut *= valleyTransmittance;
+    airInscatterInOut = airInscatterInOut + airTransmittanceInOut * float3(valleyInscatterRgb);
+    airTransmittanceInOut *= float(valleyTransmittance);
 }

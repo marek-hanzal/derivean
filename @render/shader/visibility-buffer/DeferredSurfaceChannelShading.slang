@@ -169,15 +169,25 @@ float3 evaluateDeferredDynamicVoxelRadiance(
             rockSpecularCoherence, directDiffuseIrradiance, directSpecularRadiance);
     }
 
-    const float normalDotView = saturate(dot(surfaceNormalUnit, viewDirectionUnit));
-    const float roughFresnelView =
-        evaluateDielectricRoughFresnel(normalDotView, rockPerceptualRoughness, rockNormalReflectance);
-    const float skySheenWeight = roughFresnelView * (1.0 - rockPerceptualRoughness) * 0.25 * ambientOcclusion;
-    const float3 occludedSkyDomeIrradiance = skyDomeIrradiance * ambientOcclusion;
-    const float3 microBounceIrradiance = max(screenSpaceMicroBounceIrradianceRgb, float3(0.0, 0.0, 0.0));
+    const half normalDotView = half(saturate(dot(surfaceNormalUnit, viewDirectionUnit)));
+    const half roughFresnelView = evaluateDielectricRoughFresnelHalf(
+        normalDotView, half(rockPerceptualRoughness), half(rockNormalReflectance));
+    const half skySheenWeight =
+        roughFresnelView * (half(1.0h) - half(rockPerceptualRoughness)) * half(0.25h) * half(saturate(ambientOcclusion));
+    const half3 occludedSkyDomeIrradiance =
+        clampLinearRadianceToSafeHalf3(skyDomeIrradiance) * half(saturate(ambientOcclusion));
+    const half3 microBounceIrradiance = clampLinearRadianceToSafeHalf3(screenSpaceMicroBounceIrradianceRgb);
     const float temperatureKelvin = f16tof32(sample.word0.w & 0xFFFFu);
     directEmissionRadianceOut = computePhysicalBlackbodyLinearColor(temperatureKelvin) * referenceSilicateThermalEmissivity;
-    return (1.0 - skySheenWeight) * rockAlbedo *
-               (occludedSkyDomeIrradiance + microBounceIrradiance + directDiffuseIrradiance) +
-           directSpecularRadiance + skySheenWeight * occludedSkyDomeIrradiance;
+    const half3 directDiffuseHalf = clampLinearRadianceToSafeHalf3(directDiffuseIrradiance);
+    const half3 directSpecularHalf = clampLinearRadianceToSafeHalf3(directSpecularRadiance);
+    const half3 rockAlbedoHalf = half3(saturate(rockAlbedo));
+    const half3 totalDiffuseHalf = min(
+        occludedSkyDomeIrradiance + microBounceIrradiance + directDiffuseHalf,
+        half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance)));
+    const half3 resolvedRadianceHalf = min(
+        (half(1.0h) - skySheenWeight) * rockAlbedoHalf * totalDiffuseHalf + directSpecularHalf +
+            skySheenWeight * occludedSkyDomeIrradiance,
+        half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance)));
+    return float3(resolvedRadianceHalf);
 }

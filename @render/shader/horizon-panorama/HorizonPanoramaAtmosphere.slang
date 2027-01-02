@@ -79,7 +79,7 @@ float3 evaluateHorizonPanoramaThreeBandSource(
 }
 
 void evaluateHorizonPanoramaAerialPerspective(
-    Sampler2D directTransmittanceTexture, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
+    Sampler2D<half4> directTransmittanceTexture, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
     PlanetSurfaceUniforms surfaceUniforms, float3 observerPositionMeters, float3 viewDirectionUnit,
     float3 sunDirectionUnit, float hitDistanceMeters, out float3 airTransmittanceOut, out float3 airInscatterOut
 ) {

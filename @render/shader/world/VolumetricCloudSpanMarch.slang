@@ -17,7 +17,7 @@ bool isViewNearBrightCelestialDisc(
 }
 
 VolumetricCloudSample marchVolumetricCloudSingleSpan(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume,
+    Sampler3D<half4> cloudShapeVolume, Sampler3D<half4> cloudDetailVolume,
     PlanetaryRayFrame rayFrame, ActiveCloudSpanState activeSpan, VolumetricCloudLightingContext lightingContext,
     UnpackedAtmosphericOptics unpackedOptics, float3 viewDirectionUnit, float3 sunDirectionUnit,
     float solarLuminosityScale, float innerRadiusMeters, float cloudThicknessMeters, float cloudCoverage,
@@ -38,7 +38,7 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
         ? (totalSpanMeters * (exponentialEdge - 1.0) * inverseExponentialSpan)
         : 0.0;
     float spanTransmittance = 1.0;
-    float3 spanRadiance = float3(0.0, 0.0, 0.0);
+    half3 spanRadiance = half3(0.0h, 0.0h, 0.0h);
     float weightedDistanceSum = 0.0;
     float weightSum = 0.0;
 
@@ -120,10 +120,12 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
         if (cumulativeTransmittance >= 0.004) {
             const float3 stepDirectSunlight = lerp(activeSpan.startSunlight, activeSpan.endSunlight, spanFraction);
             const float stepSunEnergy = max(stepDirectSunlight.x, max(stepDirectSunlight.y, stepDirectSunlight.z));
-            const float undersideShadowRelief =
-                lerp(1.0, lerp(0.45, 1.0, smoothstep(0.0, 0.35, heightFraction)), lightingContext.lowSunUndersideFactor);
+            const half undersideShadowRelief = lerp(
+                half(1.0h),
+                lerp(half(0.45h), half(1.0h), smoothstep(half(0.0h), half(0.35h), half(heightFraction))),
+                lightingContext.lowSunUndersideFactor);
 
-            float3 directCloudScattering = float3(0.0, 0.0, 0.0);
+            half3 directCloudScattering = half3(0.0h, 0.0h, 0.0h);
             if (stepSunEnergy > 1.0e-5) {
                 directCloudScattering += evaluateVolumetricCloudSolarScattering(
                     cloudShapeVolume, cloudDetailVolume, sampleShearedPosition, sampleShearedUpDirection,
@@ -144,14 +146,21 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
                     stepSunEnergy, lightingContext.effectiveLunarCloudTint
                 );
             }
-            const float3 localScattering = directCloudScattering +
+            const half3 diffuseAndThermalScattering = clampLinearRadianceToSafeHalf3(
                 evaluateVolumetricCloudDiffuseAndThermalScattering(
                     unpackedOptics.multiScatterTint, lightingContext.cloudTopDownPenetration,
                     lightingContext.cloudTwilightWarmth, unpackedOptics.multiScatterWeight,
                     lightingContext.diffuseSolarVisibility, solarLuminosityScale, heightFraction,
                     lightingContext.hasThermalUnderglow, unpackedOptics.lowerThermalRadiance
-                );
-            spanRadiance += segmentWeight * (lightingContext.cloudAlbedo * localScattering);
+                ));
+            const half3 localScattering = min(
+                directCloudScattering + diffuseAndThermalScattering,
+                half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
+                      half(maximumSafeHalfFloatRadiance)));
+            spanRadiance = min(
+                spanRadiance + half(segmentWeight) * (lightingContext.cloudAlbedo * localScattering),
+                half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
+                      half(maximumSafeHalfFloatRadiance)));
         }
         spanTransmittance *= segmentTransmittance;
         if (priorTransmittance * spanTransmittance < transmittanceEarlyOutThreshold) {
@@ -165,6 +174,6 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
     const float fallbackDistanceMeters =
         max(0.0, spanEntryMeters + 0.5 * spanLengthMeters - rayFrame.observerProjectionMeters);
     return finalizeVolumetricCloudSample(
-        spanRadiance, spanTransmittance, weightedDistanceSum, weightSum, fallbackDistanceMeters
+        float3(spanRadiance), spanTransmittance, weightedDistanceSum, weightSum, fallbackDistanceMeters
     );
 }

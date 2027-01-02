@@ -1,4 +1,4 @@
-// Cohesive Fullscreen Deferred Surface Shading Body (281 lines; shared across Clay, FastFroxel, and FullAnalytical
+// Cohesive Fullscreen Deferred Surface Shading Body (288 lines; shared across Clay, FastFroxel, and FullAnalytical
 // PSOs to keep lighting, exposure, and aerial perspective bit-consistent across visibility channels).
 // Evaluates Sparse Virtual Terrain Texturing (1 fetch/atlas on cache hit) with seamless analytic PBR fallback,
 // Virtual Shadow Maps + clipmap/SDF/contact shadows, Visibility Bitmask AO & 1-bounce micro-bounce, bent-normal sky
@@ -42,20 +42,20 @@ ByteAddressBuffer virtualTerrainPageTableBuffer : register(t21, space2);
 #endif
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
-[[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
-[[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
+[[vk::binding(3, 2)]] Sampler3D<half4> volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler3D<half4> volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
 #endif
 
-[[vk::binding(5, 2)]] Sampler3D aerialPerspectiveInscatterTexture : register(t5, space2) : register(s5, space2);
-[[vk::binding(6, 2)]] Sampler3D aerialPerspectiveOpticalDepthTexture : register(t6, space2) : register(s6, space2);
-[[vk::binding(7, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t7, space2) : register(s7, space2);
-[[vk::binding(8, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t8, space2) : register(s8, space2);
-[[vk::binding(9, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t9, space2) : register(s9, space2);
+[[vk::binding(5, 2)]] Sampler3D<half4> aerialPerspectiveInscatterTexture : register(t5, space2) : register(s5, space2);
+[[vk::binding(6, 2)]] Sampler3D<half4> aerialPerspectiveOpticalDepthTexture : register(t6, space2) : register(s6, space2);
+[[vk::binding(7, 2)]] Sampler2D<half4> atmosphereDirectTransmittanceTexture : register(t7, space2) : register(s7, space2);
+[[vk::binding(8, 2)]] Sampler2DArray<half4> proceduralPbrAlbedoHeightArray : register(t8, space2) : register(s8, space2);
+[[vk::binding(9, 2)]] Sampler2DArray<half4> proceduralPbrNormalRoughnessOcclusionArray : register(t9, space2) : register(s9, space2);
 [[vk::binding(10, 2)]] Sampler2D virtualShadowPhysicalAtlasTexture : register(t10, space2) : register(s10, space2);
-[[vk::binding(11, 2)]] Sampler2D contactShadowBentNormalTexture : register(t11, space2) : register(s11, space2);
-[[vk::binding(12, 2)]] Sampler2D visibilityBitmaskOcclusionTexture : register(t12, space2) : register(s12, space2);
-[[vk::binding(13, 2)]] Sampler2D virtualTerrainAlbedoRoughnessAtlasTexture : register(t13, space2) : register(s13, space2);
-[[vk::binding(14, 2)]] Sampler2D virtualTerrainNormalDetailAtlasTexture : register(t14, space2) : register(s14, space2);
+[[vk::binding(11, 2)]] Sampler2D<half4> contactShadowBentNormalTexture : register(t11, space2) : register(s11, space2);
+[[vk::binding(12, 2)]] Sampler2D<half4> visibilityBitmaskOcclusionTexture : register(t12, space2) : register(s12, space2);
+[[vk::binding(13, 2)]] Sampler2D<half4> virtualTerrainAlbedoRoughnessAtlasTexture : register(t13, space2) : register(s13, space2);
+[[vk::binding(14, 2)]] Sampler2D<half4> virtualTerrainNormalDetailAtlasTexture : register(t14, space2) : register(s14, space2);
 [[vk::binding(15, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t15, space2);
 
 #ifndef DERIVEAN_DEFERRED_CLAY_ONLY
@@ -71,7 +71,7 @@ struct DeferredFullscreenFragmentInput {
 };
 
 struct DeferredSurfaceShadingOutput {
-    float4 color : SV_Target;
+    half4 color : SV_Target;
     float depth : SV_Depth;
 };
 
@@ -126,7 +126,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
     const float3 radialUpUnit = surfacePointMeters / surfaceRadiusMeters;
     const float3 planetCenteredPosition = surfacePointMeters / planetRadiusMeters;
-    const float3 surfaceNormalUnit = unpackOctahedralUnitNormalSnorm16(sample.word0.x);
+    const float3 surfaceNormalUnit = unpackOctahedralNormalSnorm16x2(sample.word0.x);
     const float3 materialCoordinatesMeters =
         reconstructChartCoordinatesFromEyeRelative(surfaceOffsetFromEyeMeters, uniforms.eyeMetersAndRadius);
     const float eyeDistanceMeters = max(length(surfaceOffsetFromEyeMeters), 1.0e-5);
@@ -155,18 +155,18 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     float screenSpaceSkyVisibility = 1.0;
     float3 bentAmbientNormalUnit = surfaceNormalUnit;
     if ((uniforms.regionalGeometry.x & 1u) != 0u) {
-        const float4 packedContactAndBent = contactShadowBentNormalTexture.SampleLevel(screenTextureCoordinate, 0.0);
-        bentAmbientNormalUnit = decodeOctahedralNormalUnorm2(packedContactAndBent.xy);
-        screenSpaceSkyVisibility = saturate(packedContactAndBent.z);
-        screenSpaceContactShadow = saturate(packedContactAndBent.w);
+        const half4 packedContactAndBent = contactShadowBentNormalTexture.SampleLevel(screenTextureCoordinate, 0.0);
+        bentAmbientNormalUnit = float3(decodeOctahedralNormalUnorm8x2Half(packedContactAndBent.xy));
+        screenSpaceSkyVisibility = float(saturate(packedContactAndBent.z));
+        screenSpaceContactShadow = float(saturate(packedContactAndBent.w));
     }
     const bool visibilityBitmaskOcclusionActive = (uniforms.regionalGeometry.x & 2u) != 0u;
     float visibilityBitmaskOcclusion = 1.0;
     float3 visibilityBitmaskMicroBounceRgb = float3(0.0, 0.0, 0.0);
     if (visibilityBitmaskOcclusionActive) {
-        const float4 packedBitmaskSample = visibilityBitmaskOcclusionTexture.SampleLevel(screenTextureCoordinate, 0.0);
-        visibilityBitmaskMicroBounceRgb = max(packedBitmaskSample.rgb, float3(0.0, 0.0, 0.0));
-        visibilityBitmaskOcclusion = saturate(packedBitmaskSample.a);
+        const half4 packedBitmaskSample = visibilityBitmaskOcclusionTexture.SampleLevel(screenTextureCoordinate, 0.0);
+        visibilityBitmaskMicroBounceRgb = float3(sanitizeHalfRadiance3(packedBitmaskSample.rgb));
+        visibilityBitmaskOcclusion = float(saturate(packedBitmaskSample.a));
     }
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
         uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, sparseSdfBandAActive, precomputedConeShadow,
@@ -235,7 +235,9 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float3 emissionRadiance = useDirectEmissionRadiance
         ? directEmissionRadiance
         : resolveSurfaceEmissionRadiance(resolvedEmissionTemperatureKelvin, uniforms.ambientMoltenSkinParameters);
-    float3 surfaceRadiance = reflectedRadiance + emissionRadiance;
+    half3 surfaceRadianceHalf = min(
+        clampLinearRadianceToSafeHalf3(reflectedRadiance) + clampLinearRadianceToSafeHalf3(emissionRadiance),
+        half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance)));
     if (lighting.atmospherePressureScale > 0.0 && eyeDistanceMeters > 1.0e-3) {
         float3 airTransmittance = float3(1.0, 1.0, 1.0);
         float3 airInscatter = float3(0.0, 0.0, 0.0);
@@ -248,10 +250,15 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             lighting.atmospherePressureScale, uniforms.atmosphericOptics, uniforms.surfaceWeatheringAndValleyHazeParameters,
             airTransmittance, airInscatter, eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit,
             uniforms.flashlightConeAndReferenceDistance.w, atmosphereLookupUniforms.normalizedAfterglowAndReserved.w);
-        surfaceRadiance = surfaceRadiance * airTransmittance + airInscatter;
+        const half3 airTransmittanceHalf = half3(saturate(airTransmittance));
+        const half3 airInscatterHalf = clampLinearRadianceToSafeHalf3(airInscatter);
+        surfaceRadianceHalf = min(
+            surfaceRadianceHalf * airTransmittanceHalf + airInscatterHalf,
+            half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
+                  half(maximumSafeHalfFloatRadiance)));
     }
-    output.color =
-        resolveSurfaceDisplayOutput(surfaceRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);
+    output.color = half4(resolveSurfaceDisplayOutput(
+        float3(surfaceRadianceHalf), 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
     return output;
 #else
     if (useDirectEmissionRadiance) {
@@ -267,15 +274,15 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
             uniforms.cascadeAnchorSurfacePointAndReserved.w, uniforms.surfaceWeatheringAndValleyHazeParameters,
             uniforms.flashlightConeAndReferenceDistance.w);
-        output.color =
-            resolveSurfaceDisplayOutput(resolvedRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5);
+        output.color = half4(
+            resolveSurfaceDisplayOutput(resolvedRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
         return output;
     }
-    output.color = finalizeSurfaceFragmentDisplayOutput(
+    output.color = half4(finalizeSurfaceFragmentDisplayOutput(
         volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
         aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, uniforms, reflectedRadiance,
         resolvedEmissionTemperatureKelvin, surfacePointMeters, surfaceOffsetFromEyeMeters, input.clipPosition.xy,
-        planetRadiusMeters, lighting.atmospherePressureScale);
+        planetRadiusMeters, lighting.atmospherePressureScale));
     return output;
 #endif
 }

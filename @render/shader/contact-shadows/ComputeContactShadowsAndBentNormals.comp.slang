@@ -8,7 +8,7 @@
 #ifdef DERIVEAN_DXIL
 ByteAddressBuffer visibilityDepthBuffer : register(t0, space0);
 ByteAddressBuffer resolvedSurfaceBuffer : register(t1, space0);
-WTexture2D<float4> contactShadowBentNormalTexture : register(u0, space1);
+WTexture2D<half4> contactShadowBentNormalTexture : register(u0, space1);
 ConstantBuffer<VisibilityCameraFrameUniforms> cameraFrame : register(b0, space2);
 ConstantBuffer<ContactShadowsUniforms> contactUniforms : register(b1, space2);
 #else
@@ -16,7 +16,7 @@ ConstantBuffer<ContactShadowsUniforms> contactUniforms : register(b1, space2);
 [[vk::binding(1, 2)]] ConstantBuffer<ContactShadowsUniforms> contactUniforms;
 [[vk::binding(0, 0)]] StructuredBuffer<uint> visibilityDepthBuffer;
 [[vk::binding(1, 0)]] StructuredBuffer<ResolvedSurfaceSample> resolvedSurfaceBuffer;
-[[vk::binding(0, 1)]] WTexture2D<float4> contactShadowBentNormalTexture;
+[[vk::binding(0, 1)]] WTexture2D<half4> contactShadowBentNormalTexture;
 #endif
 
 static const uint contactShadowStepCount = 8u;
@@ -142,7 +142,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const uint pixelLinearIndex = pixelCoordinate.y * targetWidthPixels + pixelCoordinate.x;
     const uint depthBits = loadContactVisibilityDepthBits(pixelLinearIndex);
     if (depthBits == 0u) {
-        contactShadowBentNormalTexture.Store(pixelCoordinate, float4(0.5, 0.5, 1.0, 1.0));
+        contactShadowBentNormalTexture.Store(pixelCoordinate, half4(0.5h, 0.5h, 1.0h, 1.0h));
         return;
     }
 
@@ -174,5 +174,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float2 packedBentNormal = encodeOctahedralNormalUnorm2(bentNormalUnit);
     contactShadowBentNormalTexture.Store(
-        pixelCoordinate, float4(packedBentNormal.x, packedBentNormal.y, skyVisibility, contactShadowVisibility));
+        pixelCoordinate, half4(half(packedBentNormal.x), half(packedBentNormal.y), half(skyVisibility),
+                               half(contactShadowVisibility)));
 }

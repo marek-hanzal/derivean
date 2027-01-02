@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world/OctahedralNormalEncoding.slang"
+
 struct DynamicSurfaceVoxelEvaluatedVertex {
     float3 eyeRelativePositionMeters;
     float3 rotatedNormalUnit;
@@ -17,14 +19,16 @@ float3 rotateVectorByUnitQuaternion(float4 quaternion, float3 vectorValue) {
 
 DynamicSurfaceVoxelEvaluatedVertex evaluateDynamicVoxelVertexTransform(
     float4 centerAndDiameterMeters, float4 orientationQuaternion, float4 albedoAndTemperature, float4 seedAndReserved,
-    float4 localPositionAndTextureCoordinateU, float4 localUnitNormalAndTextureCoordinateV
+    float4 localPositionAndPackedOctahedralNormal
 ) {
     DynamicSurfaceVoxelEvaluatedVertex result;
-    result.localObjectPositionMeters = localPositionAndTextureCoordinateU.xyz * centerAndDiameterMeters.w;
+    result.localObjectPositionMeters = localPositionAndPackedOctahedralNormal.xyz * centerAndDiameterMeters.w;
     const float3 rotatedVertexMeters =
         rotateVectorByUnitQuaternion(orientationQuaternion, result.localObjectPositionMeters);
+    const float3 localUnitNormal =
+        unpackOctahedralNormalSnorm16x2(asuint(localPositionAndPackedOctahedralNormal.w));
     result.rotatedNormalUnit =
-        normalize(rotateVectorByUnitQuaternion(orientationQuaternion, localUnitNormalAndTextureCoordinateV.xyz));
+        normalize(rotateVectorByUnitQuaternion(orientationQuaternion, localUnitNormal));
     result.eyeRelativePositionMeters = centerAndDiameterMeters.xyz + rotatedVertexMeters;
     result.matteAlbedo = max(albedoAndTemperature.xyz, float3(0.0, 0.0, 0.0));
     result.temperatureKelvin = albedoAndTemperature.w;

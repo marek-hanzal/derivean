@@ -135,33 +135,36 @@ void applyPorosityDrivenSurfaceWetness(
     if (dryGroundWetness <= 0.05) {
         return;
     }
-    const float clampedPorosity = saturate(porosity);
-    const float clampedOrganic = saturate(organicVelvetFraction);
-    const float microBasinMask = 1.0 - smoothstep(0.18, 0.68, saturate(microHeight));
-    const float incrementalWetness = saturate(dryGroundWetness - bakedMoistureFraction * 0.70);
-    const float3 leknerWetAlbedo =
-        (linearAlbedoRgbInOut * (0.97963 * 0.529)) /
-        max(float3(1.0, 1.0, 1.0) - 0.471 * linearAlbedoRgbInOut, float3(0.25, 0.25, 0.25));
-    const float porousDarkenStrength =
-        saturate(incrementalWetness * (0.24 + 0.76 * clampedPorosity) * (0.78 + 0.22 * microBasinMask)) *
-        (1.0 - 0.42 * clampedOrganic);
-    linearAlbedoRgbInOut = lerp(linearAlbedoRgbInOut, leknerWetAlbedo, porousDarkenStrength);
+    const half clampedPorosity = half(saturate(porosity));
+    const half clampedOrganic = half(saturate(organicVelvetFraction));
+    const half dryGroundWetnessHalf = half(dryGroundWetness);
+    const half microBasinMask = half(1.0 - smoothstep(0.18, 0.68, saturate(microHeight)));
+    const half incrementalWetness = saturate(dryGroundWetnessHalf - half(saturate(bakedMoistureFraction)) * half(0.70h));
+    const half3 albedoHalf = half3(saturate(linearAlbedoRgbInOut));
+    const half3 leknerWetAlbedo =
+        (albedoHalf * half(0.97963 * 0.529)) /
+        max(half3(1.0h, 1.0h, 1.0h) - half(0.471h) * albedoHalf, half3(0.25h, 0.25h, 0.25h));
+    const half porousDarkenStrength =
+        saturate(incrementalWetness * (half(0.24h) + half(0.76h) * clampedPorosity) *
+                 (half(0.78h) + half(0.22h) * microBasinMask)) *
+        (half(1.0h) - half(0.42h) * clampedOrganic);
+    linearAlbedoRgbInOut = float3(lerp(albedoHalf, leknerWetAlbedo, porousDarkenStrength));
 
-    // Physical porosity roughness law: impermeable dense rock (porosity ~0.1) forms a glossy surface sheen when wet
-    // (~0.24..0.34), whereas porous soil/sand (porosity ~0.8) absorbs dampness into pores and stays matte (~0.66..0.78)
-    // until standing liquid water saturates and pools in flat micro-basins.
-    const float dampBlend = smoothstep(0.24, 0.85, dryGroundWetness);
-    const float targetDampMineralRoughness = min(perceptualRoughnessInOut, lerp(0.26, 0.72, clampedPorosity));
-    const float dampMineralRoughness = lerp(perceptualRoughnessInOut, targetDampMineralRoughness, dampBlend);
-    const float dampOrganicRoughness =
-        lerp(perceptualRoughnessInOut, max(perceptualRoughnessInOut * 0.90, 0.78), dampBlend);
-    const float dampCrestRoughness = lerp(dampMineralRoughness, dampOrganicRoughness, clampedOrganic);
+    // Physical porosity roughness law in native fp16 wave math.
+    const half roughnessHalf = half(clamp(perceptualRoughnessInOut, 0.08, 0.98));
+    const half dampBlend = half(smoothstep(0.24, 0.85, dryGroundWetness));
+    const half targetDampMineralRoughness = min(roughnessHalf, lerp(half(0.26h), half(0.72h), clampedPorosity));
+    const half dampMineralRoughness = lerp(roughnessHalf, targetDampMineralRoughness, dampBlend);
+    const half dampOrganicRoughness = lerp(roughnessHalf, max(roughnessHalf * half(0.90h), half(0.78h)), dampBlend);
+    const half dampCrestRoughness = lerp(dampMineralRoughness, dampOrganicRoughness, clampedOrganic);
 
-    const float localBasinWetness = saturate(dryGroundWetness + 0.22 * microBasinMask - 0.16);
-    const float poolingFilm = smoothstep(0.56, 0.92, localBasinWetness) *
-                              (1.0 - smoothstep(0.16, 0.40, slopeGradient)) * (1.0 - 0.90 * clampedOrganic);
-    perceptualRoughnessInOut = clamp(min(dampCrestRoughness, lerp(dampCrestRoughness, 0.14, poolingFilm)), 0.10, 0.97);
-    const float rockSheetFilm = smoothstep(0.46, 0.90, dryGroundWetness) * lerp(0.52, 0.08, clampedPorosity);
-    effectiveFilmWetnessOut = lerp(rockSheetFilm, 1.0, poolingFilm) * (1.0 - 0.85 * clampedOrganic);
-    wetNormalFlatteningOut = 1.0 - 0.52 * poolingFilm;
+    const half localBasinWetness = saturate(dryGroundWetnessHalf + half(0.22h) * microBasinMask - half(0.16h));
+    const half poolingFilm = half(smoothstep(0.56, 0.92, float(localBasinWetness))) *
+                             half(1.0 - smoothstep(0.16, 0.40, slopeGradient)) * (half(1.0h) - half(0.90h) * clampedOrganic);
+    perceptualRoughnessInOut =
+        float(clamp(min(dampCrestRoughness, lerp(dampCrestRoughness, half(0.14h), poolingFilm)), half(0.10h), half(0.97h)));
+    const half rockSheetFilm =
+        half(smoothstep(0.46, 0.90, dryGroundWetness)) * lerp(half(0.52h), half(0.08h), clampedPorosity);
+    effectiveFilmWetnessOut = float(lerp(rockSheetFilm, half(1.0h), poolingFilm) * (half(1.0h) - half(0.85h) * clampedOrganic));
+    wetNormalFlatteningOut = float(half(1.0h) - half(0.52h) * poolingFilm);
 }

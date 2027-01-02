@@ -83,10 +83,9 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         const float3 chartNormalUnit = normalize(float3(-slopeEast, 1.0, -slopeSouth));
         const float resolvedSlope = max(sharedSlopes[vertexSlot], length(float2(slopeEast, slopeSouth)));
 
-        GpuTerrainMeshletVertex vertex;
-        vertex.chartPositionAndSkirt = float4(eastMeters, centerElevation, southMeters, 0.0);
-        vertex.chartNormalAndSlope = float4(chartNormalUnit, resolvedSlope);
-        vertex.morphDeltaAndRingRange = float4(0.0, 0.0, 1.0, patchLevel);
+        const GpuTerrainMeshletVertex vertex = packGpuTerrainMeshletVertex(
+            float4(eastMeters, centerElevation, southMeters, 0.0), chartNormalUnit, resolvedSlope, 0.0, 0.0, 1.0,
+            uint(max(patchLevel, 0.0)));
         patchVertices[baseVertexOffset + vertexSlot] = vertex;
     }
     AllMemoryBarrierWithGroupSync();

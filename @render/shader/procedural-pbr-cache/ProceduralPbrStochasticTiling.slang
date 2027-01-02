@@ -8,11 +8,11 @@
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
 
 struct StochasticProceduralPbrTapSample {
-    float3 linearAlbedo;
-    float microHeight;
-    float perceptualRoughness;
-    float cavityAmbientOcclusion;
-    float2 tangentSlope;
+    half3 linearAlbedo;
+    half microHeight;
+    half perceptualRoughness;
+    half cavityAmbientOcclusion;
+    half2 tangentSlope;
 };
 
 float2 hashStochasticTriangleVertexOffset(int2 triangleVertex, uint layerSalt, float verticalOffsetScale) {
@@ -30,32 +30,32 @@ float2 hashStochasticTriangleVertexOffset(int2 triangleVertex, uint layerSalt, f
     return float2(offsetU, offsetV);
 }
 
-// Fast single-tap analytical SampleGrad lookup used for subtle low-weight background tiers.
+// Fast single-tap analytical SampleGrad lookup using native half4 texture fetches (halves VGPR register footprint).
 StochasticProceduralPbrTapSample sampleDirectProceduralPbrLayer(
-    Sampler2DArray albedoHeightArray, Sampler2DArray normalRoughnessOcclusionArray, float cacheLayerIndex,
+    Sampler2DArray<half4> albedoHeightArray, Sampler2DArray<half4> normalRoughnessOcclusionArray, float cacheLayerIndex,
     float2 textureCoordinates, float2 gradientX, float2 gradientY
 ) {
-    const float4 albedoHeight =
+    const half4 albedoHeight =
         albedoHeightArray.SampleGrad(float3(textureCoordinates, cacheLayerIndex), gradientX, gradientY);
-    const float4 normalRoughnessOcclusion =
+    const half4 normalRoughnessOcclusion =
         normalRoughnessOcclusionArray.SampleGrad(float3(textureCoordinates, cacheLayerIndex), gradientX, gradientY);
-    const float3 tangentNormal = decodeProceduralPbrTangentNormal(normalRoughnessOcclusion.rg);
+    const half3 tangentNormal = decodeProceduralPbrTangentNormalHalf(normalRoughnessOcclusion.rg);
 
     StochasticProceduralPbrTapSample sample;
     sample.linearAlbedo = albedoHeight.rgb * albedoHeight.rgb;
     sample.microHeight = albedoHeight.a;
     sample.perceptualRoughness = normalRoughnessOcclusion.b;
     sample.cavityAmbientOcclusion = normalRoughnessOcclusion.a;
-    sample.tangentSlope = -(tangentNormal.xy / max(tangentNormal.z, 0.35));
+    sample.tangentSlope = -(tangentNormal.xy / max(tangentNormal.z, half(0.35h)));
     return sample;
 }
 
-// Deliot & Heitz (2019) 3-tap equilateral triangle-lattice stochastic tiling with analytical SampleGrad and
+// Deliot & Heitz (2019) 3-tap equilateral triangle-lattice stochastic tiling with native half4 SampleGrad and
 // variance-preserving contrast normalization around the tile's physical mean (zero grey muddying at blend zones).
 StochasticProceduralPbrTapSample sampleStochasticProceduralPbrLayer(
-    Sampler2DArray albedoHeightArray, Sampler2DArray normalRoughnessOcclusionArray, float cacheLayerIndex,
-    float2 textureCoordinates, float2 gradientX, float2 gradientY, float3 referenceMeanLinearAlbedo,
-    float verticalOffsetScale, float varianceContrastStrength, uint saltOffset
+    Sampler2DArray<half4> albedoHeightArray, Sampler2DArray<half4> normalRoughnessOcclusionArray, float cacheLayerIndex,
+    float2 textureCoordinates, float2 gradientX, float2 gradientY, half3 referenceMeanLinearAlbedo,
+    float verticalOffsetScale, half varianceContrastStrength, uint saltOffset
 ) {
     // Simplex lattice scale ~1.732 keeps discrete cobbles, cracks, and crystals intact inside each triangle while
     // obliterating macroscopic repetition across arbitrary world spans.
@@ -84,67 +84,69 @@ StochasticProceduralPbrTapSample sampleStochasticProceduralPbrLayer(
         rawWeights = float3(fractionSum - 1.0, 1.0 - cellFraction.y, 1.0 - cellFraction.x);
     }
 
-    // Height-aware sharp C1 simplex weighting (Deliot & Heitz 2019): narrows transition seams so discrete rounded
-    // cobbles, polygonal mud cracks, and mineral crystals stay razor-sharp without double-exposed ghosting.
-    const float weightSharpness = lerp(2.6, 5.2, saturate((varianceContrastStrength - 0.72) / 0.26));
+    // Height-aware sharp C1 simplex weighting (Deliot & Heitz 2019).
+    const float weightSharpness = lerp(2.6, 5.2, saturate((float(varianceContrastStrength) - 0.72) / 0.26));
     const float3 baseSharpenedWeights = pow(max(rawWeights, float3(0.0, 0.0, 0.0)), float3(weightSharpness));
-    const float3 initialNormalizedWeights =
-        baseSharpenedWeights / max(baseSharpenedWeights.x + baseSharpenedWeights.y + baseSharpenedWeights.z, 1.0e-5);
+    half3 tapWeights =
+        half3(baseSharpenedWeights / max(baseSharpenedWeights.x + baseSharpenedWeights.y + baseSharpenedWeights.z, 1.0e-5));
     const uint layerSalt = uint(max(cacheLayerIndex, 0.0)) * 977u + saltOffset;
 
-    float3 tapWeights = initialNormalizedWeights;
-    StochasticProceduralPbrTapSample tapOne = { float3(0.0), 0.5, 0.85, 1.0, float2(0.0) };
-    StochasticProceduralPbrTapSample tapTwo = { float3(0.0), 0.5, 0.85, 1.0, float2(0.0) };
-    StochasticProceduralPbrTapSample tapThree = { float3(0.0), 0.5, 0.85, 1.0, float2(0.0) };
-    if (tapWeights.x > 0.065) {
+    StochasticProceduralPbrTapSample tapOne = { half3(0.0h, 0.0h, 0.0h), half(0.5h), half(0.85h), half(1.0h),
+                                                half2(0.0h, 0.0h) };
+    StochasticProceduralPbrTapSample tapTwo = { half3(0.0h, 0.0h, 0.0h), half(0.5h), half(0.85h), half(1.0h),
+                                                half2(0.0h, 0.0h) };
+    StochasticProceduralPbrTapSample tapThree = { half3(0.0h, 0.0h, 0.0h), half(0.5h), half(0.85h), half(1.0h),
+                                                  half2(0.0h, 0.0h) };
+    if (tapWeights.x > half(0.065h)) {
         const float2 tapCoordinates =
             textureCoordinates + hashStochasticTriangleVertexOffset(vertexOne, layerSalt, verticalOffsetScale);
         tapOne = sampleDirectProceduralPbrLayer(
             albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, tapCoordinates, gradientX, gradientY);
-        tapWeights.x *= lerp(0.55, 1.35, tapOne.microHeight);
+        tapWeights.x *= lerp(half(0.55h), half(1.35h), tapOne.microHeight);
     } else {
-        tapWeights.x = 0.0;
+        tapWeights.x = half(0.0h);
     }
-    if (tapWeights.y > 0.065) {
+    if (tapWeights.y > half(0.065h)) {
         const float2 tapCoordinates =
             textureCoordinates + hashStochasticTriangleVertexOffset(vertexTwo, layerSalt, verticalOffsetScale);
         tapTwo = sampleDirectProceduralPbrLayer(
             albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, tapCoordinates, gradientX, gradientY);
-        tapWeights.y *= lerp(0.55, 1.35, tapTwo.microHeight);
+        tapWeights.y *= lerp(half(0.55h), half(1.35h), tapTwo.microHeight);
     } else {
-        tapWeights.y = 0.0;
+        tapWeights.y = half(0.0h);
     }
-    if (tapWeights.z > 0.065) {
+    if (tapWeights.z > half(0.065h)) {
         const float2 tapCoordinates =
             textureCoordinates + hashStochasticTriangleVertexOffset(vertexThree, layerSalt, verticalOffsetScale);
         tapThree = sampleDirectProceduralPbrLayer(
             albedoHeightArray, normalRoughnessOcclusionArray, cacheLayerIndex, tapCoordinates, gradientX, gradientY);
-        tapWeights.z *= lerp(0.55, 1.35, tapThree.microHeight);
+        tapWeights.z *= lerp(half(0.55h), half(1.35h), tapThree.microHeight);
     } else {
-        tapWeights.z = 0.0;
+        tapWeights.z = half(0.0h);
     }
 
-    const float3 normalizedWeights = tapWeights / max(tapWeights.x + tapWeights.y + tapWeights.z, 1.0e-5);
-    float3 blendedLinearAlbedo = float3(0.0, 0.0, 0.0);
-    float blendedHeight = 0.0;
-    float blendedRoughness = 0.0;
-    float blendedOcclusion = 0.0;
-    float2 blendedSlope = float2(0.0, 0.0);
-    if (normalizedWeights.x > 0.0) {
+    const half3 normalizedWeights =
+        tapWeights / max(tapWeights.x + tapWeights.y + tapWeights.z, half(1.0e-3h));
+    half3 blendedLinearAlbedo = half3(0.0h, 0.0h, 0.0h);
+    half blendedHeight = half(0.0h);
+    half blendedRoughness = half(0.0h);
+    half blendedOcclusion = half(0.0h);
+    half2 blendedSlope = half2(0.0h, 0.0h);
+    if (normalizedWeights.x > half(0.0h)) {
         blendedLinearAlbedo += tapOne.linearAlbedo * normalizedWeights.x;
         blendedHeight += tapOne.microHeight * normalizedWeights.x;
         blendedRoughness += tapOne.perceptualRoughness * normalizedWeights.x;
         blendedOcclusion += tapOne.cavityAmbientOcclusion * normalizedWeights.x;
         blendedSlope += tapOne.tangentSlope * normalizedWeights.x;
     }
-    if (normalizedWeights.y > 0.0) {
+    if (normalizedWeights.y > half(0.0h)) {
         blendedLinearAlbedo += tapTwo.linearAlbedo * normalizedWeights.y;
         blendedHeight += tapTwo.microHeight * normalizedWeights.y;
         blendedRoughness += tapTwo.perceptualRoughness * normalizedWeights.y;
         blendedOcclusion += tapTwo.cavityAmbientOcclusion * normalizedWeights.y;
         blendedSlope += tapTwo.tangentSlope * normalizedWeights.y;
     }
-    if (normalizedWeights.z > 0.0) {
+    if (normalizedWeights.z > half(0.0h)) {
         blendedLinearAlbedo += tapThree.linearAlbedo * normalizedWeights.z;
         blendedHeight += tapThree.microHeight * normalizedWeights.z;
         blendedRoughness += tapThree.perceptualRoughness * normalizedWeights.z;
@@ -152,19 +154,18 @@ StochasticProceduralPbrTapSample sampleStochasticProceduralPbrLayer(
         blendedSlope += tapThree.tangentSlope * normalizedWeights.z;
     }
 
-    // Deliot & Heitz (2019) variance-preserving contrast restoration: rescale deviation around the tile mean by
-    // 1 / sqrt(w1^2 + w2^2 + w3^2) so blended regions retain exact crystal/cobble/crack contrast with zero muddying.
-    const float weightNormSquared = dot(normalizedWeights, normalizedWeights);
-    const float varianceScale = clamp(rsqrt(max(weightNormSquared, 0.14)), 1.0, 1.56);
-    const float contrastRestore = lerp(1.0, varianceScale, saturate(varianceContrastStrength));
-    const float3 meanAlbedo = clamp(referenceMeanLinearAlbedo, float3(0.01), float3(0.96));
+    // Deliot & Heitz (2019) variance-preserving contrast restoration in native fp16 wave math.
+    const half weightNormSquared = dot(normalizedWeights, normalizedWeights);
+    const half varianceScale = clamp(rsqrt(max(weightNormSquared, half(0.14h))), half(1.0h), half(1.56h));
+    const half contrastRestore = lerp(half(1.0h), varianceScale, saturate(varianceContrastStrength));
+    const half3 meanAlbedo = clamp(referenceMeanLinearAlbedo, half3(0.01h, 0.01h, 0.01h), half3(0.96h, 0.96h, 0.96h));
 
     StochasticProceduralPbrTapSample result;
     result.linearAlbedo = clamp(meanAlbedo + (blendedLinearAlbedo - meanAlbedo) * contrastRestore,
-                                float3(0.006, 0.006, 0.006), float3(0.97, 0.97, 0.97));
-    result.microHeight = saturate(0.5 + (blendedHeight - 0.5) * contrastRestore);
-    result.perceptualRoughness = clamp(blendedRoughness, 0.08, 0.98);
-    result.cavityAmbientOcclusion = clamp(blendedOcclusion, 0.42, 1.0);
+                                half3(0.006h, 0.006h, 0.006h), half3(0.97h, 0.97h, 0.97h));
+    result.microHeight = saturate(half(0.5h) + (blendedHeight - half(0.5h)) * contrastRestore);
+    result.perceptualRoughness = clamp(blendedRoughness, half(0.08h), half(0.98h));
+    result.cavityAmbientOcclusion = clamp(blendedOcclusion, half(0.42h), half(1.0h));
     result.tangentSlope = blendedSlope * contrastRestore;
     return result;
 }

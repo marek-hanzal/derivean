@@ -1,41 +1,66 @@
 // Shared energy-conserving isotropic GGX/Smith microfacet specular reflectance and Schlick Fresnel approximations
-// for both scalar dielectrics and RGB metallic conductors.
+// for both scalar dielectrics and RGB metallic conductors (native fp16 wave math for Fresnel/lobe weighting, float32
+// for GGX distribution denominator to prevent grazing/mirror highlight banding).
 // References: Fresnel (1823); Schlick (1994); Walter et al. (2007); Burley (2012); Karis (2013) (docs/credits.md).
 #pragma once
 
 #include "world/AtmosphericOpticalUniforms.slang"
 
-float evaluateDielectricSchlickFresnel(float cosineIncidence, float normalReflectance) {
-    const float oneMinusCosine = 1.0 - saturate(cosineIncidence);
-    const float oneMinusSquared = oneMinusCosine * oneMinusCosine;
-    return normalReflectance + (1.0 - normalReflectance) * (oneMinusSquared * oneMinusSquared * oneMinusCosine);
+half evaluateDielectricSchlickFresnelHalf(half cosineIncidence, half normalReflectance) {
+    const half oneMinusCosine = half(1.0h) - saturate(cosineIncidence);
+    const half oneMinusSquared = oneMinusCosine * oneMinusCosine;
+    return normalReflectance +
+           (half(1.0h) - normalReflectance) * (oneMinusSquared * oneMinusSquared * oneMinusCosine);
 }
 
-float3 evaluateConductorAndDielectricSchlickFresnel(float cosineIncidence, float3 normalReflectanceRgb) {
-    const float oneMinusCosine = 1.0 - saturate(cosineIncidence);
-    const float oneMinusSquared = oneMinusCosine * oneMinusCosine;
-    const float schlickPowerFive = oneMinusSquared * oneMinusSquared * oneMinusCosine;
-    return normalReflectanceRgb + (float3(1.0, 1.0, 1.0) - normalReflectanceRgb) * schlickPowerFive;
+half3 evaluateConductorAndDielectricSchlickFresnelHalf(half cosineIncidence, half3 normalReflectanceRgb) {
+    const half oneMinusCosine = half(1.0h) - saturate(cosineIncidence);
+    const half oneMinusSquared = oneMinusCosine * oneMinusCosine;
+    const half schlickPowerFive = oneMinusSquared * oneMinusSquared * oneMinusCosine;
+    return normalReflectanceRgb + (half3(1.0h, 1.0h, 1.0h) - normalReflectanceRgb) * schlickPowerFive;
 }
 
-float evaluateDielectricRoughFresnel(float normalDotView, float surfaceRoughness, float normalReflectance) {
-    const float grazingReflectance = max(1.0 - surfaceRoughness, normalReflectance);
-    const float oneMinusCosine = 1.0 - saturate(normalDotView);
-    const float oneMinusSquared = oneMinusCosine * oneMinusCosine;
+half evaluateDielectricRoughFresnelHalf(half normalDotView, half surfaceRoughness, half normalReflectance) {
+    const half grazingReflectance = max(half(1.0h) - surfaceRoughness, normalReflectance);
+    const half oneMinusCosine = half(1.0h) - saturate(normalDotView);
+    const half oneMinusSquared = oneMinusCosine * oneMinusCosine;
     return normalReflectance +
            (grazingReflectance - normalReflectance) * (oneMinusSquared * oneMinusSquared * oneMinusCosine);
 }
 
-float3 evaluateConductorAndDielectricRoughFresnel(float normalDotView, float surfaceRoughness,
-                                                 float3 normalReflectanceRgb) {
-    const float3 grazingReflectanceRgb = max(float3(1.0 - surfaceRoughness), normalReflectanceRgb);
-    const float oneMinusCosine = 1.0 - saturate(normalDotView);
-    const float oneMinusSquared = oneMinusCosine * oneMinusCosine;
-    const float schlickPowerFive = oneMinusSquared * oneMinusSquared * oneMinusCosine;
+half3 evaluateConductorAndDielectricRoughFresnelHalf(half normalDotView, half surfaceRoughness,
+                                                     half3 normalReflectanceRgb) {
+    const half3 grazingReflectanceRgb =
+        max(half3(half(1.0h) - surfaceRoughness, half(1.0h) - surfaceRoughness, half(1.0h) - surfaceRoughness),
+            normalReflectanceRgb);
+    const half oneMinusCosine = half(1.0h) - saturate(normalDotView);
+    const half oneMinusSquared = oneMinusCosine * oneMinusCosine;
+    const half schlickPowerFive = oneMinusSquared * oneMinusSquared * oneMinusCosine;
     return normalReflectanceRgb + (grazingReflectanceRgb - normalReflectanceRgb) * schlickPowerFive;
 }
 
+float evaluateDielectricSchlickFresnel(float cosineIncidence, float normalReflectance) {
+    return float(evaluateDielectricSchlickFresnelHalf(half(saturate(cosineIncidence)), half(saturate(normalReflectance))));
+}
+
+float3 evaluateConductorAndDielectricSchlickFresnel(float cosineIncidence, float3 normalReflectanceRgb) {
+    return float3(evaluateConductorAndDielectricSchlickFresnelHalf(
+        half(saturate(cosineIncidence)), half3(saturate(normalReflectanceRgb))));
+}
+
+float evaluateDielectricRoughFresnel(float normalDotView, float surfaceRoughness, float normalReflectance) {
+    return float(evaluateDielectricRoughFresnelHalf(
+        half(saturate(normalDotView)), half(saturate(surfaceRoughness)), half(saturate(normalReflectance))));
+}
+
+float3 evaluateConductorAndDielectricRoughFresnel(float normalDotView, float surfaceRoughness,
+                                                 float3 normalReflectanceRgb) {
+    return float3(evaluateConductorAndDielectricRoughFresnelHalf(
+        half(saturate(normalDotView)), half(saturate(surfaceRoughness)), half3(saturate(normalReflectanceRgb))));
+}
+
 // Evaluates isotropic GGX normal distribution * height-correlated Smith visibility * (N.L) without Fresnel.
+// Keeps the GGX distribution denominator in float32 to prevent catastrophic cancellation on glossy low-alpha surfaces.
 float evaluateMicrofacetDistributionVisibilityCosine(float3 surfaceNormalUnit, float3 viewDirectionUnit,
                                                      float3 lightDirectionUnit, float alphaRoughness,
                                                      out float viewDotHalfOut) {
@@ -74,7 +99,8 @@ float evaluateDielectricMicrofacetSpecularFactor(float3 surfaceNormalUnit, float
     if (distributionVisibility <= 0.0) {
         return 0.0;
     }
-    return distributionVisibility * evaluateDielectricSchlickFresnel(viewDotHalf, normalReflectance);
+    return distributionVisibility *
+           float(evaluateDielectricSchlickFresnelHalf(half(viewDotHalf), half(saturate(normalReflectance))));
 }
 
 // Evaluates RGB conductor/dielectric GGX * Smith visibility * RGB Schlick Fresnel * (N.L).
@@ -87,5 +113,7 @@ float3 evaluateConductorAndDielectricMicrofacetSpecularFactor(float3 surfaceNorm
     if (distributionVisibility <= 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
-    return evaluateConductorAndDielectricSchlickFresnel(viewDotHalf, normalReflectanceRgb) * distributionVisibility;
+    return float3(evaluateConductorAndDielectricSchlickFresnelHalf(
+               half(viewDotHalf), half3(saturate(normalReflectanceRgb)))) *
+           distributionVisibility;
 }

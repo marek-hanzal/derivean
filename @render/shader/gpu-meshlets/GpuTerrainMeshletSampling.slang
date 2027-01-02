@@ -167,13 +167,18 @@ GpuTerrainMeshletDescriptor buildTerrainMeshletDescriptor(float3 sphereCenter, f
     descriptorFlags |= stitchSouth ? gpuTerrainDescriptorFlagOuterSouth : 0u;
     descriptorFlags |= (anyMolten != 0u) ? gpuTerrainDescriptorFlagHasMoltenPlate : 0u;
 
+    const float boundedMinimumElevation =
+        clamp(minimumElevation - maximumAbsMorphDelta, -maximumSafeHalfFloatRadiance, maximumSafeHalfFloatRadiance);
+    const float boundedMaximumElevation =
+        clamp(maximumElevation + maximumAbsMorphDelta, -maximumSafeHalfFloatRadiance, maximumSafeHalfFloatRadiance);
+    const uint packedElevationBounds =
+        (f32tof16(boundedMinimumElevation) & 0xFFFFu) | ((f32tof16(boundedMaximumElevation) & 0xFFFFu) << 16u);
+
     GpuTerrainMeshletDescriptor descriptor;
     descriptor.projectedBoundingSphere = float4(sphereCenter, boundingRadiusMeters);
-    descriptor.backfaceNormalCone = float4(coneAxisUnit, coneCutoffSinAngle);
     descriptor.chartOriginEdgeAndRing =
         float4(meshletWestMeters, meshletNorthMeters, meshletEdgeMeters, asfloat(ringIndex));
-    descriptor.elevationBoundsAndFlags = float4(minimumElevation - maximumAbsMorphDelta,
-                                                maximumElevation + maximumAbsMorphDelta, boundingRadiusMeters,
-                                                asfloat(descriptorFlags));
+    descriptor.packedConeElevationAndFlags = uint4(
+        packOctahedralNormalSnorm16x2(coneAxisUnit), asuint(coneCutoffSinAngle), packedElevationBounds, descriptorFlags);
     return descriptor;
 }

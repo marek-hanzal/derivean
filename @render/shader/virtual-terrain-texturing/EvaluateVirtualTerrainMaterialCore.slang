@@ -38,8 +38,8 @@ void buildCanonicalChartNormalTangentBasis(float3 surfaceNormalChartUnit, out fl
 // Evaluates the full data-driven ProceduralPbrTextureCache triplanar Height-Blend + Rest Area modulation +
 // porosity-driven Lekner-Dorf wetness + procedural weathering stack without view/sun dependencies.
 BakedProceduralTerrainMaterialCore evaluateProceduralTerrainMaterialCore(
-    ProceduralPbrCacheUniforms cacheUniforms, Sampler2DArray albedoHeightArray,
-    Sampler2DArray normalRoughnessOcclusionArray, ResolvedTerrainMatterInputs input, uint primaryMatterClass,
+    ProceduralPbrCacheUniforms cacheUniforms, Sampler2DArray<half4> albedoHeightArray,
+    Sampler2DArray<half4> normalRoughnessOcclusionArray, ResolvedTerrainMatterInputs input, uint primaryMatterClass,
     uint secondaryMatterClass, float secondaryMatterBlend, float3 surfaceNormalUnit, float3 radialUpUnit,
     float3 surfaceNormalChartUnit, float grazingAnisotropyScale, float ambientOcclusion, uint4 surfaceGrid,
     float4 weatheringAndHazeParameters
@@ -92,17 +92,25 @@ BakedProceduralTerrainMaterialCore evaluateProceduralTerrainMaterialCore(
         recipeBaseRoughness, snowIceCover, bedrockWeight, resolvedMetallic);
 
     const float rawUpwardCosine = dot(surfaceNormalUnit, radialUpUnit);
-    const float restAreaDetailActivity = evaluateRestAreaDetailActivity(
+    const half restAreaDetailActivityHalf = half(evaluateRestAreaDetailActivity(
         input.materialCoordinatesMeters, surfaceGrid, input.waterContactProximity, saturate(rawUpwardCosine),
-        snowIceCover);
-    const float3 modulatedRelativeAlbedoScale =
-        lerp(float3(1.0, 1.0, 1.0), relativeAlbedoScale, clamp(restAreaDetailActivity, 0.38, 1.15));
-    float3 shadedAlbedo = clamp(baseLinearAlbedoRgb * modulatedRelativeAlbedoScale, float3(0.0015), float3(0.96));
-    const float toksvigAndGrainRoughnessDelta =
-        clamp((bakedRoughness - recipeBaseRoughness) * lerp(0.65, 1.05, saturate(restAreaDetailActivity)), -0.08, 0.35);
-    const float matteDryFloor =
-        (baseInputRoughness >= 0.78 && resolvedMetallic < 0.15) ? max(baseInputRoughness - 0.04, 0.78) : 0.10;
-    float resolvedRoughness = clamp(baseInputRoughness + toksvigAndGrainRoughnessDelta, matteDryFloor, 0.97);
+        snowIceCover));
+    const float restAreaDetailActivity = float(restAreaDetailActivityHalf);
+    const half3 modulatedRelativeAlbedoScale = lerp(
+        half3(1.0h, 1.0h, 1.0h), half3(clamp(relativeAlbedoScale, float3(0.25), float3(2.0))),
+        clamp(restAreaDetailActivityHalf, half(0.38h), half(1.15h)));
+    float3 shadedAlbedo = float3(clamp(
+        half3(saturate(baseLinearAlbedoRgb)) * modulatedRelativeAlbedoScale,
+        half3(0.0015h, 0.0015h, 0.0015h), half3(0.96h, 0.96h, 0.96h)));
+    const half toksvigAndGrainRoughnessDelta = clamp(
+        half(bakedRoughness - recipeBaseRoughness) * lerp(half(0.65h), half(1.05h), saturate(restAreaDetailActivityHalf)),
+        half(-0.08h), half(0.35h));
+    const half baseInputRoughnessHalf = half(clamp(baseInputRoughness, 0.08, 0.98));
+    const half matteDryFloor =
+        (baseInputRoughnessHalf >= half(0.78h) && resolvedMetallic < 0.15)
+            ? max(baseInputRoughnessHalf - half(0.04h), half(0.78h))
+            : half(0.10h);
+    float resolvedRoughness = float(clamp(baseInputRoughnessHalf + toksvigAndGrainRoughnessDelta, matteDryFloor, half(0.97h)));
 
     const float slopeGradient = rawUpwardCosine <= 0.05
         ? 10.0

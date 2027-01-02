@@ -13,8 +13,8 @@
 #include "visibility-buffer/ApplyLiveMesoSurfaceMasks.slang"
 
 #ifdef DERIVEAN_DXIL
-Sampler2DArray proceduralPbrAlbedoHeightArray : register(t0, space0) : register(s0, space0);
-Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t1, space0) : register(s1, space0);
+Sampler2DArray<half4> proceduralPbrAlbedoHeightArray : register(t0, space0) : register(s0, space0);
+Sampler2DArray<half4> proceduralPbrNormalRoughnessOcclusionArray : register(t1, space0) : register(s1, space0);
 Sampler2DArray mesoElevationDeltaArray : register(t2, space0) : register(s2, space0);
 Sampler2DArray mesoPrimaryMasksArray : register(t3, space0) : register(s3, space0);
 Sampler2DArray mesoSecondaryMasksArray : register(t4, space0) : register(s4, space0);
@@ -34,8 +34,8 @@ ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms : register
 [[vk::binding(1, 2)]] ConstantBuffer<SparseSdfGridUniforms> gridUniforms;
 [[vk::binding(2, 2)]] ConstantBuffer<MesoTilePoolUniforms> mesoTilePoolUniforms;
 [[vk::binding(3, 2)]] ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
-[[vk::binding(0, 0)]] Sampler2DArray proceduralPbrAlbedoHeightArray;
-[[vk::binding(1, 0)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray;
+[[vk::binding(0, 0)]] Sampler2DArray<half4> proceduralPbrAlbedoHeightArray;
+[[vk::binding(1, 0)]] Sampler2DArray<half4> proceduralPbrNormalRoughnessOcclusionArray;
 [[vk::binding(2, 0)]] Sampler2DArray mesoElevationDeltaArray;
 [[vk::binding(3, 0)]] Sampler2DArray mesoPrimaryMasksArray;
 [[vk::binding(4, 0)]] Sampler2DArray mesoSecondaryMasksArray;

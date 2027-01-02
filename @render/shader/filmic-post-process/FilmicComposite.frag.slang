@@ -6,17 +6,17 @@
 // Interleaved Gradient Noise sub-bit sRGB dithering (see docs/credits.md).
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<FilmicCompositeUniforms> uniforms : register(b0, space3);
-Sampler2D hdrSceneTexture : register(t0, space2) : register(s0, space2);
-Sampler2D bloomMipZeroTexture : register(t1, space2) : register(s1, space2);
-Sampler2D veilingGlareMipTexture : register(t2, space2) : register(s2, space2);
-Sampler3D agxDisplayLookupTexture : register(t3, space2) : register(s3, space2);
+Sampler2D<half4> hdrSceneTexture : register(t0, space2) : register(s0, space2);
+Sampler2D<half4> bloomMipZeroTexture : register(t1, space2) : register(s1, space2);
+Sampler2D<half4> veilingGlareMipTexture : register(t2, space2) : register(s2, space2);
+Sampler3D<half4> agxDisplayLookupTexture : register(t3, space2) : register(s3, space2);
 ByteAddressBuffer eyeAdaptationStateBuffer : register(t4, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<FilmicCompositeUniforms> uniforms;
-[[vk::binding(0, 2)]] Sampler2D hdrSceneTexture : register(t0, space2) : register(s0, space2);
-[[vk::binding(1, 2)]] Sampler2D bloomMipZeroTexture : register(t1, space2) : register(s1, space2);
-[[vk::binding(2, 2)]] Sampler2D veilingGlareMipTexture : register(t2, space2) : register(s2, space2);
-[[vk::binding(3, 2)]] Sampler3D agxDisplayLookupTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(0, 2)]] Sampler2D<half4> hdrSceneTexture : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2D<half4> bloomMipZeroTexture : register(t1, space2) : register(s1, space2);
+[[vk::binding(2, 2)]] Sampler2D<half4> veilingGlareMipTexture : register(t2, space2) : register(s2, space2);
+[[vk::binding(3, 2)]] Sampler3D<half4> agxDisplayLookupTexture : register(t3, space2) : register(s3, space2);
 [[vk::binding(4, 2)]] StructuredBuffer<EyeAdaptationStateRecord> eyeAdaptationStateBuffer;
 #endif
 
@@ -36,42 +36,45 @@ float resolveCompositeExposureScale() {
 }
 
 [shader("fragment")]
-float4 fragmentMain(FullscreenTriangleVertexOutput input) : SV_Target {
+half4 fragmentMain(FullscreenTriangleVertexOutput input) : SV_Target {
     const float2 coordinate = clamp(input.textureCoordinate, uniforms.activeViewportCoordinateBounds.xy,
                                     uniforms.activeViewportCoordinateBounds.zw);
     const float exposureScale = resolveCompositeExposureScale();
-    const float3 rawSceneRadiance = sanitizeFilmicRadiance(hdrSceneTexture.SampleLevel(coordinate, 0.0).rgb,
-                                                           filmicMaximumSafeHalfFloatRadiance);
-    const float3 exposedSceneRadiance =
-        sanitizeFilmicRadiance(rawSceneRadiance * exposureScale, filmicMaximumSafeHalfFloatRadiance);
+    const half maximumSafeHalf = half(filmicMaximumSafeHalfFloatRadiance);
+    const half3 rawSceneRadianceHalf =
+        sanitizeHalfRadiance3(hdrSceneTexture.SampleLevel(coordinate, 0.0).rgb, maximumSafeHalf);
+    const half3 exposedSceneRadianceHalf =
+        sanitizeFilmicRadianceHalf(float3(rawSceneRadianceHalf) * exposureScale, filmicMaximumSafeHalfFloatRadiance);
 
-    const float bloomPyramidGain = max(uniforms.bloomAndGlareParameters.w, 1.0);
-    const float veilingGlareGain = max(uniforms.normalizationAndFlags.x, 1.0);
-    const float3 normalizedBloomRadiance =
-        sanitizeFilmicRadiance(bloomMipZeroTexture.SampleLevel(coordinate, 0.0).rgb,
-                               filmicMaximumSafeHalfFloatRadiance) /
-        bloomPyramidGain;
-    const float3 normalizedVeilingGlareRadiance =
-        sanitizeFilmicRadiance(veilingGlareMipTexture.SampleLevel(coordinate, 0.0).rgb,
-                               filmicMaximumSafeHalfFloatRadiance) /
-        veilingGlareGain;
+    const half inverseBloomPyramidGain = half(1.0 / max(uniforms.bloomAndGlareParameters.w, 1.0));
+    const half inverseVeilingGlareGain = half(1.0 / max(uniforms.normalizationAndFlags.x, 1.0));
+    const half3 normalizedBloomRadianceHalf =
+        sanitizeHalfRadiance3(bloomMipZeroTexture.SampleLevel(coordinate, 0.0).rgb, maximumSafeHalf) *
+        inverseBloomPyramidGain;
+    const half3 normalizedVeilingGlareRadianceHalf =
+        sanitizeHalfRadiance3(veilingGlareMipTexture.SampleLevel(coordinate, 0.0).rgb, maximumSafeHalf) *
+        inverseVeilingGlareGain;
 
-    // Energy-conserving optical scatter redistribution strictly on super-threshold HDR excess:
-    // preserves exact 0.0 perturbation on matte terrain below threshold while conserving integral radiance.
-    const float bloomIntensity = clamp(uniforms.bloomAndGlareParameters.x, 0.0, 0.75);
-    const float veilingGlareIntensity = clamp(uniforms.bloomAndGlareParameters.y, 0.0, 0.25);
-    const float totalScatterFraction = min(bloomIntensity + veilingGlareIntensity, 0.90);
-    const float3 localSuperThresholdExcess =
-        applyPhysicalBloomSoftKnee(exposedSceneRadiance, uniforms.thresholdAndKnee);
-    const float3 combinedLinearRadiance =
-        max(exposedSceneRadiance - localSuperThresholdExcess * totalScatterFraction, float3(0.0, 0.0, 0.0)) +
-        normalizedBloomRadiance * bloomIntensity + normalizedVeilingGlareRadiance * veilingGlareIntensity;
+    // Energy-conserving optical scatter redistribution in native fp16 wave math strictly on super-threshold HDR excess.
+    const half bloomIntensity = half(clamp(uniforms.bloomAndGlareParameters.x, 0.0, 0.75));
+    const half veilingGlareIntensity = half(clamp(uniforms.bloomAndGlareParameters.y, 0.0, 0.25));
+    const half totalScatterFraction = min(bloomIntensity + veilingGlareIntensity, half(0.90h));
+    const half3 localSuperThresholdExcessHalf =
+        applyPhysicalBloomSoftKneeHalf(exposedSceneRadianceHalf, uniforms.thresholdAndKnee);
+    const half3 attenuatedSceneHalf =
+        max(exposedSceneRadianceHalf - localSuperThresholdExcessHalf * totalScatterFraction, half3(0.0h, 0.0h, 0.0h));
+    const half3 combinedLinearRadianceHalf = min(
+        attenuatedSceneHalf + normalizedBloomRadianceHalf * bloomIntensity +
+            normalizedVeilingGlareRadianceHalf * veilingGlareIntensity,
+        half3(maximumSafeHalf, maximumSafeHalf, maximumSafeHalf));
 
     const float lookupDimension = max(uniforms.normalizationAndFlags.y, 2.0);
-    const float3 normalizedLogInsetCoordinate = evaluateAgxLogInsetCoordinate(combinedLinearRadiance);
+    const float3 normalizedLogInsetCoordinate = evaluateAgxLogInsetCoordinate(float3(combinedLinearRadianceHalf));
     const float3 lookupSampleCoordinate =
         normalizedLogInsetCoordinate * ((lookupDimension - 1.0) / lookupDimension) + (0.5 / lookupDimension);
-    const float3 encodedSrgb = saturate(agxDisplayLookupTexture.SampleLevel(lookupSampleCoordinate, 0.0).rgb);
-    const float centeredDitherOffset = (evaluateInterleavedGradientNoise(input.clipPosition.xy) - 0.5) / 255.0;
-    return float4(saturate(encodedSrgb + float3(centeredDitherOffset, centeredDitherOffset, centeredDitherOffset)), 1.0);
+    const half3 encodedSrgbHalf = saturate(agxDisplayLookupTexture.SampleLevel(lookupSampleCoordinate, 0.0).rgb);
+    const half centeredDitherOffset = half((evaluateInterleavedGradientNoise(input.clipPosition.xy) - 0.5) / 255.0);
+    const half3 ditheredSrgbHalf =
+        saturate(encodedSrgbHalf + half3(centeredDitherOffset, centeredDitherOffset, centeredDitherOffset));
+    return half4(ditheredSrgbHalf, half(1.0h));
 }

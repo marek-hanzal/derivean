@@ -47,50 +47,55 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
     float analyticalScaledCurvature, float horizontalFootprintMeters, float verticalFootprintMeters,
     float4 weatheringAndHazeParameters
 ) {
-    const float nonMoltenMask = 1.0 - saturate(moltenPlateWeight);
-    const float exposedRockMask = nonMoltenMask * (1.0 - saturate(snowIceCover));
-    const float upwardCosine = saturate(dot(surfaceNormalUnit, radialUpUnit));
+    const half nonMoltenMask = half(1.0h) - half(saturate(moltenPlateWeight));
+    const half exposedRockMask = nonMoltenMask * (half(1.0h) - half(saturate(snowIceCover)));
+    const half upwardCosine = half(saturate(dot(surfaceNormalUnit, radialUpUnit)));
 
-    float3 resolvedAlbedoRgb = baseAlbedoRgb;
-    float resolvedRoughness = baseRoughness;
-    float resolvedFilmWetness = baseEffectiveFilmWetness;
-    float resolvedWetNormalFlattening = baseWetNormalFlattening;
-    float edgeBevelNormalSoftening = 1.0;
+    half3 resolvedAlbedoRgb = half3(saturate(baseAlbedoRgb));
+    half resolvedRoughness = half(clamp(baseRoughness, 0.08, 0.98));
+    half resolvedFilmWetness = half(saturate(baseEffectiveFilmWetness));
+    half resolvedWetNormalFlattening = half(clamp(baseWetNormalFlattening, 0.25, 1.0));
+    half edgeBevelNormalSoftening = half(1.0h);
     float3 macroChartHeightGradient = float3(0.0, 0.0, 0.0);
 
     // 1. Curvature-driven weathered micro-bevel on convex edges & subtle mineral accumulation in concave corners.
-    const float clampedCurvature = clamp(analyticalScaledCurvature, -1.0, 1.0);
-    const float organicSuppression = 1.0 - 0.72 * saturate(organicVelvetFraction);
-    if (exposedRockMask > 1.0e-3 && abs(clampedCurvature) > 0.04) {
-        const float convexEdgeMask =
-            smoothstep(0.08, 0.72, clampedCurvature) * exposedRockMask * (0.28 + 0.72 * bedrockWeight) *
-            organicSuppression;
-        if (convexEdgeMask > 1.0e-3) {
-            const float3 abrasionLift = lerp(float3(1.0, 1.0, 1.0), float3(1.13, 1.11, 1.08), convexEdgeMask);
+    const half clampedCurvature = half(clamp(analyticalScaledCurvature, -1.0, 1.0));
+    const half organicVelvetHalf = half(saturate(organicVelvetFraction));
+    const half bedrockWeightHalf = half(saturate(bedrockWeight));
+    const half existingWetnessHalf = half(saturate(existingWetness));
+    const half organicSuppression = half(1.0h) - half(0.72h) * organicVelvetHalf;
+    if (exposedRockMask > half(1.0e-3h) && abs(clampedCurvature) > half(0.04h)) {
+        const half convexEdgeMask =
+            smoothstep(half(0.08h), half(0.72h), clampedCurvature) * exposedRockMask *
+            (half(0.28h) + half(0.72h) * bedrockWeightHalf) * organicSuppression;
+        if (convexEdgeMask > half(1.0e-3h)) {
+            const half3 abrasionLift = lerp(half3(1.0h, 1.0h, 1.0h), half3(1.13h, 1.11h, 1.08h), convexEdgeMask);
             resolvedAlbedoRgb *= abrasionLift;
-            const float bevelRoughnessFloor = resolvedRoughness >= 0.78 ? 0.78 : 0.30;
-            resolvedRoughness =
-                lerp(resolvedRoughness, max(resolvedRoughness - 0.025, bevelRoughnessFloor), convexEdgeMask * 0.50);
-            edgeBevelNormalSoftening = lerp(1.0, 0.76, convexEdgeMask);
+            const half bevelRoughnessFloor = resolvedRoughness >= half(0.78h) ? half(0.78h) : half(0.30h);
+            resolvedRoughness = lerp(
+                resolvedRoughness, max(resolvedRoughness - half(0.025h), bevelRoughnessFloor),
+                convexEdgeMask * half(0.50h));
+            edgeBevelNormalSoftening = lerp(half(1.0h), half(0.76h), convexEdgeMask);
         }
 
-        const float concaveCornerMask =
-            smoothstep(0.08, 0.75, -clampedCurvature) * exposedRockMask * (0.45 + 0.55 * (1.0 - cavityAmbientOcclusion));
-        if (concaveCornerMask > 1.0e-3) {
-            const float3 accumulationTint = lerp(float3(1.0, 1.0, 1.0), float3(0.84, 0.83, 0.81), concaveCornerMask);
+        const half concaveCornerMask =
+            smoothstep(half(0.08h), half(0.75h), -clampedCurvature) * exposedRockMask *
+            (half(0.45h) + half(0.55h) * (half(1.0h) - half(saturate(cavityAmbientOcclusion))));
+        if (concaveCornerMask > half(1.0e-3h)) {
+            const half3 accumulationTint = lerp(half3(1.0h, 1.0h, 1.0h), half3(0.84h, 0.83h, 0.81h), concaveCornerMask);
             resolvedAlbedoRgb *= accumulationTint;
-            resolvedRoughness = lerp(resolvedRoughness, min(resolvedRoughness + 0.035, 0.96),
-                                     concaveCornerMask * (1.0 - saturate(existingWetness)));
+            resolvedRoughness = lerp(resolvedRoughness, min(resolvedRoughness + half(0.035h), half(0.96h)),
+                                     concaveCornerMask * (half(1.0h) - existingWetnessHalf));
         }
     }
 
     // 2. Subtle gravity-aligned anisotropic water-drainage micro-streaks on steep weathered bedrock faces.
-    const float steepWallMask = 1.0 - smoothstep(0.32, 0.76, upwardCosine);
+    const half steepWallMask = half(1.0h) - smoothstep(half(0.32h), half(0.76h), upwardCosine);
     const float wallFootprintMeters = max(min(horizontalFootprintMeters, verticalFootprintMeters), 1.0e-3);
-    const float drainageNyquistWeight = evaluateNyquistAttenuationWeight(1.15, wallFootprintMeters);
-    const float drainageEligibility =
-        steepWallMask * exposedRockMask * bedrockWeight * organicSuppression * drainageNyquistWeight;
-    if (drainageEligibility > 0.02) {
+    const half drainageNyquistWeight = half(evaluateNyquistAttenuationWeight(1.15, wallFootprintMeters));
+    const half drainageEligibility =
+        steepWallMask * exposedRockMask * bedrockWeightHalf * organicSuppression * drainageNyquistWeight;
+    if (drainageEligibility > half(0.02h)) {
         const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
         const float3 stretchedCoordinates =
             float3(materialCoordinatesMeters.x * 1.65, materialCoordinatesMeters.y * 0.34,
@@ -102,23 +107,27 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
                                  uint3(0x40000000u, 0u, 0x40000000u);
         const float4 streakNoise = evaluateRebaseInvariantOctaveThreeDimensional(
             streakCell, streakFraction, 1u, 3u, uint3(887u, 1511u, 2129u));
-        const float climaticMoisture = saturate(weatheringAndHazeParameters.x);
-        const float drainageActivity =
-            drainageEligibility * (0.35 + 0.40 * climaticMoisture + 0.25 * saturate(waterContactProximity));
-        const float streakChannel = smoothstep(0.08, 0.72, streakNoise.x) * drainageActivity;
-        resolvedAlbedoRgb *= lerp(float3(1.0, 1.0, 1.0), float3(0.93, 0.94, 0.96), streakChannel);
-        const float streakRoughnessFloor = existingWetness > 0.28 ? 0.28 : (resolvedRoughness >= 0.78 ? 0.78 : 0.32);
-        resolvedRoughness =
-            lerp(resolvedRoughness, max(resolvedRoughness - 0.035, streakRoughnessFloor), streakChannel * 0.65);
+        const half climaticMoisture = half(saturate(weatheringAndHazeParameters.x));
+        const half drainageActivity = drainageEligibility *
+            (half(0.35h) + half(0.40h) * climaticMoisture + half(0.25h) * half(saturate(waterContactProximity)));
+        const half streakChannel = smoothstep(half(0.08h), half(0.72h), half(streakNoise.x)) * drainageActivity;
+        resolvedAlbedoRgb *= lerp(half3(1.0h, 1.0h, 1.0h), half3(0.93h, 0.94h, 0.96h), streakChannel);
+        const half streakRoughnessFloor =
+            existingWetnessHalf > half(0.28h)
+                ? half(0.28h)
+                : (resolvedRoughness >= half(0.78h) ? half(0.78h) : half(0.32h));
+        resolvedRoughness = lerp(
+            resolvedRoughness, max(resolvedRoughness - half(0.035h), streakRoughnessFloor),
+            streakChannel * half(0.65h));
     }
 
     // 2b. Rebase-invariant Nyquist-gated macro landscape tonal, roughness, & subtle micro-topography breakup
     // (16 m, 32 m, and 128 m physical wavelengths at 4 cells/m, locked dynamically to surfaceGrid.z) activating smoothly
     // at mid-to-far footprints (> ~35 m) across Band A/B/C so distant valleys show organic breakup without flat quads.
     const float macroFootprintMeters = wallFootprintMeters;
-    const float macroRangeActivation =
-        smoothstep(lerp(0.075, 0.014, saturate(organicVelvetFraction)),
-                   lerp(0.20, 0.085, saturate(organicVelvetFraction)), macroFootprintMeters) *
+    const half macroRangeActivation = half(
+        smoothstep(lerp(0.075, 0.014, float(organicVelvetHalf)),
+                   lerp(0.20, 0.085, float(organicVelvetHalf)), macroFootprintMeters)) *
         exposedRockMask;
     const float cellsPerMeter = float(max(surfaceGrid.z, 1u));
     const float fineLandscapeWavelengthMeters = float(1u << 6u) / cellsPerMeter;
@@ -130,7 +139,7 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
         evaluateNyquistAttenuationWeight(mesoLandscapeWavelengthMeters, macroFootprintMeters);
     const float broadLandscapeNyquist =
         evaluateNyquistAttenuationWeight(broadLandscapeWavelengthMeters, macroFootprintMeters);
-    if (macroRangeActivation > 1.0e-3 &&
+    if (macroRangeActivation > half(1.0e-3h) &&
         (fineLandscapeNyquist > 1.0e-3 || mesoLandscapeNyquist > 1.0e-3 || broadLandscapeNyquist > 1.0e-3)) {
         const float3 voxelCoordinates = materialCoordinatesMeters * cellsPerMeter;
         const float3 voxelFloor = floor(voxelCoordinates);
@@ -162,60 +171,68 @@ SurfaceProceduralWeatheringResult applyProceduralSurfaceWeathering(
             warmthWave -= broadField.x * (0.45 * broadLandscapeNyquist);
             slopeGradientAccumulation += broadField.yzw * (4.80 * broadLandscapeNyquist);
         }
-        const float surficialPatchMask = (1.0 - bedrockWeight) * (1.0 - saturate(snowIceCover));
-        const float organicAndSoilWeight = saturate(surficialPatchMask * (0.55 + 0.45 * saturate(organicVelvetFraction)));
-        const float upwardSlopeEligibility = smoothstep(0.25, 0.72, upwardCosine);
-        const float luminanceAmplitude =
-            lerp(0.04, 0.16, organicAndSoilWeight) * (0.30 + 0.70 * upwardSlopeEligibility) *
-            (1.0 - 0.55 * saturate(snowIceCover)) * macroRangeActivation;
-        const float luminanceScale = clamp(1.0 + combinedWave * luminanceAmplitude, 0.80, 1.20);
-        const float3 dryWarmTint =
-            lerp(float3(0.93, 0.99, 1.05), float3(1.10, 1.03, 0.89), saturate(0.5 + 0.5 * warmthWave));
-        const float tintStrength =
-            organicAndSoilWeight * (0.62 + 0.32 * saturate(weatheringAndHazeParameters.y)) * macroRangeActivation;
-        resolvedAlbedoRgb *= luminanceScale * lerp(float3(1.0, 1.0, 1.0), dryWarmTint, tintStrength);
-        const float dryRoughnessModulation =
-            combinedWave * (0.055 * exposedRockMask * (1.0 - saturate(resolvedFilmWetness)) * macroRangeActivation);
-        const float macroRoughnessFloor = resolvedRoughness >= 0.78 ? 0.78 : 0.10;
-        resolvedRoughness = clamp(resolvedRoughness - dryRoughnessModulation, macroRoughnessFloor, 0.97);
+        const half snowIceCoverHalf = half(saturate(snowIceCover));
+        const half surficialPatchMask = (half(1.0h) - bedrockWeightHalf) * (half(1.0h) - snowIceCoverHalf);
+        const half organicAndSoilWeight = saturate(surficialPatchMask * (half(0.55h) + half(0.45h) * organicVelvetHalf));
+        const half upwardSlopeEligibility = smoothstep(half(0.25h), half(0.72h), upwardCosine);
+        const half luminanceAmplitude =
+            lerp(half(0.04h), half(0.16h), organicAndSoilWeight) * (half(0.30h) + half(0.70h) * upwardSlopeEligibility) *
+            (half(1.0h) - half(0.55h) * snowIceCoverHalf) * macroRangeActivation;
+        const half combinedWaveHalf = half(clamp(combinedWave, -4.0, 4.0));
+        const half luminanceScale = clamp(half(1.0h) + combinedWaveHalf * luminanceAmplitude, half(0.80h), half(1.20h));
+        const half3 dryWarmTint = lerp(
+            half3(0.93h, 0.99h, 1.05h), half3(1.10h, 1.03h, 0.89h),
+            saturate(half(0.5h) + half(0.5h) * half(clamp(warmthWave, -4.0, 4.0))));
+        const half tintStrength = organicAndSoilWeight *
+            (half(0.62h) + half(0.32h) * half(saturate(weatheringAndHazeParameters.y))) * macroRangeActivation;
+        resolvedAlbedoRgb *= luminanceScale * lerp(half3(1.0h, 1.0h, 1.0h), dryWarmTint, tintStrength);
+        const half dryRoughnessModulation = combinedWaveHalf *
+            (half(0.055h) * exposedRockMask * (half(1.0h) - saturate(resolvedFilmWetness)) * macroRangeActivation);
+        const half macroRoughnessFloor = resolvedRoughness >= half(0.78h) ? half(0.78h) : half(0.10h);
+        resolvedRoughness = clamp(resolvedRoughness - dryRoughnessModulation, macroRoughnessFloor, half(0.97h));
         const float normalUndulationGain =
-            lerp(0.12, 0.65, organicAndSoilWeight) * upwardSlopeEligibility * macroRangeActivation *
-            resolvedWetNormalFlattening;
+            float(lerp(half(0.12h), half(0.65h), organicAndSoilWeight) * upwardSlopeEligibility * macroRangeActivation *
+                  resolvedWetNormalFlattening);
         macroChartHeightGradient = slopeGradientAccumulation * normalUndulationGain;
     }
 
     // 3. Physically based capillary wet contact band (~0.4..1.8 m above local liquid water) via Lekner & Dorf (1988).
-    const float clampedProximity = saturate(waterContactProximity);
-    if (clampedProximity > 0.02 && surfaceTemperatureKelvin >= 272.5 && exposedRockMask > 1.0e-3) {
-        const float heightAboveWaterMeters = (1.0 - clampedProximity) * 6.0;
-        const float capillaryRiseMeters = lerp(1.24, 1.85, upwardCosine) + combinedMicroHeight * 0.26;
-        const float capillaryBandWeight =
-            (1.0 - smoothstep(0.18, max(capillaryRiseMeters, 0.48), heightAboveWaterMeters)) *
-            smoothstep(0.02, 0.10, clampedProximity) * exposedRockMask;
-        if (capillaryBandWeight > 1.0e-3) {
+    const half clampedProximity = half(saturate(waterContactProximity));
+    if (clampedProximity > half(0.02h) && surfaceTemperatureKelvin >= 272.5 && exposedRockMask > half(1.0e-3h)) {
+        const half heightAboveWaterMeters = (half(1.0h) - clampedProximity) * half(6.0h);
+        const half capillaryRiseMeters =
+            lerp(half(1.24h), half(1.85h), upwardCosine) + half(clamp(combinedMicroHeight, -1.0, 1.0)) * half(0.26h);
+        const half capillaryBandWeight =
+            (half(1.0h) - smoothstep(half(0.18h), max(capillaryRiseMeters, half(0.48h)), heightAboveWaterMeters)) *
+            smoothstep(half(0.02h), half(0.10h), clampedProximity) * exposedRockMask;
+        if (capillaryBandWeight > half(1.0e-3h)) {
             // Exact Lekner & Dorf (1988) Eqs. 2-4 (n = 1.333, R_l = 0.02037, p = 0.471): rich saturated wet darkening.
-            const float3 leknerDorfWetAlbedoRgb =
-                (resolvedAlbedoRgb * (0.97963 * 0.529)) /
-                max(float3(1.0, 1.0, 1.0) - 0.471 * resolvedAlbedoRgb, float3(0.25, 0.25, 0.25));
-            const float additionalDarkeningWeight =
-                saturate(capillaryBandWeight - existingWetness * 0.55) * (1.0 - 0.30 * organicVelvetFraction);
+            const half3 leknerDorfWetAlbedoRgb =
+                (resolvedAlbedoRgb * half(0.97963 * 0.529)) /
+                max(half3(1.0h, 1.0h, 1.0h) - half(0.471h) * resolvedAlbedoRgb, half3(0.25h, 0.25h, 0.25h));
+            const half additionalDarkeningWeight =
+                saturate(capillaryBandWeight - existingWetnessHalf * half(0.55h)) *
+                (half(1.0h) - half(0.30h) * organicVelvetHalf);
             resolvedAlbedoRgb = lerp(resolvedAlbedoRgb, leknerDorfWetAlbedoRgb, additionalDarkeningWeight);
 
-            const float nonOrganicWeight = 1.0 - 0.85 * organicVelvetFraction;
-            const float capillaryTargetRoughness = lerp(0.21, 0.12, smoothstep(0.32, 0.94, capillaryBandWeight));
+            const half nonOrganicWeight = half(1.0h) - half(0.85h) * organicVelvetHalf;
+            const half capillaryTargetRoughness =
+                lerp(half(0.21h), half(0.12h), smoothstep(half(0.32h), half(0.94h), capillaryBandWeight));
             resolvedRoughness = min(
-                resolvedRoughness, lerp(resolvedRoughness, capillaryTargetRoughness, capillaryBandWeight * nonOrganicWeight));
-            resolvedFilmWetness = max(resolvedFilmWetness, capillaryBandWeight * 0.96 * nonOrganicWeight);
-            resolvedWetNormalFlattening = min(resolvedWetNormalFlattening, 1.0 - 0.52 * capillaryBandWeight);
+                resolvedRoughness,
+                lerp(resolvedRoughness, capillaryTargetRoughness, capillaryBandWeight * nonOrganicWeight));
+            resolvedFilmWetness = max(resolvedFilmWetness, capillaryBandWeight * half(0.96h) * nonOrganicWeight);
+            resolvedWetNormalFlattening =
+                min(resolvedWetNormalFlattening, half(1.0h) - half(0.52h) * capillaryBandWeight);
         }
     }
 
     SurfaceProceduralWeatheringResult result;
-    result.albedoRgb = clamp(resolvedAlbedoRgb, float3(0.0015), float3(0.98));
-    result.roughness = clamp(resolvedRoughness, 0.10, 0.97);
-    result.effectiveFilmWetness = saturate(resolvedFilmWetness);
-    result.wetNormalFlattening = clamp(resolvedWetNormalFlattening, 0.25, 1.0);
-    result.edgeBevelNormalSoftening = clamp(edgeBevelNormalSoftening, 0.65, 1.0);
+    result.albedoRgb = float3(clamp(resolvedAlbedoRgb, half3(0.0015h, 0.0015h, 0.0015h), half3(0.98h, 0.98h, 0.98h)));
+    result.roughness = float(clamp(resolvedRoughness, half(0.10h), half(0.97h)));
+    result.effectiveFilmWetness = float(saturate(resolvedFilmWetness));
+    result.wetNormalFlattening = float(clamp(resolvedWetNormalFlattening, half(0.25h), half(1.0h)));
+    result.edgeBevelNormalSoftening = float(clamp(edgeBevelNormalSoftening, half(0.65h), half(1.0h)));
     result.macroChartHeightGradient = macroChartHeightGradient;
     return result;
 }

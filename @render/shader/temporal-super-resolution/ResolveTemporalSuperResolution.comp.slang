@@ -5,20 +5,21 @@
 // 5-tap Catmull-Rom bicubic history resampling, Karis luminance tone-weighting, YCoCg 3x3 variance clipping,
 // and disocclusion/velocity rejection with strict zero-NaN/Inf sanitization.
 #include "temporal-super-resolution/TemporalSuperResolutionCommon.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 #ifdef DERIVEAN_DXIL
-Sampler2D currentInternalSceneColorTexture : register(t0, space0) : register(s0, space0);
-Sampler2D previousHistoryColorTexture : register(t1, space0) : register(s1, space0);
+Sampler2D<half4> currentInternalSceneColorTexture : register(t0, space0) : register(s0, space0);
+Sampler2D<half4> previousHistoryColorTexture : register(t1, space0) : register(s1, space0);
 Sampler2D currentMotionAndDepthTexture : register(t2, space0) : register(s2, space0);
-WTexture2D<float4> currentHistoryColorOutputTexture : register(u0, space1);
+WTexture2D<half4> currentHistoryColorOutputTexture : register(u0, space1);
 ConstantBuffer<TemporalResolveUniforms> resolveUniforms : register(b0, space2);
 #else
 // SDL Metal compute ABI binds uniforms first, then sampled textures before writable storage textures.
 [[vk::binding(0, 2)]] ConstantBuffer<TemporalResolveUniforms> resolveUniforms;
-[[vk::binding(0, 0)]] Sampler2D currentInternalSceneColorTexture;
-[[vk::binding(1, 0)]] Sampler2D previousHistoryColorTexture;
+[[vk::binding(0, 0)]] Sampler2D<half4> currentInternalSceneColorTexture;
+[[vk::binding(1, 0)]] Sampler2D<half4> previousHistoryColorTexture;
 [[vk::binding(2, 0)]] Sampler2D currentMotionAndDepthTexture;
-[[vk::binding(0, 1)]] WTexture2D<float4> currentHistoryColorOutputTexture;
+[[vk::binding(0, 1)]] WTexture2D<half4> currentHistoryColorOutputTexture;
 #endif
 
 [numthreads(8, 8, 1)]
@@ -50,14 +51,15 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     float spatialWeightSum = 0.0;
     float maximumSpatialKernelWeight = 0.0;
 
-    float3 neighborhoodMomentOneYCoCg = float3(0.0, 0.0, 0.0);
-    float3 neighborhoodMomentTwoYCoCg = float3(0.0, 0.0, 0.0);
-    float3 neighborhoodMinimumYCoCg = float3(1.0e9, 1.0e9, 1.0e9);
-    float3 neighborhoodMaximumYCoCg = float3(-1.0e9, -1.0e9, -1.0e9);
+    half3 neighborhoodMomentOneYCoCg = half3(0.0h, 0.0h, 0.0h);
+    half3 neighborhoodMomentTwoYCoCg = half3(0.0h, 0.0h, 0.0h);
+    half3 neighborhoodMinimumYCoCg = half3(32000.0h, 32000.0h, 32000.0h);
+    half3 neighborhoodMaximumYCoCg = half3(-32000.0h, -32000.0h, -32000.0h);
 
     float closestEncodedDepth = temporalSuperResolutionSkyEncodedDepth + 1.0;
     float2 dilatedMotionVelocity = float2(0.0, 0.0);
-    float dilatedDisocclusionConfidence = 0.0;
+    half dilatedDisocclusionConfidence = half(0.0h);
+    const half maximumTemporalHalf = half(temporalSuperResolutionMaximumLinearRadiance);
 
     [unroll]
     for (int offsetY = -1; offsetY <= 1; ++offsetY) {
@@ -67,15 +69,16 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                                                    int2(0, 0), maximumInternalPixel);
             const float2 sceneSampleCoordinate =
                 (internalOriginFloat + float2(sampleInternalPixel) + float2(0.5, 0.5)) * inverseBackingSize;
-            const float3 sampleLinearRgb =
-                sanitizeTemporalLinearRadiance(currentInternalSceneColorTexture.SampleLevel(sceneSampleCoordinate, 0.0).rgb);
-            const float3 sampleCompressedRgb = applyKarisLuminanceCompression(sampleLinearRgb);
-            const float3 sampleYCoCg = convertLinearRgbToYCoCg(sampleCompressedRgb);
+            const half3 sampleLinearHalf = sanitizeHalfRadiance3(
+                currentInternalSceneColorTexture.SampleLevel(sceneSampleCoordinate, 0.0).rgb, maximumTemporalHalf);
+            const float3 sampleLinearRgb = float3(sampleLinearHalf);
+            const float3 sampleCompressedRgb = sampleLinearRgb / (1.0 + computeTemporalLuminance(sampleLinearRgb));
+            const half3 sampleYCoCgHalf = half3(convertLinearRgbToYCoCg(sampleCompressedRgb));
 
-            neighborhoodMomentOneYCoCg += sampleYCoCg;
-            neighborhoodMomentTwoYCoCg += sampleYCoCg * sampleYCoCg;
-            neighborhoodMinimumYCoCg = min(neighborhoodMinimumYCoCg, sampleYCoCg);
-            neighborhoodMaximumYCoCg = max(neighborhoodMaximumYCoCg, sampleYCoCg);
+            neighborhoodMomentOneYCoCg += sampleYCoCgHalf;
+            neighborhoodMomentTwoYCoCg += sampleYCoCgHalf * sampleYCoCgHalf;
+            neighborhoodMinimumYCoCg = min(neighborhoodMinimumYCoCg, sampleYCoCgHalf);
+            neighborhoodMaximumYCoCg = max(neighborhoodMaximumYCoCg, sampleYCoCgHalf);
 
             // Narrow Blackman-Harris / Gaussian spatial filter locks crisp sub-pixel detail into native history.
             const float2 sampleDelta = (float2(sampleInternalPixel) + float2(0.5, 0.5)) - jitteredInternalPosition;
@@ -93,7 +96,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             if (motionAndDepthSample.w < closestEncodedDepth) {
                 closestEncodedDepth = motionAndDepthSample.w;
                 dilatedMotionVelocity = motionAndDepthSample.xy;
-                dilatedDisocclusionConfidence = saturate(motionAndDepthSample.z);
+                dilatedDisocclusionConfidence = half(saturate(motionAndDepthSample.z));
             }
         }
     }
@@ -110,7 +113,10 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         previousNativeViewportCoordinate.y >= 0.0 && previousNativeViewportCoordinate.y <= 1.0;
 
     if (!previousCoordinateInBounds) {
-        currentHistoryColorOutputTexture.Store(outputPixelCoordinate, float4(currentLinearRgb, 1.0));
+        currentHistoryColorOutputTexture.Store(
+            outputPixelCoordinate,
+            half4(clampLinearRadianceToSafeHalf3(currentLinearRgb, temporalSuperResolutionMaximumLinearRadiance),
+                  half(1.0h)));
         return;
     }
 
@@ -129,45 +135,48 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 previousHistoryCompressedRgb = applyKarisLuminanceCompression(previousHistorySample.rgb);
     const float3 previousHistoryYCoCg = convertLinearRgbToYCoCg(previousHistoryCompressedRgb);
 
-    // Salvi (2016) YCoCg variance clipping tightened smoothly under fast camera motion.
+    // Salvi (2016) YCoCg variance clipping tightened smoothly under fast camera motion using fp16 moments & weights.
     const float velocityMagnitudePixels = length(dilatedMotionVelocity * displayExtentFloat);
-    const float velocityRejectionFactor = smoothstep(0.5, 16.0, velocityMagnitudePixels);
-    const float varianceGamma = lerp(1.25, 0.85, velocityRejectionFactor);
+    const half velocityRejectionFactor = half(smoothstep(0.5, 16.0, velocityMagnitudePixels));
+    const half varianceGamma = lerp(half(1.25h), half(0.85h), velocityRejectionFactor);
 
-    const float3 neighborhoodMeanYCoCg = neighborhoodMomentOneYCoCg * (1.0 / 9.0);
-    const float3 neighborhoodVarianceYCoCg =
-        max(neighborhoodMomentTwoYCoCg * (1.0 / 9.0) - neighborhoodMeanYCoCg * neighborhoodMeanYCoCg,
-            float3(0.0, 0.0, 0.0));
-    const float3 neighborhoodStandardDeviationYCoCg = sqrt(neighborhoodVarianceYCoCg);
+    const half inverseNine = half(1.0 / 9.0);
+    const half3 neighborhoodMeanYCoCg = neighborhoodMomentOneYCoCg * inverseNine;
+    const half3 neighborhoodVarianceYCoCg =
+        max(neighborhoodMomentTwoYCoCg * inverseNine - neighborhoodMeanYCoCg * neighborhoodMeanYCoCg,
+            half3(0.0h, 0.0h, 0.0h));
+    const half3 neighborhoodStandardDeviationYCoCg = sqrt(neighborhoodVarianceYCoCg);
 
     const float3 varianceBoxMinimumYCoCg =
-        min(max(neighborhoodMinimumYCoCg, neighborhoodMeanYCoCg - varianceGamma * neighborhoodStandardDeviationYCoCg),
+        min(float3(max(neighborhoodMinimumYCoCg, neighborhoodMeanYCoCg - varianceGamma * neighborhoodStandardDeviationYCoCg)),
             currentYCoCg);
     const float3 varianceBoxMaximumYCoCg =
-        max(min(neighborhoodMaximumYCoCg, neighborhoodMeanYCoCg + varianceGamma * neighborhoodStandardDeviationYCoCg),
+        max(float3(min(neighborhoodMaximumYCoCg, neighborhoodMeanYCoCg + varianceGamma * neighborhoodStandardDeviationYCoCg)),
             currentYCoCg);
 
     const float3 clippedHistoryYCoCg = clipHistoryToNeighborhoodBoxYCoCg(
         previousHistoryYCoCg, varianceBoxMinimumYCoCg, varianceBoxMaximumYCoCg);
 
-    // Sub-pixel proximity and scale-aware accumulation weight: dead-center Halton hits converge faster while
-    // lower render scales preserve longer native history horizons to resolve sub-pixel detail.
-    const float renderScale = clamp(resolveUniforms.jitterPixelsAndRenderScale.z, 0.60, 1.00);
-    const float effectiveHistorySampleCount =
-        previousHistorySample.a * dilatedDisocclusionConfidence * (1.0 - 0.65 * velocityRejectionFactor);
-    const float spatialProximityWeight = lerp(0.55, 1.15, saturate(maximumSpatialKernelWeight));
-    const float baseConvergenceBlend = 1.0 / (effectiveHistorySampleCount + 1.0);
-    const float steadyStateBlendFloor = clamp(0.06 + 0.08 * (renderScale * renderScale), 0.06, 0.14);
-    const float currentSampleWeight = clamp(
+    // Sub-pixel proximity and scale-aware accumulation weight in native fp16.
+    const half renderScale = half(clamp(resolveUniforms.jitterPixelsAndRenderScale.z, 0.60, 1.00));
+    const half effectiveHistorySampleCount =
+        half(clamp(previousHistorySample.a, 0.0, 32.0)) * dilatedDisocclusionConfidence *
+        (half(1.0h) - half(0.65h) * velocityRejectionFactor);
+    const half spatialProximityWeight = lerp(half(0.55h), half(1.15h), half(saturate(maximumSpatialKernelWeight)));
+    const half baseConvergenceBlend = half(1.0h) / (effectiveHistorySampleCount + half(1.0h));
+    const half steadyStateBlendFloor = clamp(half(0.06h) + half(0.08h) * (renderScale * renderScale), half(0.06h), half(0.14h));
+    const half currentSampleWeight = clamp(
         max(baseConvergenceBlend, steadyStateBlendFloor * spatialProximityWeight) +
-            0.25 * velocityRejectionFactor + (1.0 - dilatedDisocclusionConfidence),
-        0.05, 1.0);
+            half(0.25h) * velocityRejectionFactor + (half(1.0h) - dilatedDisocclusionConfidence),
+        half(0.05h), half(1.0h));
 
-    const float3 resolvedYCoCg = lerp(clippedHistoryYCoCg, currentYCoCg, currentSampleWeight);
+    const float3 resolvedYCoCg = lerp(clippedHistoryYCoCg, currentYCoCg, float(currentSampleWeight));
     const float3 resolvedCompressedRgb = convertYCoCgToLinearRgb(resolvedYCoCg);
     const float3 resolvedLinearRgb = invertKarisLuminanceCompression(resolvedCompressedRgb);
-    const float nextAccumulatedSampleCount = min(effectiveHistorySampleCount + 1.0, 16.0);
+    const half nextAccumulatedSampleCount = min(effectiveHistorySampleCount + half(1.0h), half(16.0h));
 
-    currentHistoryColorOutputTexture.Store(outputPixelCoordinate,
-                                           float4(resolvedLinearRgb, nextAccumulatedSampleCount));
+    currentHistoryColorOutputTexture.Store(
+        outputPixelCoordinate,
+        half4(clampLinearRadianceToSafeHalf3(resolvedLinearRgb, temporalSuperResolutionMaximumLinearRadiance),
+              nextAccumulatedSampleCount));
 }

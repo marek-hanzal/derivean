@@ -1,8 +1,10 @@
 #pragma once
 
 // Shared Screen-Space Contact Shadows and Bent Normals constants, uniforms, and octahedral unorm8 packing.
-// References: Jimenez et al. (2016) GTAO / Bent Normals; Klehm et al. (2011) Bent Normals; Jiménez (2014) IGN.
-// See docs/credits.md.
+// References: Jimenez et al. (2016) GTAO / Bent Normals; Klehm et al. (2011) Bent Normals; Jiménez (2014) IGN;
+// Cigolle et al. (2014) Octahedral Normal Encoding. See docs/credits.md.
+
+#include "world/OctahedralNormalEncoding.slang"
 
 struct ContactShadowsUniforms {
     float4x4 viewProjection;
@@ -16,24 +18,9 @@ struct ContactShadowsUniforms {
 };
 
 float2 encodeOctahedralNormalUnorm2(float3 unitNormal) {
-    const float componentAbsoluteSum = abs(unitNormal.x) + abs(unitNormal.y) + abs(unitNormal.z);
-    float3 projected = componentAbsoluteSum > 1.0e-7 ? (unitNormal / componentAbsoluteSum) : float3(0.0, 1.0, 0.0);
-    float2 octahedral = projected.xz;
-    if (projected.y < 0.0) {
-        octahedral = (1.0 - abs(octahedral.yx)) *
-                     float2(octahedral.x >= 0.0 ? 1.0 : -1.0, octahedral.y >= 0.0 ? 1.0 : -1.0);
-    }
-    return saturate(octahedral * 0.5 + 0.5);
+    return encodeOctahedralNormalUnorm8x2(unitNormal);
 }
 
 float3 decodeOctahedralNormalUnorm2(float2 encodedUnorm2) {
-    const float2 octahedral = clamp(encodedUnorm2 * 2.0 - 1.0, float2(-1.0, -1.0), float2(1.0, 1.0));
-    float3 normal = float3(octahedral.x, 1.0 - abs(octahedral.x) - abs(octahedral.y), octahedral.y);
-    if (normal.y < 0.0) {
-        const float2 folded = (1.0 - abs(normal.zx)) *
-                              float2(normal.x >= 0.0 ? 1.0 : -1.0, normal.z >= 0.0 ? 1.0 : -1.0);
-        normal.x = folded.x;
-        normal.z = folded.y;
-    }
-    return normalize(normal);
+    return decodeOctahedralNormalUnorm8x2(encodedUnorm2);
 }

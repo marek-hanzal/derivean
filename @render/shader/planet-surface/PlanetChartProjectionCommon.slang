@@ -5,17 +5,11 @@
 #include "chart-projection/PlanetChartGeometry.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "surface-matter/SurfaceMatterClassTable.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 // Decodes a 3D chart-space unit normal from its float32 octahedral projection (Cigolle et al. 2014; docs/credits.md).
 float3 decodeOctahedralChartUnitNormal(float2 encodedNormal) {
-    float3 normal = float3(encodedNormal.x, 1.0 - abs(encodedNormal.x) - abs(encodedNormal.y), encodedNormal.y);
-    if (normal.y < 0.0) {
-        const float2 folded = (1.0 - abs(normal.zx)) * float2(normal.x >= 0.0 ? 1.0 : -1.0,
-                                                              normal.z >= 0.0 ? 1.0 : -1.0);
-        normal.x = folded.x;
-        normal.z = folded.y;
-    }
-    return normalize(normal);
+    return decodeOctahedralNormalSigned(encodedNormal);
 }
 
 // Cancellation-free gnomonic projection shared bit-for-bit across visibility, GPU meshlets, and Sparse SDF.

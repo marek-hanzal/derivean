@@ -89,14 +89,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const uint indexTwo = loadDynamicBoulderIndex(baseIndex + 2u);
 
     const DynamicSurfaceVoxelEvaluatedVertex vertexZero = evaluateDynamicVoxelVertexTransform(
-        recordWord0, recordWord1, recordWord2, recordWord3,
-        loadDynamicBoulderVertexWord(2u * indexZero), loadDynamicBoulderVertexWord(2u * indexZero + 1u));
+        recordWord0, recordWord1, recordWord2, recordWord3, loadDynamicBoulderVertexWord(indexZero));
     const DynamicSurfaceVoxelEvaluatedVertex vertexOne = evaluateDynamicVoxelVertexTransform(
-        recordWord0, recordWord1, recordWord2, recordWord3,
-        loadDynamicBoulderVertexWord(2u * indexOne), loadDynamicBoulderVertexWord(2u * indexOne + 1u));
+        recordWord0, recordWord1, recordWord2, recordWord3, loadDynamicBoulderVertexWord(indexOne));
     const DynamicSurfaceVoxelEvaluatedVertex vertexTwo = evaluateDynamicVoxelVertexTransform(
-        recordWord0, recordWord1, recordWord2, recordWord3,
-        loadDynamicBoulderVertexWord(2u * indexTwo), loadDynamicBoulderVertexWord(2u * indexTwo + 1u));
+        recordWord0, recordWord1, recordWord2, recordWord3, loadDynamicBoulderVertexWord(indexTwo));
 
     const VisibilityPixelRayFrame rayFrame = computeVisibilityPixelRayFrame(dispatch.pixelCoordinate, cameraFrame);
     const AnalyticalTriangleDifferentials differentials = evaluateAnalyticalTriangleBarycentrics(

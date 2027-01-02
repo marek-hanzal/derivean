@@ -67,14 +67,12 @@ DynamicSurfaceVoxelVisibilityVertexOutput vertexMain(uint vertexIdentifier : SV_
     }
 
     const uint boulderVertexIndex = loadDynamicBoulderVisibilityIndex(firstIndex + vertexIdentifier);
-    const uint vertexWordBase = 2u * boulderVertexIndex;
     const DynamicSurfaceVoxelEvaluatedVertex evaluated = evaluateDynamicVoxelVertexTransform(
         loadDynamicVoxelVisibilityWord(recordBase),
         loadDynamicVoxelVisibilityWord(recordBase + 1u),
         loadDynamicVoxelVisibilityWord(recordBase + 2u),
         recordWord3,
-        loadBoulderVisibilityVertexWord(vertexWordBase),
-        loadBoulderVisibilityVertexWord(vertexWordBase + 1u));
+        loadBoulderVisibilityVertexWord(boulderVertexIndex));
 
     output.clipPosition = mul(uniforms.viewProjection, float4(evaluated.eyeRelativePositionMeters, 1.0));
     return output;

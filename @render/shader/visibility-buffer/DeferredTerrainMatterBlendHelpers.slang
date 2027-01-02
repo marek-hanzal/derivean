@@ -63,8 +63,8 @@ void applyGrazingAntialiasedNormalPerturbation(
 // Evaluates and height-blends a cached secondary procedural PBR material layer onto the active primary state
 // uniformly across all 28 matter classes (zero per-material branches).
 void blendCachedProceduralSecondaryMatterSample(
-    ProceduralPbrCacheUniforms cacheUniforms, Sampler2DArray albedoHeightArray,
-    Sampler2DArray normalRoughnessOcclusionArray, uint clampedPrimaryClass, uint clampedSecondaryClass,
+    ProceduralPbrCacheUniforms cacheUniforms, Sampler2DArray<half4> albedoHeightArray,
+    Sampler2DArray<half4> normalRoughnessOcclusionArray, uint clampedPrimaryClass, uint clampedSecondaryClass,
     float secondaryMatterBlend, float4 primarySlotMetadata, float4 primaryOpticsMetadata, float4 primaryTintMetadata,
     SurfaceMatterOpticalRow primaryOpticalRow, SurfaceMatterOpticalRow secondaryOpticalRow,
     float3 inputLinearAlbedoRgb, float inputRoughness, float3 materialCoordinatesMeters,

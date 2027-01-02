@@ -11,12 +11,12 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms : register(b0, space3);
 ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 #endif
 
-[[vk::binding(0, 2)]] Sampler3D volumetricCloudShapeTexture : register(t0, space2) : register(s0, space2);
-[[vk::binding(1, 2)]] Sampler3D volumetricCloudDetailTexture : register(t1, space2) : register(s1, space2);
+[[vk::binding(0, 2)]] Sampler3D<half4> volumetricCloudShapeTexture : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler3D<half4> volumetricCloudDetailTexture : register(t1, space2) : register(s1, space2);
 
 struct PlanetSurfaceSkyAtmosphereOutput {
-    float4 inscatterRadiance : SV_Target0;
-    float4 viewOpticalDepth : SV_Target1;
+    half4 inscatterRadiance : SV_Target0;
+    half4 viewOpticalDepth : SV_Target1;
 };
 
 // Offscreen half-resolution atmospheric shell, 3D volumetric cumulus, and high-altitude ice cirrus pass.
@@ -78,8 +78,7 @@ PlanetSurfaceSkyAtmosphereOutput fragmentMain(PlanetSurfaceSkyVertexOutput input
     }
 
     PlanetSurfaceSkyAtmosphereOutput output;
-    output.inscatterRadiance =
-        float4(min(max(totalInscatter, float3(0.0, 0.0, 0.0)), float3(65000.0, 65000.0, 65000.0)), 1.0);
+    output.inscatterRadiance = half4(clampLinearRadianceToSafeHalf3(totalInscatter), half(1.0h));
     // Store spectral Beer-Lambert optical depth (-log(T)) instead of linear transmittance so hardware bilinear
     // upsampling interpolates exponentially (physically exact geometric mean of T, zero bright-disc leaks across
     // steep cloud-top edges, and full float16 precision across 7 decades [1e-7, 1.0]). Solid-planet-occluded texels
@@ -87,6 +86,6 @@ PlanetSurfaceSkyAtmosphereOutput fragmentMain(PlanetSurfaceSkyVertexOutput input
     const float3 spectralOpticalDepth = occludedBySolidPlanet
         ? float3(32.0, 32.0, 32.0)
         : -log(clamp(totalTransmittance, float3(1.0e-7, 1.0e-7, 1.0e-7), float3(1.0, 1.0, 1.0)));
-    output.viewOpticalDepth = float4(spectralOpticalDepth, 1.0);
+    output.viewOpticalDepth = half4(half3(clamp(spectralOpticalDepth, float3(0.0), float3(32.0))), half(1.0h));
     return output;
 }

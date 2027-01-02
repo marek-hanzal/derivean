@@ -4,6 +4,8 @@
 // Journal of Graphics, GPU, and Game Tools 14(4), 57-74. Strictly <= 250 lines.
 #pragma once
 
+#include "world/OctahedralNormalEncoding.slang"
+
 static const uint gpuTerrainMeshletQuadsPerSide = 8u;
 static const uint gpuTerrainMeshletGridPointsPerSide = 9u;
 static const uint gpuTerrainMeshletSurfaceVertexCount = 81u;
@@ -12,7 +14,8 @@ static const uint gpuTerrainMeshletTotalVertexCount = 113u;
 static const uint gpuTerrainMeshletTotalTriangleCount = 192u;
 static const uint gpuTerrainMeshletSurfaceIndexCount = 384u;
 static const uint gpuTerrainMeshletTotalIndexCount = 576u;
-static const uint gpuTerrainMeshletVertexByteStride = 48u;
+static const uint gpuTerrainMeshletVertexByteStride = 32u;
+static const uint gpuTerrainMeshletDescriptorByteStride = 48u;
 
 static const uint gpuTerrainMeshletRingGridSide = 32u;
 static const uint gpuTerrainMeshletInnerHoleSide = 16u;
@@ -32,19 +35,21 @@ static const uint gpuTerrainDescriptorFlagOuterNorth = 8u;
 static const uint gpuTerrainDescriptorFlagOuterSouth = 16u;
 static const uint gpuTerrainDescriptorFlagHasMoltenPlate = 32u;
 
-// Matches C++ GpuTerrainMeshletVertex (48 bytes, 3 x 16B std140).
+// Matches C++ GpuTerrainMeshletVertex (32 bytes, 2 x 16B std140; -33.3% VRAM/bandwidth vs 48B).
 struct GpuTerrainMeshletVertex {
     float4 chartPositionAndSkirt;
-    float4 chartNormalAndSlope;
-    float4 morphDeltaAndRingRange;
+    // x = snorm16x2 octahedral chartUnitNormal, y = asuint(coarseElevationDeltaMeters),
+    // z = f16(slopeGradient) | (unorm16(morphStartRatio) << 16), w = ringIndexOrPatchLevel.
+    uint4 packedNormalAndMorph;
 };
 
-// Matches C++ GpuTerrainMeshletDescriptor (64 bytes, 4 x 16B std140).
+// Matches C++ GpuTerrainMeshletDescriptor (48 bytes, 3 x 16B std140; -25% bandwidth vs 64B).
 struct GpuTerrainMeshletDescriptor {
     float4 projectedBoundingSphere;
-    float4 backfaceNormalCone;
     float4 chartOriginEdgeAndRing;
-    float4 elevationBoundsAndFlags;
+    // x = snorm16x2 octahedral backface cone axis, y = asuint(coneCutoffSinAngle),
+    // z = f16x2(minimumElevationMeters, maximumElevationMeters), w = descriptorFlags.
+    uint4 packedConeElevationAndFlags;
 };
 
 // Matches C++ GpuTerrainMeshletRingConfiguration (32 bytes, 2 x 16B std140).
@@ -108,17 +113,41 @@ float computeTerrainMeshletCdlodMorphFactor(float2 vertexChartEastSouthMeters, f
     return linearFactor * linearFactor * (3.0 - 2.0 * linearFactor);
 }
 
+GpuTerrainMeshletVertex packGpuTerrainMeshletVertex(
+    float4 chartPositionAndSkirt, float3 chartNormalUnit, float slopeGradient, float coarseElevationDeltaMeters,
+    float morphStartMeters, float ringMorphEndMeters, uint ringIndexOrPatchLevel
+) {
+    const uint halfSlopeWord = f32tof16(clamp(slopeGradient, 0.0, maximumSafeHalfFloatRadiance)) & 0xFFFFu;
+    const float morphStartRatio = saturate(morphStartMeters / max(ringMorphEndMeters, 1.0e-3));
+    const uint quantizedMorphStartRatio = uint(round(morphStartRatio * 65535.0)) & 0xFFFFu;
+    GpuTerrainMeshletVertex vertex;
+    vertex.chartPositionAndSkirt = chartPositionAndSkirt;
+    vertex.packedNormalAndMorph = uint4(
+        packOctahedralNormalSnorm16x2(chartNormalUnit),
+        asuint(coarseElevationDeltaMeters),
+        halfSlopeWord | (quantizedMorphStartRatio << 16u),
+        ringIndexOrPatchLevel);
+    return vertex;
+}
+
+float3 unpackGpuTerrainMeshletChartNormal(GpuTerrainMeshletVertex vertex) {
+    return unpackOctahedralNormalSnorm16x2(vertex.packedNormalAndMorph.x);
+}
+
 // Shared Strugar (2009) CDLOD vertical geomorphing called identically by Visibility Vertex and
 // ResolveGpuMeshletVisibility analytical ray-triangle intersection (bit-for-bit triangle parity!).
 GpuTerrainMeshletVertex applyTerrainMeshletCdlodGeomorphing(GpuTerrainMeshletVertex vertex,
                                                             float2 observerChartEastSouthMeters) {
-    const float coarseElevationDeltaMeters = vertex.morphDeltaAndRingRange.x;
+    const float coarseElevationDeltaMeters = asfloat(vertex.packedNormalAndMorph.y);
     if (abs(coarseElevationDeltaMeters) <= 1.0e-5) {
         return vertex;
     }
+    const uint ringIndex = vertex.packedNormalAndMorph.w;
+    const float ringMorphEndMeters = (ringIndex == 0u) ? 148.5 : (float(160u << min(ringIndex, 15u)) * 0.85);
+    const float morphStartRatio = float((vertex.packedNormalAndMorph.z >> 16u) & 0xFFFFu) * (1.0 / 65535.0);
+    const float morphStartMeters = morphStartRatio * ringMorphEndMeters;
     const float morphFactor = computeTerrainMeshletCdlodMorphFactor(
-        vertex.chartPositionAndSkirt.xz, observerChartEastSouthMeters, vertex.morphDeltaAndRingRange.y,
-        vertex.morphDeltaAndRingRange.z);
+        vertex.chartPositionAndSkirt.xz, observerChartEastSouthMeters, morphStartMeters, ringMorphEndMeters);
     vertex.chartPositionAndSkirt.y += coarseElevationDeltaMeters * morphFactor;
     return vertex;
 }

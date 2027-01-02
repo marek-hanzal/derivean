@@ -9,6 +9,7 @@
 #include "planet-surface/SurfaceLightingClipmap.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "world/CloudShadows.slang"
+#include "world/OctahedralNormalEncoding.slang"
 
 struct SurfaceSolarEclipseContext {
     float3 sunDirectionUnit;
@@ -52,7 +53,7 @@ float evaluateSurfaceDirectionalShadowVisibility(
 }
 
 float3 evaluateSurfaceDirectMoonLighting(
-    Sampler2D atmosphereDirectTransmittanceTexture, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
+    Sampler2D<half4> atmosphereDirectTransmittanceTexture, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
     PlanetSurfaceUniforms uniforms, float3 surfacePointMeters, float2 chartPositionMeters,
     float shadowOriginElevationMeters, float surfaceElevationMeters, float3 radialUpUnit, float3 shadingNormalUnit,
     float planetRadiusMeters, float clipmapOuterFadeWeight, int baseClipmapRingIndex, float atmospherePressureScale,
@@ -90,17 +91,20 @@ float3 evaluateSurfaceDirectMoonLighting(
 }
 
 float4 finalizeSurfaceFragmentDisplayOutput(
-    Sampler3D volumetricCloudShapeTexture, Sampler3D volumetricCloudDetailTexture,
-    Sampler3D aerialPerspectiveInscatterTexture, Sampler3D aerialPerspectiveOpticalDepthTexture,
+    Sampler3D<half4> volumetricCloudShapeTexture, Sampler3D<half4> volumetricCloudDetailTexture,
+    Sampler3D<half4> aerialPerspectiveInscatterTexture, Sampler3D<half4> aerialPerspectiveOpticalDepthTexture,
     AtmosphereLookupSamplingUniforms atmosphereLookupUniforms, PlanetSurfaceUniforms uniforms,
     float3 reflectedRadiance, float emissionTemperatureKelvin, float3 surfacePointMeters,
     float3 surfaceOffsetFromEyeMeters, float2 pixelPosition, float planetRadiusMeters, float atmospherePressureScale
 ) {
     const float3 emissionRadiance =
         resolveSurfaceEmissionRadiance(emissionTemperatureKelvin, uniforms.ambientMoltenSkinParameters);
+    const half3 combinedSurfaceHalf = min(
+        clampLinearRadianceToSafeHalf3(reflectedRadiance) + clampLinearRadianceToSafeHalf3(emissionRadiance),
+        half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance)));
     const float3 surfaceRadiance = applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         volumetricCloudShapeTexture, volumetricCloudDetailTexture, aerialPerspectiveInscatterTexture,
-        aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, reflectedRadiance + emissionRadiance,
+        aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms, float3(combinedSurfaceHalf),
         surfacePointMeters, surfaceOffsetFromEyeMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
         uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x,
         uniforms.localMoonDirectionAndIrradianceScale.xyz, uniforms.localMoonDirectionAndIrradianceScale.w,

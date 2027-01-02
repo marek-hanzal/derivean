@@ -124,9 +124,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         vertex1.chartPositionAndSkirt.xyz * weights.y +
         vertex2.chartPositionAndSkirt.xyz * weights.z;
     const float3 hitChartNormalRaw =
-        vertex0.chartNormalAndSlope.xyz * weights.x +
-        vertex1.chartNormalAndSlope.xyz * weights.y +
-        vertex2.chartNormalAndSlope.xyz * weights.z;
+        unpackGpuTerrainMeshletChartNormal(vertex0) * weights.x +
+        unpackGpuTerrainMeshletChartNormal(vertex1) * weights.y +
+        unpackGpuTerrainMeshletChartNormal(vertex2) * weights.z;
     const float chartNormalLength = length(hitChartNormalRaw);
     float3 hitChartNormalUnit =
         chartNormalLength > 1.0e-5 ? (hitChartNormalRaw / chartNormalLength) : float3(0.0, 1.0, 0.0);

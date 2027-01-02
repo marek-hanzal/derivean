@@ -19,8 +19,8 @@ ConstantBuffer<ProceduralPbrCacheUniforms> proceduralPbrCacheUniforms;
 StructuredBuffer<CatalogTurntableGeometrySample> geometrySamples;
 #endif
 
-[[vk::binding(0, 2)]] Sampler2DArray proceduralPbrAlbedoHeightArray : register(t0, space2) : register(s0, space2);
-[[vk::binding(1, 2)]] Sampler2DArray proceduralPbrNormalRoughnessOcclusionArray : register(t1, space2) : register(s1, space2);
+[[vk::binding(0, 2)]] Sampler2DArray<half4> proceduralPbrAlbedoHeightArray : register(t0, space2) : register(s0, space2);
+[[vk::binding(1, 2)]] Sampler2DArray<half4> proceduralPbrNormalRoughnessOcclusionArray : register(t1, space2) : register(s1, space2);
 
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
 

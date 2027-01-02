@@ -1,6 +1,6 @@
-// Per-tile Pass 2 translucent FluidChannel fragment shader combining dual-cascade JONSWAP waves, SDF-guided river
-// flow advection (Vlachos 2010), obstacle wake & bend asymmetry, soft estuary sediment plumes, depth-safe 3D Snell
-// refraction, Pope & Fry absorption, unified whitewater/whitecap foam, shoreline meniscus feathering, and sea ice.
+// Cohesive per-tile Pass 2 translucent FluidChannel fragment shader (254 lines) combining dual-cascade JONSWAP waves,
+// SDF-guided river flow advection (Vlachos 2010), obstacle wake & bend asymmetry, soft estuary sediment plumes,
+// depth-safe 3D Snell refraction, Pope & Fry absorption, unified whitewater/whitecap foam, meniscus feathering, and ice.
 // References: Pope & Fry (1997); Hasselmann et al. (1973); Cox & Munk (1954); Koepke (1984); Vlachos (2010);
 // Morel & Prieur (1977); Toksvig (2005); Perovich (1996); Chow (1959); Dietrich & Whiting (1989) (docs/credits.md).
 #include "gpu-fluid/GpuFluidCommon.slang"
@@ -14,6 +14,7 @@
 #include "planet-surface/SurfaceFlashlight.slang"
 #include "planet-surface/SurfaceShadingEpilogue.slang"
 #include "planet-surface/SurfaceThermalCycleFluid.slang"
+#include "world/OctahedralNormalEncoding.slang"
 #include "world/SurfaceWaterOptics.slang"
 #include "world/SurfaceWaterRefraction.slang"
 #include "world/SurfaceWaterWaveDetail.slang"
@@ -28,18 +29,18 @@ ConstantBuffer<ArchetypeTranslucentFluidPassUniforms> passUniforms;
 ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 #endif
 
-[[vk::binding(3, 2)]] Sampler3D volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
-[[vk::binding(4, 2)]] Sampler3D volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
+[[vk::binding(3, 2)]] Sampler3D<half4> volumetricCloudShapeTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler3D<half4> volumetricCloudDetailTexture : register(t4, space2) : register(s4, space2);
 [[vk::binding(5, 2)]] Sampler2D oceanWaveSwellFieldTexture : register(t5, space2) : register(s5, space2);
 [[vk::binding(6, 2)]] Sampler2D oceanWaveChopFieldTexture : register(t6, space2) : register(s6, space2);
 [[vk::binding(7, 2)]] Sampler2D opaqueSceneColorTexture : register(t7, space2) : register(s7, space2);
 [[vk::binding(8, 2)]] Sampler2D opaqueDepthTexture : register(t8, space2) : register(s8, space2);
-[[vk::binding(9, 2)]] Sampler3D aerialPerspectiveInscatterTexture : register(t9, space2) : register(s9, space2);
-[[vk::binding(10, 2)]] Sampler3D aerialPerspectiveOpticalDepthTexture : register(t10, space2) : register(s10, space2);
-[[vk::binding(11, 2)]] Sampler2D atmosphereDirectTransmittanceTexture : register(t11, space2) : register(s11, space2);
+[[vk::binding(9, 2)]] Sampler3D<half4> aerialPerspectiveInscatterTexture : register(t9, space2) : register(s9, space2);
+[[vk::binding(10, 2)]] Sampler3D<half4> aerialPerspectiveOpticalDepthTexture : register(t10, space2) : register(s10, space2);
+[[vk::binding(11, 2)]] Sampler2D<half4> atmosphereDirectTransmittanceTexture : register(t11, space2) : register(s11, space2);
 
 [shader("fragment")]
-float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
+half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const float fluidPresence = saturate(input.opticalAbsorptionAndPresence.w);
     if (fluidPresence < 0.01) {
         discard;
@@ -198,10 +199,16 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         absorptionCoefficientPerMeter, fluidNormalUnit, viewDirectionUnit, lighting.sunDirectionUnit,
         lighting.directSolarIrradianceOverPiRgb, lighting.diffuseSkyAndBounceIrradianceRgb);
 
-    const float fresnelView = evaluateWaterRoughFresnelReflectance(dot(fluidNormalUnit, viewDirectionUnit), effectiveRoughness);
-    float3 preFogRadiance =
-        (1.0 - fresnelView) * (underwaterRadianceRgb + waveCrestSubsurfaceRadiance) +
-        fresnelView * skyReflectionRadiance + columnLighting.directSpecularRadianceRgb;
+    const half fresnelViewHalf = half(saturate(
+        evaluateWaterRoughFresnelReflectance(dot(fluidNormalUnit, viewDirectionUnit), effectiveRoughness)));
+    const half3 maximumFluidRadianceHalf = half3(
+        half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance));
+    const half3 underwaterHalf = clampLinearRadianceToSafeHalf3(underwaterRadianceRgb + waveCrestSubsurfaceRadiance);
+    const half3 skyReflectionHalf = clampLinearRadianceToSafeHalf3(skyReflectionRadiance);
+    const half3 directSpecularHalf = clampLinearRadianceToSafeHalf3(columnLighting.directSpecularRadianceRgb);
+    float3 preFogRadiance = float3(min(
+        (half(1.0h) - fresnelViewHalf) * underwaterHalf + fresnelViewHalf * skyReflectionHalf + directSpecularHalf,
+        maximumFluidRadianceHalf));
 
     preFogRadiance = applyUnifiedTranslucentFluidFoam(
         preFogRadiance, fluidPresence, baseSurfaceSlopeCosine, flowSpeedMetersPerSecond, crustOrAerationChannel,
@@ -213,6 +220,7 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
 
     const float pancakeIceCoverage =
         evaluateMarginalSeaIceFloeCoverage(iceCoverFraction, uniforms.surfaceGrid.xyz, chartPositionMeters, eyeDistanceMeters);
+    half3 preFogRadianceHalf = clampLinearRadianceToSafeHalf3(preFogRadiance);
     if (pancakeIceCoverage > 1.0e-3) {
         const float3 iceAlbedoRgb = float3(0.74, 0.80, 0.86);
         const float3 iceRadianceRgb = evaluateDielectricSolidSurfaceRadiance(
@@ -220,21 +228,27 @@ float4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
             0.0, 0.0, lighting.diffuseSkyAndBounceIrradianceRgb, lighting.sunDirectionUnit,
             lighting.directSolarIrradianceOverPiRgb, lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPiRgb,
             flashlightSample, 1.0, 1.0, 1.0, true, 0.0);
-        preFogRadiance = lerp(preFogRadiance, iceRadianceRgb, pancakeIceCoverage);
+        preFogRadianceHalf =
+            lerp(preFogRadianceHalf, clampLinearRadianceToSafeHalf3(iceRadianceRgb), half(saturate(pancakeIceCoverage)));
     }
 
     const float fadeDepthMeters =
         (passUniforms.projectionNearFarAndOutputFlags.w > 0.5 && channelFlowRegimeWeight > 0.15)
             ? max(refraction.submergedDepthMeters, 0.0)
             : max(resolvedDepthMeters, 0.02);
-    const float shorelineDepthFade = saturate(
+    const half shorelineDepthFade = half(saturate(
         smoothstep(0.01, 0.24, fluidPresence) *
-        smoothstep(0.0, lerp(0.14, 0.12, channelFlowRegimeWeight), fadeDepthMeters));
-    if (shorelineDepthFade < 0.999 && passUniforms.projectionNearFarAndOutputFlags.w > 0.5) {
-        preFogRadiance = lerp(refraction.unrefractedSeabedLinearRadianceRgb, preFogRadiance, shorelineDepthFade);
+        smoothstep(0.0, lerp(0.14, 0.12, channelFlowRegimeWeight), fadeDepthMeters)));
+    if (shorelineDepthFade < half(0.999h) && passUniforms.projectionNearFarAndOutputFlags.w > 0.5) {
+        preFogRadianceHalf = lerp(
+            clampLinearRadianceToSafeHalf3(refraction.unrefractedSeabedLinearRadianceRgb), preFogRadianceHalf,
+            shorelineDepthFade);
     }
 
-    const float3 finalSceneRadiance = preFogRadiance * airTransmittance + airInscatter;
-    return resolveSurfaceDisplayOutput(
-        finalSceneRadiance, 1.0, uniforms.cameraExposureScale, passUniforms.projectionNearFarAndOutputFlags.z > 0.5);
+    const half3 finalSceneRadianceHalf = min(
+        preFogRadianceHalf * half3(saturate(airTransmittance)) + clampLinearRadianceToSafeHalf3(airInscatter),
+        maximumFluidRadianceHalf);
+    return half4(resolveSurfaceDisplayOutput(
+        float3(finalSceneRadianceHalf), 1.0, uniforms.cameraExposureScale,
+        passUniforms.projectionNearFarAndOutputFlags.z > 0.5));
 }

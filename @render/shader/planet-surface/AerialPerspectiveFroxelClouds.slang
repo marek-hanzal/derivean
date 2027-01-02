@@ -1,4 +1,4 @@
-// Cohesion note (~267 lines): slice-bounded 3D volumetric cumulus and cirrus cloud deck integration for
+// Cohesion note (269 lines): slice-bounded 3D volumetric cumulus and cirrus cloud deck integration for
 // BakeAerialPerspectiveFroxels.comp.slang. Evaluates exact planetary-world cloud spans once per froxel ray and
 // integrates slice-local optical depth and Wrenninge multi-scattering incrementally alongside the 6-band spectral
 // atmospheric shell.
@@ -141,7 +141,7 @@ FroxelCloudRayState prepareFroxelCloudRayState(
 }
 
 void integrateFroxelCloudSpanInterval(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, FroxelCloudRayState state,
+    Sampler3D<half4> cloudShapeVolume, Sampler3D<half4> cloudDetailVolume, FroxelCloudRayState state,
     ActiveCloudSpanState spanState, UnpackedAtmosphericOptics unpackedOptics, float spanEntryMeters,
     float spanLengthMeters, float intervalLeftMeters, float intervalRightMeters, float priorTotalTransmittance,
     inout float sliceCloudTransmittance, inout float3 sliceCloudRadiance
@@ -194,10 +194,12 @@ void integrateFroxelCloudSpanInterval(
         const float segmentWeight = sliceCloudTransmittance * (1.0 - segmentTransmittance);
         const float3 stepSunlight = lerp(spanState.startSunlight, spanState.endSunlight, spanFraction);
         const float stepSunEnergy = max(stepSunlight.x, max(stepSunlight.y, stepSunlight.z));
-        const float undersideRelief =
-            lerp(1.0, lerp(0.45, 1.0, smoothstep(0.0, 0.35, heightFraction)), state.lightingContext.lowSunUndersideFactor);
+        const half undersideRelief = lerp(
+            half(1.0h),
+            lerp(half(0.45h), half(1.0h), smoothstep(half(0.0h), half(0.35h), half(heightFraction))),
+            state.lightingContext.lowSunUndersideFactor);
 
-        float3 directScattering = float3(0.0, 0.0, 0.0);
+        half3 directScattering = half3(0.0h, 0.0h, 0.0h);
         if (stepSunEnergy > 1.0e-5) {
             directScattering += evaluateVolumetricCloudSolarScattering(
                 cloudShapeVolume, cloudDetailVolume, shearedPosition, shearedUpUnit, sampleUpUnit,
@@ -216,18 +218,18 @@ void integrateFroxelCloudSpanInterval(
                 stepState, state.lightingContext.moonWrenningePhases, state.lightingContext.effectiveLunarGain,
                 stepSunEnergy, state.lightingContext.effectiveLunarCloudTint);
         }
-        const float3 totalScattering = directScattering + evaluateVolumetricCloudDiffuseAndThermalScattering(
+        const float3 totalScattering = float3(directScattering) + evaluateVolumetricCloudDiffuseAndThermalScattering(
             unpackedOptics.multiScatterTint, state.lightingContext.cloudTopDownPenetration,
             state.lightingContext.cloudTwilightWarmth, unpackedOptics.multiScatterWeight,
             state.lightingContext.diffuseSolarVisibility, state.solarLuminosityScale, heightFraction,
             state.lightingContext.hasThermalUnderglow, unpackedOptics.lowerThermalRadiance);
-        sliceCloudRadiance += segmentWeight * (state.lightingContext.cloudAlbedo * totalScattering);
+        sliceCloudRadiance += segmentWeight * (float3(state.lightingContext.cloudAlbedo) * totalScattering);
         sliceCloudTransmittance *= segmentTransmittance;
     }
 }
 
 void evaluateFroxelSliceClouds(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, FroxelCloudRayState state,
+    Sampler3D<half4> cloudShapeVolume, Sampler3D<half4> cloudDetailVolume, FroxelCloudRayState state,
     UnpackedAtmosphericOptics unpackedOptics, float sliceStartDistanceMeters, float sliceEndDistanceMeters,
     float priorTotalTransmittance, out float sliceCloudTransmittanceOut, out float3 sliceCloudRadianceOut
 ) {

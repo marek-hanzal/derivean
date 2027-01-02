@@ -1,5 +1,7 @@
 #pragma once
 
+#include "world/OctahedralNormalEncoding.slang"
+
 // Shared filmic post-processing structures and helpers:
 // - 256-bin GPU luminance histogram and asymmetric eye adaptation (Lagarde & de Rousiers 2014)
 // - Energy-conserving Dual-Kawase bloom with Karis firefly suppression (Jiménez 2014; Karis 2013)
@@ -81,27 +83,49 @@ float3 sanitizeFilmicRadiance(float3 radiance, float maximumValue) {
     return clamp(finiteRadiance, float3(0.0, 0.0, 0.0), float3(maximumValue, maximumValue, maximumValue));
 }
 
+half3 sanitizeFilmicRadianceHalf(float3 radiance, float maximumValue) {
+    return clampLinearRadianceToSafeHalf3(radiance, min(maximumValue, filmicMaximumSafeHalfFloatRadiance));
+}
+
 float evaluateRec709Luminance(float3 linearRadiance) {
     return dot(linearRadiance, float3(0.2126, 0.7152, 0.0722));
 }
 
-// Quadratic C1 soft-knee threshold: returns exact 0.0 for all matte rock below (threshold - softKnee)
-// and smoothly extracts excess linear radiance for incandescent sources, specular water glints, and solar optics.
-float3 applyPhysicalBloomSoftKnee(float3 linearRadiance, float4 thresholdAndKnee) {
-    const float peakChannel = max(linearRadiance.r, max(linearRadiance.g, linearRadiance.b));
-    if (peakChannel <= 1.0e-6) {
-        return float3(0.0, 0.0, 0.0);
+half evaluateRec709LuminanceHalf(half3 linearRadiance) {
+    return dot(linearRadiance, half3(0.2126h, 0.7152h, 0.0722h));
+}
+
+// Quadratic C1 soft-knee threshold in native fp16 wave math: returns exact 0.0 for all matte rock below
+// (threshold - softKnee) and smoothly extracts excess linear radiance for incandescent and solar sources.
+half3 applyPhysicalBloomSoftKneeHalf(half3 linearRadiance, float4 thresholdAndKnee) {
+    const half peakChannel = max(linearRadiance.r, max(linearRadiance.g, linearRadiance.b));
+    if (peakChannel <= half(1.0e-4h)) {
+        return half3(0.0h, 0.0h, 0.0h);
     }
-    const float softRamp = clamp(peakChannel - thresholdAndKnee.y, 0.0, thresholdAndKnee.z);
-    const float softContribution = softRamp * softRamp * thresholdAndKnee.w;
-    const float extracted = max(softContribution, peakChannel - thresholdAndKnee.x);
-    return linearRadiance * (max(extracted, 0.0) / peakChannel);
+    const half threshold = half(clamp(thresholdAndKnee.x, 0.0, 1024.0));
+    const half thresholdMinusKnee = half(clamp(thresholdAndKnee.y, -1024.0, 1024.0));
+    const half doubleKnee = half(clamp(thresholdAndKnee.z, 0.0, 1024.0));
+    const half inverseQuadKnee = half(clamp(thresholdAndKnee.w, 0.0, 1024.0));
+    const half softRamp = clamp(peakChannel - thresholdMinusKnee, half(0.0h), doubleKnee);
+    const half softContribution = softRamp * softRamp * inverseQuadKnee;
+    const half extracted = max(softContribution, peakChannel - threshold);
+    return linearRadiance * (max(extracted, half(0.0h)) / peakChannel);
+}
+
+float3 applyPhysicalBloomSoftKnee(float3 linearRadiance, float4 thresholdAndKnee) {
+    return float3(applyPhysicalBloomSoftKneeHalf(
+        sanitizeFilmicRadianceHalf(linearRadiance, filmicMaximumSafeHalfFloatRadiance), thresholdAndKnee));
 }
 
 // Partial Karis luminance-weighted average weight suppressing extreme sub-pixel specular and molten fireflies
 // while preserving genuine incandescent rift and solar highlight energy.
 float evaluateBloomKarisWeight(float3 linearColor) {
     const float luminance = evaluateRec709Luminance(linearColor);
+    return 1.0 / (1.0 + 0.18 * max(luminance, 0.0));
+}
+
+float evaluateBloomKarisWeightFromHalf(half3 linearColor) {
+    const float luminance = float(evaluateRec709LuminanceHalf(linearColor));
     return 1.0 / (1.0 + 0.18 * max(luminance, 0.0));
 }
 

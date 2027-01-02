@@ -7,6 +7,7 @@
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceValleyHaze.slang"
 #include "world/HighCirrusCloudSheet.slang"
+#include "world/OctahedralNormalEncoding.slang"
 #include "world/SkyAtmosphericShell.slang"
 #include "world/VolumetricCloudShell.slang"
 
@@ -83,8 +84,8 @@ void checkSurfaceForegroundCloudIntersection(
 }
 
 void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, Sampler3D aerialInscatterVolume,
-    Sampler3D aerialOpticalDepthVolume, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
+    Sampler3D<half4> cloudShapeVolume, Sampler3D<half4> cloudDetailVolume, Sampler3D<half4> aerialInscatterVolume,
+    Sampler3D<half4> aerialOpticalDepthVolume, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfacePointMeters,
     float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters, float3 localSunDirectionUnit,
     float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale, float planetRadiusMeters,
     float densityScaleHeightMeters, float atmospherePressureScale, float solarAngularRadiusRadians,
@@ -197,8 +198,8 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
 }
 
 float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
-    Sampler3D cloudShapeVolume, Sampler3D cloudDetailVolume, Sampler3D aerialInscatterVolume,
-    Sampler3D aerialOpticalDepthVolume, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfaceRadiance,
+    Sampler3D<half4> cloudShapeVolume, Sampler3D<half4> cloudDetailVolume, Sampler3D<half4> aerialInscatterVolume,
+    Sampler3D<half4> aerialOpticalDepthVolume, AtmosphereLookupSamplingUniforms lookupUniforms, float3 surfaceRadiance,
     float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float3 localObserverPositionMeters,
     float3 localSunDirectionUnit, float solarLuminosityScale, float3 localMoonDirectionUnit, float lunarIrradianceScale,
     float planetRadiusMeters, float densityScaleHeightMeters, float atmospherePressureScale,
@@ -217,5 +218,10 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         enableLunarEclipse, chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels,
         airTransmittance, airInscatter, lunarEclipseUmbraDepth, valleyHazeParameters, precomputedNormalizedEyeHeight
     );
-    return surfaceRadiance * airTransmittance + airInscatter;
+    const half3 safeSurfaceRadiance = clampLinearRadianceToSafeHalf3(surfaceRadiance);
+    const half3 safeTransmittance = half3(saturate(airTransmittance));
+    const half3 safeInscatter = clampLinearRadianceToSafeHalf3(airInscatter);
+    return float3(min(safeSurfaceRadiance * safeTransmittance + safeInscatter,
+                      half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
+                            half(maximumSafeHalfFloatRadiance))));
 }

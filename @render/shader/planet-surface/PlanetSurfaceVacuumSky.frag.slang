@@ -9,7 +9,7 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 #endif
 
 [shader("fragment")]
-float4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
+half4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     const float3 rightRayStep = ddx(input.worldRay);
     const float3 downRayStep = ddy(input.worldRay);
     const PlanetSurfaceSkyRayContext rayContext = buildPlanetSurfaceSkyRayContext(uniforms, input.worldRay);

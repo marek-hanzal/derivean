@@ -2,8 +2,10 @@
 
 #include "planet-surface/schema/DynamicBoulderAtlasData.hpp"
 #include "procedural-rock-mesh/fn/BuildProceduralRockBoulderMesh.hpp"
+#include "world/fn/OctahedralNormalEncoding.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -14,7 +16,7 @@ namespace derivean::render::world {
 // and exact cleavage-plane normals (Sutherland & Hodgman 1974; docs/credits.md).
 [[nodiscard]] inline DynamicBoulderAtlasData buildDynamicBoulderAtlasData() {
     DynamicBoulderAtlasData atlas{};
-    atlas.packedVertexWords.reserve(8192U);
+    atlas.packedVertexWords.reserve(4096U);
     atlas.triangleIndices.reserve(16384U);
 
     constexpr std::size_t maximumSixteenBitVertexCount =
@@ -35,8 +37,9 @@ namespace derivean::render::world {
 
         const auto firstIndex = static_cast<std::uint32_t>(atlas.triangleIndices.size());
         for (const engine::proceduralRockMesh::ProceduralRockVertex& vertex : boulderMesh.vertices) {
-            atlas.packedVertexWords.emplace_back(vertex.positionMeters, vertex.localTextureCoordinates.x);
-            atlas.packedVertexWords.emplace_back(vertex.unitNormal, vertex.localTextureCoordinates.y);
+            const float packedNormalWordAsFloat =
+                std::bit_cast<float>(packOctahedralNormalSnorm16x2(vertex.unitNormal));
+            atlas.packedVertexWords.emplace_back(vertex.positionMeters, packedNormalWordAsFloat);
         }
         for (const std::uint32_t localVertexIndex : boulderMesh.triangleIndices) {
             if (localVertexIndex >= boulderMesh.vertices.size()) {
