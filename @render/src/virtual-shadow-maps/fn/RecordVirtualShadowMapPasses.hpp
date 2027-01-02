@@ -117,8 +117,11 @@ struct VirtualShadowPassRecordInputs {
             return false;
         }
         SDL_BindGPUComputePipeline(allocatePass, pipelines.allocatePagesPipeline);
-        SDL_PushGPUComputeUniformData(inputs.commandBuffer, 0U, inputs.virtualShadowUniforms,
-                                      sizeof(VirtualShadowMapUniforms));
+        VirtualShadowMapUniforms allocateUniforms = *inputs.virtualShadowUniforms;
+        if (inputs.skipEmptyShadowRenderPass) {
+            allocateUniforms.frameAndBudgetParameters.y = 0U;
+        }
+        SDL_PushGPUComputeUniformData(inputs.commandBuffer, 0U, &allocateUniforms, sizeof(VirtualShadowMapUniforms));
         SDL_DispatchGPUCompute(allocatePass, 1U, 1U, 1U);
         SDL_EndGPUComputePass(allocatePass);
     }

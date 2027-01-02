@@ -1,9 +1,10 @@
-// Cohesive deterministic unit contract checks for display refresh detection, swapchain negotiation, Quiet Laptop Mode
-// state transitions, hybrid precision frame pacing, and F3 pacing badge formatting (258 lines).
+// Cohesive deterministic unit contract checks for display refresh detection, swapchain negotiation, fallback
+// anti-thrash, Quiet Laptop Mode state transitions, hybrid precision frame pacing, and F3 pacing badges (289 lines).
 #pragma once
 
 #include "desktop/fn/DesktopPrecisionFramePacer.hpp"
 #include "desktop/fn/DesktopQuietLaptopPacing.hpp"
+#include "device/fn/ApplySwapchainParameterFallback.hpp"
 #include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "device/fn/SwapchainPresentModeNegotiation.hpp"
 #include "temporal-super-resolution/fn/TemporalSuperResolutionGovernor.hpp"
@@ -63,6 +64,36 @@ namespace derivean::application::test {
         metalQuiet.allowedFramesInFlight != 1U || vulkanAdaptive.presentMode != SDL_GPU_PRESENTMODE_MAILBOX ||
         vulkanAdaptive.allowedFramesInFlight != 2U || vulkanCap60.presentMode != SDL_GPU_PRESENTMODE_VSYNC) {
         std::fprintf(stderr, "[frame-pacing-test] Swapchain present-mode negotiation contract failed.\n");
+        return false;
+    }
+
+    // Verify rejected MAILBOX clears supportsMailbox so subsequent frames stop retrying until capability refresh.
+    SwapchainPresentCapabilities mutableVulkanPresent = vulkanCapabilities;
+    SwapchainColorSpaceCapabilities standardColorCapabilities{};
+    SDL_GPUPresentMode appliedPresentMode = SDL_GPU_PRESENTMODE_VSYNC;
+    std::uint32_t presentApplyCalls = 0U;
+    for (int frameIndex = 0; frameIndex < 5; ++frameIndex) {
+        const auto targetPacing =
+            selectSwapchainPacingConfiguration(FramePacingPolicy::AdaptiveDisplayRefresh, mutableVulkanPresent);
+        if (frameIndex == 0 || targetPacing.presentMode != appliedPresentMode) {
+            const auto outcome = applySwapchainParametersWithCapabilityFallback(
+                SDL_GPU_SWAPCHAINCOMPOSITION_SDR, targetPacing.presentMode, standardColorCapabilities,
+                mutableVulkanPresent,
+                [&](SDL_GPUSwapchainComposition, SDL_GPUPresentMode candidatePresentMode) noexcept {
+                    ++presentApplyCalls;
+                    return candidatePresentMode == SDL_GPU_PRESENTMODE_VSYNC;
+                });
+            if (!outcome.configured) {
+                std::fprintf(stderr, "[frame-pacing-test] MAILBOX fallback to VSYNC failed unexpectedly.\n");
+                return false;
+            }
+            appliedPresentMode = outcome.appliedPresentMode;
+        }
+    }
+    if (appliedPresentMode != SDL_GPU_PRESENTMODE_VSYNC || mutableVulkanPresent.supportsMailbox ||
+        presentApplyCalls != 2U) {
+        std::fprintf(stderr, "[frame-pacing-test] MAILBOX fallback did not stop per-frame retries (calls=%u).\n",
+                     presentApplyCalls);
         return false;
     }
 

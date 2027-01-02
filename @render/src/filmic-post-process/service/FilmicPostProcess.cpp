@@ -1,8 +1,9 @@
-// Cohesion note (509 lines): owns FilmicPostProcess RAII lifecycle (pipelines, RGBA16F target, 32^3 AgX lookup,
+// Cohesion note (512 lines): owns FilmicPostProcess RAII lifecycle (pipelines, RGBA16F target, 32^3 AgX lookup,
 // 64x64 blue-noise dither lookup, histogram/adaptation buffers, SDR/EDR/HDR10 composite resolve, and readback helper).
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
+#include "device/fn/ResolveBackdropClearColor.hpp"
 #include "device/fn/SwapchainColorSpaceNegotiation.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "filmic-post-process/constant/BlueNoiseDitherTable.hpp"
@@ -376,9 +377,25 @@ bool FilmicPostProcess::applyAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUT
         viewport && viewport->w > 0 && viewport->h > 0 &&
         (viewport->x != 0 || viewport->y != 0 || static_cast<std::uint32_t>(viewport->w) != sceneWidthPixels_ ||
          static_cast<std::uint32_t>(viewport->h) != sceneHeightPixels_);
+    device::SwapchainColorSpaceConfiguration activeDisplayOutput{};
+    if (parameters.displayOutputOverride.has_value()) {
+        activeDisplayOutput = *parameters.displayOutputOverride;
+    } else if (graphicsDevice_ != nullptr && destinationFormat == graphicsDevice_->swapchainFormat() &&
+               graphicsDevice_->activeHdrOutputMode() != device::DisplayOutputMode::StandardDynamicRange) {
+        activeDisplayOutput = graphicsDevice_->swapchainColorSpaceConfiguration();
+    }
+    const float clampedPaperWhiteNits = std::clamp(activeDisplayOutput.sdrPaperWhiteNits,
+                                                   device::minimumSdrPaperWhiteNits, device::maximumSdrPaperWhiteNits);
+    const float clampedPeakNits =
+        std::clamp(activeDisplayOutput.displayPeakLuminanceNits, device::minimumDisplayPeakLuminanceNits,
+                   device::maximumDisplayPeakLuminanceNits);
+    const float clampedHeadroom =
+        std::clamp(activeDisplayOutput.displayHdrHeadroom, 1.0f, device::maximumSafeHdrHeadroomLinear);
+    constexpr SDL_FColor filmicBackdropSrgbColor{0.010f, 0.012f, 0.018f, 1.0f};
     const SDL_GPUColorTargetInfo resolveTarget{
         .texture = destinationTarget,
-        .clear_color = {0.010f, 0.012f, 0.018f, 1.0f},
+        .clear_color = device::resolveBackdropClearColorForDisplayOutput(
+            filmicBackdropSrgbColor, activeDisplayOutput.activeOutputMode, clampedPaperWhiteNits),
         .load_op = partialViewport ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_DONT_CARE,
         .store_op = SDL_GPU_STOREOP_STORE,
     };
@@ -394,20 +411,6 @@ bool FilmicPostProcess::applyAndResolve(SDL_GPUCommandBuffer* commands, SDL_GPUT
         blueNoiseDitherFrameIndexMask;
     const float packedBlueNoiseDitherControl =
         parameters.blueNoiseDitherEnabled ? static_cast<float>(effectiveBlueNoiseFrameIndex) : -1.0f;
-    device::SwapchainColorSpaceConfiguration activeDisplayOutput{};
-    if (parameters.displayOutputOverride.has_value()) {
-        activeDisplayOutput = *parameters.displayOutputOverride;
-    } else if (graphicsDevice_ != nullptr && destinationFormat == graphicsDevice_->swapchainFormat() &&
-               graphicsDevice_->activeHdrOutputMode() != device::DisplayOutputMode::StandardDynamicRange) {
-        activeDisplayOutput = graphicsDevice_->swapchainColorSpaceConfiguration();
-    }
-    const float clampedPaperWhiteNits = std::clamp(activeDisplayOutput.sdrPaperWhiteNits,
-                                                   device::minimumSdrPaperWhiteNits, device::maximumSdrPaperWhiteNits);
-    const float clampedPeakNits =
-        std::clamp(activeDisplayOutput.displayPeakLuminanceNits, device::minimumDisplayPeakLuminanceNits,
-                   device::maximumDisplayPeakLuminanceNits);
-    const float clampedHeadroom =
-        std::clamp(activeDisplayOutput.displayHdrHeadroom, 1.0f, device::maximumSafeHdrHeadroomLinear);
     const FilmicCompositeUniforms compositeUniforms{
         .bloomAndGlareParameters =
             {

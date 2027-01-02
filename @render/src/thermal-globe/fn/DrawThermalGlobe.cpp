@@ -1,12 +1,12 @@
-// Cohesive ThermalGlobe pipeline acquisition and orbital/flat-map draw encoder (286 lines): builds cached fullscreen
+// Cohesive ThermalGlobe pipeline acquisition and orbital/flat-map draw encoder (254 lines): builds cached fullscreen
 // PSOs, packs uniforms with active SDR/EDR/HDR10 display output metadata, and records the fullscreen render pass.
 #include "thermal-globe/fn/DrawThermalGlobe.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "camera/fn/OrbitalOrientationOperations.hpp"
-#include "device/fn/ConvertHighDynamicRangeReadback.hpp"
 #include "device/fn/GpuCommandCounters.hpp"
+#include "device/fn/ResolveBackdropClearColor.hpp"
 #include "device/fn/SwapchainColorSpaceNegotiation.hpp"
 #include "eclipse-light/fn/ComputePlanetaryUmbralRefraction.hpp"
 #include "globe-axis/fn/ProjectGlobeAxis.hpp"
@@ -22,41 +22,6 @@
 #include <glm/vec3.hpp>
 
 namespace derivean::render::world {
-namespace {
-
-[[nodiscard]] SDL_FColor resolveThermalGlobeClearColor(bool outputLinearHdr,
-                                                       device::DisplayOutputMode displayOutputMode,
-                                                       float paperWhiteLuminanceNits) noexcept {
-    if (outputLinearHdr) {
-        return {0.0f, 0.0f, 0.0f, 1.0f};
-    }
-    constexpr double backdropSrgbRed = 0.010;
-    constexpr double backdropSrgbGreen = 0.012;
-    constexpr double backdropSrgbBlue = 0.018;
-    if (displayOutputMode == device::DisplayOutputMode::StandardDynamicRange) {
-        return {static_cast<float>(backdropSrgbRed), static_cast<float>(backdropSrgbGreen),
-                static_cast<float>(backdropSrgbBlue), 1.0f};
-    }
-    // All three backdrop components lie strictly inside the linear sRGB toe (<= 0.04045).
-    const double linearRed = backdropSrgbRed / 12.92;
-    const double linearGreen = backdropSrgbGreen / 12.92;
-    const double linearBlue = backdropSrgbBlue / 12.92;
-    if (displayOutputMode == device::DisplayOutputMode::AppleExtendedDynamicRange) {
-        return {static_cast<float>(linearRed), static_cast<float>(linearGreen), static_cast<float>(linearBlue), 1.0f};
-    }
-    const double paperWhiteNits = static_cast<double>(paperWhiteLuminanceNits);
-    const double rec2020RedNits =
-        (0.627404 * linearRed + 0.329282 * linearGreen + 0.043313 * linearBlue) * paperWhiteNits;
-    const double rec2020GreenNits =
-        (0.069097 * linearRed + 0.919540 * linearGreen + 0.011361 * linearBlue) * paperWhiteNits;
-    const double rec2020BlueNits =
-        (0.016391 * linearRed + 0.088013 * linearGreen + 0.895596 * linearBlue) * paperWhiteNits;
-    return {static_cast<float>(device::encodeNitsToPqSt2084Reference(rec2020RedNits)),
-            static_cast<float>(device::encodeNitsToPqSt2084Reference(rec2020GreenNits)),
-            static_cast<float>(device::encodeNitsToPqSt2084Reference(rec2020BlueNits)), 1.0f};
-}
-
-} // namespace
 
 SDL_GPUGraphicsPipeline* acquireThermalGlobePipeline(const device::GraphicsDevice& graphicsDevice,
                                                      SDL_GPUTextureFormat targetFormat) {
@@ -251,10 +216,13 @@ bool drawThermalGlobe(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* color
         uniforms.rootHierarchyNodeIndices = storageBuffers.rootHierarchyNodeIndices();
     }
 
+    constexpr SDL_FColor thermalGlobeBackdropSrgbColor{0.010f, 0.012f, 0.018f, 1.0f};
     SDL_GPUColorTargetInfo target{};
     target.texture = colorTarget;
     target.clear_color =
-        resolveThermalGlobeClearColor(outputLinearHdr, activeDisplayOutputMode, clampedPaperWhiteLuminanceNits);
+        outputLinearHdr ? SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f}
+                        : device::resolveBackdropClearColorForDisplayOutput(
+                              thermalGlobeBackdropSrgbColor, activeDisplayOutputMode, clampedPaperWhiteLuminanceNits);
     target.load_op = SDL_GPU_LOADOP_CLEAR;
     target.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commandBuffer, &target, 1U, nullptr);

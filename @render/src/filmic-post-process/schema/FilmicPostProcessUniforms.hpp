@@ -29,11 +29,13 @@ struct alignas(16) DualKawaseDownsampleUniforms {
     glm::vec4 thresholdAndKnee{};
     glm::uvec4 destinationDimensionsAndFlags{};
     glm::vec4 exposureParameters{};
+    glm::vec4 validSourceCoordinateBounds{};
 };
 
 struct alignas(16) DualKawaseUpsampleUniforms {
     glm::vec4 inverseDestinationAndScatterWeight{};
     glm::uvec4 destinationDimensions{};
+    glm::vec4 validSourceCoordinateBounds{};
 };
 
 struct alignas(16) FilmicDisplayLookupBakeUniforms {
@@ -52,8 +54,8 @@ struct alignas(16) FilmicCompositeUniforms {
 static_assert(sizeof(LuminanceHistogramBuildUniforms) == 48U);
 static_assert(sizeof(EyeAdaptationResolveUniforms) == 48U);
 static_assert(sizeof(EyeAdaptationStateRecord) == 16U);
-static_assert(sizeof(DualKawaseDownsampleUniforms) == 64U);
-static_assert(sizeof(DualKawaseUpsampleUniforms) == 32U);
+static_assert(sizeof(DualKawaseDownsampleUniforms) == 80U);
+static_assert(sizeof(DualKawaseUpsampleUniforms) == 48U);
 static_assert(sizeof(FilmicDisplayLookupBakeUniforms) == 16U);
 static_assert(sizeof(FilmicCompositeUniforms) == 96U);
 

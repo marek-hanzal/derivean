@@ -1,7 +1,8 @@
 // Cohesive RAII lifecycle, swapchain pacing & HDR color-space negotiation, unified-memory upload ring ownership, and
-// thread-safe single-flight pipeline registry for SDL_GPUDevice (501 lines).
+// thread-safe single-flight pipeline registry for SDL_GPUDevice (509 lines).
 #include "device/service/GraphicsDevice.hpp"
 
+#include "device/fn/ApplySwapchainParameterFallback.hpp"
 #include "device/fn/CreateEmbeddedShaders.hpp"
 #include "device/fn/SwapchainColorSpaceNegotiation.hpp"
 #include "device/fn/SwapchainPresentModeNegotiation.hpp"
@@ -104,8 +105,10 @@ bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation,
     return true;
 }
 
-bool GraphicsDevice::applySwapchainParameters(SwapchainPacingConfiguration targetPacingConfiguration,
-                                              SwapchainColorSpaceConfiguration targetColorSpaceConfiguration) noexcept {
+bool GraphicsDevice::applySwapchainParameters(
+    SwapchainPacingConfiguration targetPacingConfiguration,
+    SwapchainColorSpaceConfiguration targetColorSpaceConfiguration,
+    decltype(&SDL_SetGPUSwapchainParameters) setSwapchainParameters) noexcept {
     if (gpuDevice_ == nullptr) {
         return false;
     }
@@ -115,29 +118,28 @@ bool GraphicsDevice::applySwapchainParameters(SwapchainPacingConfiguration targe
         swapchainFormat_ = targetColorSpaceConfiguration.swapchainTextureFormat;
         return true;
     }
+    if (setSwapchainParameters == nullptr) {
+        setSwapchainParameters = SDL_SetGPUSwapchainParameters;
+    }
 
     const bool compositionOrPresentNeedsUpdate =
         !swapchainParametersApplied_ ||
         swapchainPacingConfiguration_.presentMode != targetPacingConfiguration.presentMode ||
         swapchainColorSpaceConfiguration_.swapchainComposition != targetColorSpaceConfiguration.swapchainComposition;
     if (compositionOrPresentNeedsUpdate) {
-        SDL_GPUSwapchainComposition appliedComposition = targetColorSpaceConfiguration.swapchainComposition;
-        SDL_GPUPresentMode appliedPresentMode = targetPacingConfiguration.presentMode;
-        bool configured = SDL_SetGPUSwapchainParameters(gpuDevice_, window_, appliedComposition, appliedPresentMode);
-        if (!configured && appliedComposition != SDL_GPU_SWAPCHAINCOMPOSITION_SDR) {
-            appliedComposition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
-            configured = SDL_SetGPUSwapchainParameters(gpuDevice_, window_, appliedComposition, appliedPresentMode);
-        }
-        if (!configured && appliedPresentMode != SDL_GPU_PRESENTMODE_VSYNC) {
-            appliedPresentMode = SDL_GPU_PRESENTMODE_VSYNC;
-            configured = SDL_SetGPUSwapchainParameters(gpuDevice_, window_, appliedComposition, appliedPresentMode);
-        }
-        if (!configured) {
+        const SwapchainParameterFallbackOutcome fallbackOutcome = applySwapchainParametersWithCapabilityFallback(
+            targetColorSpaceConfiguration.swapchainComposition, targetPacingConfiguration.presentMode,
+            swapchainColorSpaceCapabilities_, swapchainPresentCapabilities_,
+            [this, setSwapchainParameters](SDL_GPUSwapchainComposition candidateComposition,
+                                           SDL_GPUPresentMode candidatePresentMode) noexcept {
+                return setSwapchainParameters(gpuDevice_, window_, candidateComposition, candidatePresentMode);
+            });
+        if (!fallbackOutcome.configured) {
             return false;
         }
-        targetPacingConfiguration.presentMode = appliedPresentMode;
-        targetPacingConfiguration.tearFree = (appliedPresentMode != SDL_GPU_PRESENTMODE_IMMEDIATE);
-        targetColorSpaceConfiguration.swapchainComposition = appliedComposition;
+        targetPacingConfiguration.presentMode = fallbackOutcome.appliedPresentMode;
+        targetPacingConfiguration.tearFree = (fallbackOutcome.appliedPresentMode != SDL_GPU_PRESENTMODE_IMMEDIATE);
+        targetColorSpaceConfiguration.swapchainComposition = fallbackOutcome.appliedComposition;
         swapchainFormat_ = SDL_GetGPUSwapchainTextureFormat(gpuDevice_, window_);
         displayHdrProperties_ = queryWindowDisplayHdrProperties(window_);
     }
@@ -166,7 +168,8 @@ bool GraphicsDevice::applySwapchainParameters(SwapchainPacingConfiguration targe
     return true;
 }
 
-bool GraphicsDevice::configureSwapchainPacing(FramePacingPolicy policy) noexcept {
+bool GraphicsDevice::configureSwapchainPacing(
+    FramePacingPolicy policy, decltype(&SDL_SetGPUSwapchainParameters) setSwapchainParameters) noexcept {
     if (gpuDevice_ == nullptr) {
         return false;
     }
@@ -178,11 +181,12 @@ bool GraphicsDevice::configureSwapchainPacing(FramePacingPolicy policy) noexcept
         swapchainPacingConfiguration_.policy = policy;
         return true;
     }
-    return applySwapchainParameters(targetPacing, swapchainColorSpaceConfiguration_);
+    return applySwapchainParameters(targetPacing, swapchainColorSpaceConfiguration_, setSwapchainParameters);
 }
 
-bool GraphicsDevice::configureSwapchainColorSpace(HighDynamicRangePreference preference,
-                                                  bool allowHiddenWindowHighDynamicRange) noexcept {
+bool GraphicsDevice::configureSwapchainColorSpace(
+    HighDynamicRangePreference preference, bool allowHiddenWindowHighDynamicRange,
+    decltype(&SDL_SetGPUSwapchainParameters) setSwapchainParameters) noexcept {
     if (gpuDevice_ == nullptr) {
         return false;
     }
@@ -194,10 +198,13 @@ bool GraphicsDevice::configureSwapchainColorSpace(HighDynamicRangePreference pre
     const SwapchainColorSpaceConfiguration targetColorSpace =
         selectSwapchainColorSpaceConfiguration(highDynamicRangePreference_, swapchainColorSpaceCapabilities_,
                                                displayHdrProperties_, allowHiddenWindowHighDynamicRange_);
-    return applySwapchainParameters(swapchainPacingConfiguration_, targetColorSpace);
+    return applySwapchainParameters(swapchainPacingConfiguration_, targetColorSpace, setSwapchainParameters);
 }
 
 DisplayRefreshMetrics GraphicsDevice::refreshDisplayMetrics() noexcept {
+    if (gpuDevice_ != nullptr) {
+        swapchainPresentCapabilities_ = querySwapchainPresentCapabilities(gpuDevice_, window_);
+    }
     displayRefreshMetrics_ = queryWindowDisplayRefreshMetrics(window_);
     return displayRefreshMetrics_;
 }
@@ -206,6 +213,7 @@ SwapchainColorSpaceConfiguration GraphicsDevice::refreshDisplayColorSpace() noex
     if (gpuDevice_ == nullptr) {
         return swapchainColorSpaceConfiguration_;
     }
+    swapchainPresentCapabilities_ = querySwapchainPresentCapabilities(gpuDevice_, window_);
     swapchainColorSpaceCapabilities_ = querySwapchainColorSpaceCapabilities(gpuDevice_, window_);
     displayHdrProperties_ = queryWindowDisplayHdrProperties(window_);
     static_cast<void>(configureSwapchainColorSpace(highDynamicRangePreference_, allowHiddenWindowHighDynamicRange_));

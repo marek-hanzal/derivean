@@ -1,9 +1,10 @@
-// Cohesive RAII GPU service (370 lines): owns persistent 4096x4096 D32_FLOAT Virtual Shadow Map physical page pool,
+// Cohesive RAII GPU service (367 lines): owns persistent 4096x4096 D32_FLOAT Virtual Shadow Map physical page pool,
 // toroidal clipmap epoch state, steady-frame TBDR bypass, live surface ledger invalidation, and async DMA telemetry.
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "virtual-shadow-maps/fn/AcquireVirtualShadowMapPipelines.hpp"
+#include "virtual-shadow-maps/fn/ApplyVirtualShadowCounterWords.hpp"
 #include "virtual-shadow-maps/fn/RecordVirtualShadowMapPasses.hpp"
 #include "virtual-shadow-maps/fn/VirtualShadowMapResourceHelpers.hpp"
 
@@ -150,6 +151,12 @@ bool VirtualShadowMapRenderer::prepareAndRecordComputePasses(
     const bool skipEmptyShadowRenderPass = physicalAtlasClearedOnce_ && !sceneOrCameraChanged &&
                                            lastHarvestedFrameIndex_ >= lastMutationOrCameraChangeFrame_ &&
                                            lastHarvestedDirtyOrDeferredCount_ == 0U;
+    if (skipEmptyShadowRenderPass) {
+        // Zero the dirty-page allocation budget whenever Pass 4/5 are bypassed so Pass 3 refreshes MRU timestamps on
+        // cached hits without stamping ValidDepth on newly exposed jitter/animated pages, incrementing deferred counts
+        // to wake Pass 4/5 cleanly on the next frame.
+        currentUniforms_.frameAndBudgetParameters.y = 0U;
+    }
 
     const auto started = std::chrono::steady_clock::now();
     const detail::VirtualShadowPassRecordInputs recordInputs{
@@ -273,18 +280,8 @@ void VirtualShadowMapRenderer::finishSubmission(bool wasSubmitted) noexcept {
 
 void VirtualShadowMapRenderer::applyCounterWordsToTelemetry(
     const std::array<std::uint32_t, virtualShadowCounterWordCount>& words) noexcept {
-    telemetry_.requestedPageCount = words[0U];
-    telemetry_.cachedHitPageCount = words[1U];
-    telemetry_.renderedDirtyPageCount = words[2U];
-    telemetry_.allocatedPhysicalPages = words[3U];
-    telemetry_.evictedPhysicalPages = words[4U];
-    telemetry_.pendingBudgetDeferredPages = words[5U];
-    lastHarvestedFrameIndex_ = words[6U];
-    lastHarvestedDirtyOrDeferredCount_ = words[2U] + words[5U];
-    telemetry_.pageCacheHitRate =
-        (telemetry_.requestedPageCount > 0U)
-            ? (static_cast<double>(telemetry_.cachedHitPageCount) / static_cast<double>(telemetry_.requestedPageCount))
-            : 1.0;
+    static_cast<void>(applyVirtualShadowCounterWords(telemetry_, lastHarvestedFrameIndex_,
+                                                     lastHarvestedDirtyOrDeferredCount_, words));
 }
 
 void VirtualShadowMapRenderer::harvestTelemetryReadbackSlot(VirtualShadowTelemetryReadbackSlot& slot) noexcept {

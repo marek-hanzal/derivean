@@ -1,10 +1,13 @@
-// Cohesive HDR display test helper header (269 lines): swapchain color-space negotiation unit contracts, RGBA16F
-// texture upload, aligned GPU readback download, and BGRA8 / RGBA16F / R10G10B10A2 / RGB24 pixel samplers.
+// Cohesive HDR display test helper header (370 lines): swapchain color-space negotiation, backdrop clear encoding,
+// fallback capability anti-thrash unit contracts, RGBA16F upload, aligned GPU readback, and pixel samplers.
 #pragma once
 
+#include "device/fn/ApplySwapchainParameterFallback.hpp"
 #include "device/fn/ConvertHighDynamicRangeReadback.hpp"
 #include "device/fn/DisplayOutputMetadata.hpp"
+#include "device/fn/ResolveBackdropClearColor.hpp"
 #include "device/fn/SwapchainColorSpaceNegotiation.hpp"
+#include "device/fn/SwapchainPresentModeNegotiation.hpp"
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -106,9 +109,107 @@ namespace derivean::application::test::hdrDisplay {
                                 parseHighDynamicRangePreference("auto") == HighDynamicRangePreference::Automatic &&
                                 parseHighDynamicRangePreference("off") == HighDynamicRangePreference::ForceSdr;
 
-    std::printf("[hdr-display-test] unit appleEdr=%d windowsHdr10=%d peakClamp=%d fallbacks=%d\n",
-                appleEdrValid ? 1 : 0, windowsHdr10Valid ? 1 : 0, peakClampedValid ? 1 : 0, fallbacksValid ? 1 : 0);
-    return appleEdrValid && windowsHdr10Valid && peakClampedValid && fallbacksValid;
+    // 4. Shared SDR/EDR/HDR10 backdrop clear color encoding parity across toe and gamma-curve sRGB values.
+    constexpr SDL_FColor backdropStandardRgb{0.010f, 0.012f, 0.018f, 1.0f};
+    const SDL_FColor standardDynamicRangeBackdrop =
+        resolveBackdropClearColorForDisplayOutput(backdropStandardRgb, DisplayOutputMode::StandardDynamicRange, 200.0f);
+    const SDL_FColor extendedDynamicRangeBackdrop = resolveBackdropClearColorForDisplayOutput(
+        backdropStandardRgb, DisplayOutputMode::AppleExtendedDynamicRange, 200.0f);
+    const SDL_FColor highDynamicRange10Backdrop =
+        resolveBackdropClearColorForDisplayOutput(backdropStandardRgb, DisplayOutputMode::Hdr10PqRec2020, 200.0f);
+    const SDL_FColor extendedDynamicRangeMiddleGray = resolveBackdropClearColorForDisplayOutput(
+        SDL_FColor{0.5f, 0.5f, 0.5f, 1.0f}, DisplayOutputMode::AppleExtendedDynamicRange, 200.0f);
+    const double expectedLinearMiddleGray = std::pow((0.5 + 0.055) / 1.055, 2.4);
+    const double expectedLinearBlue = 0.018 / 12.92;
+    const double expectedRec2020BlueNits =
+        (0.016391 * (0.010 / 12.92) + 0.088013 * (0.012 / 12.92) + 0.895596 * expectedLinearBlue) * 200.0;
+    const bool backdropClearValid =
+        standardDynamicRangeBackdrop.r == backdropStandardRgb.r &&
+        standardDynamicRangeBackdrop.g == backdropStandardRgb.g &&
+        standardDynamicRangeBackdrop.b == backdropStandardRgb.b &&
+        std::abs(extendedDynamicRangeBackdrop.b - static_cast<float>(expectedLinearBlue)) < 1.0e-6f &&
+        extendedDynamicRangeBackdrop.b < backdropStandardRgb.b * 0.1f &&
+        std::abs(extendedDynamicRangeMiddleGray.r - static_cast<float>(expectedLinearMiddleGray)) < 1.0e-5f &&
+        std::abs(highDynamicRange10Backdrop.b -
+                 static_cast<float>(encodeNitsToPqSt2084Reference(expectedRec2020BlueNits))) < 1.0e-5f;
+
+    // 5. Rejected HDR composition or MAILBOX present mode clears the rejected capability flag and stops per-frame
+    //    swapchain thrashing until capabilities are refreshed.
+    SwapchainColorSpaceCapabilities mutableMetalCapabilities = metalCapabilities;
+    SwapchainPresentCapabilities mutableMetalPresent{.supportsVsync = true, .isMetalBackend = true};
+    SDL_GPUSwapchainComposition appliedMetalComposition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+    std::uint32_t metalApplyCalls = 0U;
+    for (int frameIndex = 0; frameIndex < 6; ++frameIndex) {
+        const auto targetColorSpace = selectSwapchainColorSpaceConfiguration(
+            HighDynamicRangePreference::Automatic, mutableMetalCapabilities, appleXdrProperties);
+        if (frameIndex == 0 || targetColorSpace.swapchainComposition != appliedMetalComposition) {
+            const auto outcome = applySwapchainParametersWithCapabilityFallback(
+                targetColorSpace.swapchainComposition, SDL_GPU_PRESENTMODE_VSYNC, mutableMetalCapabilities,
+                mutableMetalPresent,
+                [&](SDL_GPUSwapchainComposition candidateComposition, SDL_GPUPresentMode) noexcept {
+                    ++metalApplyCalls;
+                    return candidateComposition == SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+                });
+            if (!outcome.configured) {
+                return false;
+            }
+            appliedMetalComposition = outcome.appliedComposition;
+        }
+    }
+    const bool metalFallbackStoppedThrash = appliedMetalComposition == SDL_GPU_SWAPCHAINCOMPOSITION_SDR &&
+                                            !mutableMetalCapabilities.supportsHdrExtendedLinear &&
+                                            metalApplyCalls == 2U;
+
+    SwapchainColorSpaceCapabilities mutableWindowsCapabilities = windowsCapabilities;
+    SwapchainPresentCapabilities mutableWindowsPresent{
+        .supportsVsync = true,
+        .supportsMailbox = true,
+        .supportsImmediate = false,
+        .isMetalBackend = false,
+    };
+    std::uint32_t mailboxOnlyRejectCalls = 0U;
+    const auto mailboxOnlyRejectOutcome = applySwapchainParametersWithCapabilityFallback(
+        SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084, SDL_GPU_PRESENTMODE_MAILBOX, mutableWindowsCapabilities,
+        mutableWindowsPresent, [&](SDL_GPUSwapchainComposition, SDL_GPUPresentMode candidatePresentMode) noexcept {
+            ++mailboxOnlyRejectCalls;
+            return candidatePresentMode == SDL_GPU_PRESENTMODE_VSYNC;
+        });
+    const bool mailboxRejectPreservedHighDynamicRange10 =
+        mailboxOnlyRejectOutcome.configured &&
+        mailboxOnlyRejectOutcome.appliedComposition == SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084 &&
+        mailboxOnlyRejectOutcome.appliedPresentMode == SDL_GPU_PRESENTMODE_VSYNC &&
+        mutableWindowsCapabilities.supportsHdr10St2084 && !mutableWindowsPresent.supportsMailbox &&
+        mailboxOnlyRejectCalls == 2U;
+
+    SwapchainColorSpaceCapabilities bothRejectCapabilities = windowsCapabilities;
+    SwapchainPresentCapabilities bothRejectPresent{
+        .supportsVsync = true,
+        .supportsMailbox = true,
+        .supportsImmediate = false,
+        .isMetalBackend = false,
+    };
+    const auto bothRejectOutcome = applySwapchainParametersWithCapabilityFallback(
+        SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084, SDL_GPU_PRESENTMODE_MAILBOX, bothRejectCapabilities,
+        bothRejectPresent,
+        [](SDL_GPUSwapchainComposition candidateComposition, SDL_GPUPresentMode candidatePresentMode) noexcept {
+            return candidateComposition == SDL_GPU_SWAPCHAINCOMPOSITION_SDR &&
+                   candidatePresentMode == SDL_GPU_PRESENTMODE_VSYNC;
+        });
+    const bool bothRejectClearedBoth =
+        bothRejectOutcome.configured && bothRejectOutcome.appliedComposition == SDL_GPU_SWAPCHAINCOMPOSITION_SDR &&
+        bothRejectOutcome.appliedPresentMode == SDL_GPU_PRESENTMODE_VSYNC &&
+        !bothRejectCapabilities.supportsHdr10St2084 && !bothRejectCapabilities.supportsHdrExtendedLinear &&
+        !bothRejectPresent.supportsMailbox;
+
+    const bool fallbackAntiThrashValid =
+        metalFallbackStoppedThrash && mailboxRejectPreservedHighDynamicRange10 && bothRejectClearedBoth;
+
+    std::printf("[hdr-display-test] unit appleEdr=%d windowsHdr10=%d peakClamp=%d fallbacks=%d backdrop=%d "
+                "antiThrash=%d\n",
+                appleEdrValid ? 1 : 0, windowsHdr10Valid ? 1 : 0, peakClampedValid ? 1 : 0, fallbacksValid ? 1 : 0,
+                backdropClearValid ? 1 : 0, fallbackAntiThrashValid ? 1 : 0);
+    return appleEdrValid && windowsHdr10Valid && peakClampedValid && fallbacksValid && backdropClearValid &&
+           fallbackAntiThrashValid;
 }
 
 [[nodiscard]] inline bool uploadRgba16FloatTexture(SDL_GPUDevice* gpuDevice, SDL_GPUTexture* targetTexture,

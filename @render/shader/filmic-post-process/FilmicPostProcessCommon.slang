@@ -49,6 +49,8 @@ struct DualKawaseDownsampleUniforms {
     uint4 destinationDimensionsAndFlags;
     // x: manualExposureScale, yzw: reserved.
     float4 exposureParameters;
+    // xy: minimum valid source texture coordinate, zw: maximum valid source texture coordinate.
+    float4 validSourceCoordinateBounds;
 };
 
 struct DualKawaseUpsampleUniforms {
@@ -56,6 +58,8 @@ struct DualKawaseUpsampleUniforms {
     float4 inverseDestinationAndScatterWeight;
     // x: destinationWidthPixels, y: destinationHeightPixels, zw: reserved.
     uint4 destinationDimensions;
+    // xy: minimum valid source texture coordinate, zw: maximum valid source texture coordinate.
+    float4 validSourceCoordinateBounds;
 };
 
 struct FilmicDisplayLookupBakeUniforms {

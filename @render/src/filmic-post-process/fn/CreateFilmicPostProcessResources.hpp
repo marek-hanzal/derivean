@@ -11,6 +11,7 @@
 #include <glm/vec4.hpp>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace derivean::render::filmicPostProcess {
 
@@ -19,30 +20,60 @@ namespace derivean::render::filmicPostProcess {
     return (extentPixels + groupSize - 1U) / groupSize;
 }
 
+[[nodiscard]] inline glm::vec4 computeValidSourceTextureCoordinateBounds(
+    std::uint32_t backingWidthPixels, std::uint32_t backingHeightPixels, std::uint32_t validOriginX,
+    std::uint32_t validOriginY, std::uint32_t validExtentWidthPixels, std::uint32_t validExtentHeightPixels) noexcept {
+    if (backingWidthPixels == 0U || backingHeightPixels == 0U) {
+        return {0.0f, 0.0f, 1.0f, 1.0f};
+    }
+    const auto computeAxisBounds = [](std::uint32_t backingExtent, std::uint32_t validOrigin,
+                                      std::uint32_t validExtent) noexcept -> std::pair<float, float> {
+        const std::uint32_t clampedOrigin = std::min(validOrigin, backingExtent - 1U);
+        const std::uint32_t clampedExtent = std::min(std::max(validExtent, 1U), backingExtent - clampedOrigin);
+        const std::uint32_t maximumPixel = clampedOrigin + clampedExtent - 1U;
+        const float inverseBackingExtent = 1.0f / static_cast<float>(backingExtent);
+        // Sub-texel guard keeps 2x2 hardware bilinear footprints strictly inside [clampedOrigin, maximumPixel]
+        // even when adjacent unwritten or aliased texels hold NaN/Inf.
+        constexpr float bilinearGuardTexels = 0.005f;
+        const bool hasInvalidLowerNeighbor = clampedOrigin > 0U;
+        const bool hasInvalidUpperNeighbor = (maximumPixel + 1U) < backingExtent;
+        if (clampedExtent == 1U) {
+            if (!hasInvalidLowerNeighbor && hasInvalidUpperNeighbor) {
+                const float safeEdgeCoordinate = 0.25f * inverseBackingExtent;
+                return {safeEdgeCoordinate, safeEdgeCoordinate};
+            }
+            if (hasInvalidLowerNeighbor && !hasInvalidUpperNeighbor) {
+                const float safeEdgeCoordinate = (static_cast<float>(maximumPixel) + 0.75f) * inverseBackingExtent;
+                return {safeEdgeCoordinate, safeEdgeCoordinate};
+            }
+            const float centerCoordinate = (static_cast<float>(clampedOrigin) + 0.5f) * inverseBackingExtent;
+            return {centerCoordinate, centerCoordinate};
+        }
+        const float minimumCoordinate =
+            (static_cast<float>(clampedOrigin) + 0.5f + (hasInvalidLowerNeighbor ? bilinearGuardTexels : 0.0f)) *
+            inverseBackingExtent;
+        const float maximumCoordinate =
+            (static_cast<float>(maximumPixel) + 0.5f - (hasInvalidUpperNeighbor ? bilinearGuardTexels : 0.0f)) *
+            inverseBackingExtent;
+        return {minimumCoordinate, std::max(minimumCoordinate, maximumCoordinate)};
+    };
+    const auto [minimumX, maximumX] = computeAxisBounds(backingWidthPixels, validOriginX, validExtentWidthPixels);
+    const auto [minimumY, maximumY] = computeAxisBounds(backingHeightPixels, validOriginY, validExtentHeightPixels);
+    return {minimumX, minimumY, maximumX, maximumY};
+}
+
 [[nodiscard]] inline glm::vec4 computeFilmicActiveViewportCoordinateBounds(
     std::uint32_t sceneWidthPixels, std::uint32_t sceneHeightPixels, const std::optional<SDL_Rect>& viewport) noexcept {
     if (sceneWidthPixels == 0U || sceneHeightPixels == 0U) {
         return {0.0f, 0.0f, 1.0f, 1.0f};
     }
-    const float inverseSceneWidth = 1.0f / static_cast<float>(sceneWidthPixels);
-    const float inverseSceneHeight = 1.0f / static_cast<float>(sceneHeightPixels);
     const bool hasCustomViewport = viewport && viewport->w > 0 && viewport->h > 0;
     const std::uint32_t originX = hasCustomViewport ? static_cast<std::uint32_t>(std::max(viewport->x, 0)) : 0U;
     const std::uint32_t originY = hasCustomViewport ? static_cast<std::uint32_t>(std::max(viewport->y, 0)) : 0U;
     const std::uint32_t extentWidth = hasCustomViewport ? static_cast<std::uint32_t>(viewport->w) : sceneWidthPixels;
     const std::uint32_t extentHeight = hasCustomViewport ? static_cast<std::uint32_t>(viewport->h) : sceneHeightPixels;
-    const std::uint32_t clampedOriginX = std::min(originX, sceneWidthPixels - 1U);
-    const std::uint32_t clampedOriginY = std::min(originY, sceneHeightPixels - 1U);
-    const std::uint32_t maximumPixelX =
-        std::min(clampedOriginX + std::max(extentWidth, 1U) - 1U, sceneWidthPixels - 1U);
-    const std::uint32_t maximumPixelY =
-        std::min(clampedOriginY + std::max(extentHeight, 1U) - 1U, sceneHeightPixels - 1U);
-    return {
-        (static_cast<float>(clampedOriginX) + 0.5f) * inverseSceneWidth,
-        (static_cast<float>(clampedOriginY) + 0.5f) * inverseSceneHeight,
-        (static_cast<float>(maximumPixelX) + 0.5f) * inverseSceneWidth,
-        (static_cast<float>(maximumPixelY) + 0.5f) * inverseSceneHeight,
-    };
+    return computeValidSourceTextureCoordinateBounds(sceneWidthPixels, sceneHeightPixels, originX, originY, extentWidth,
+                                                     extentHeight);
 }
 
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* buildFilmicCompositePipeline(const device::GraphicsDevice& graphicsDevice,

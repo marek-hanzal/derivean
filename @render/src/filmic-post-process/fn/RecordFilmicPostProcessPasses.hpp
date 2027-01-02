@@ -116,15 +116,25 @@ struct BloomMipTarget {
     const std::array<BloomMipTarget, dualKawaseBloomMipCount>& bloomMips, SDL_GPUSampler* linearClampSampler,
     SDL_GPUBuffer* eyeAdaptationStateBuffer, std::uint32_t sceneWidthPixels, std::uint32_t sceneHeightPixels,
     const std::optional<SDL_Rect>& viewport, const FilmicPostProcessParameters& parameters) noexcept {
-    const bool clampToOriginViewport =
-        viewport && viewport->x == 0 && viewport->y == 0 && viewport->w > 0 && viewport->h > 0;
+    const bool hasCustomViewport = viewport && viewport->w > 0 && viewport->h > 0;
+    const bool clampToOriginViewport = hasCustomViewport && viewport->x == 0 && viewport->y == 0;
+    const std::uint32_t activeSceneOriginX =
+        hasCustomViewport ? std::min(static_cast<std::uint32_t>(std::max(viewport->x, 0)), sceneWidthPixels - 1U) : 0U;
+    const std::uint32_t activeSceneOriginY =
+        hasCustomViewport ? std::min(static_cast<std::uint32_t>(std::max(viewport->y, 0)), sceneHeightPixels - 1U) : 0U;
     const std::uint32_t activeSceneWidthPixels =
-        clampToOriginViewport ? std::min(sceneWidthPixels, static_cast<std::uint32_t>(viewport->w)) : sceneWidthPixels;
+        hasCustomViewport ? std::min(static_cast<std::uint32_t>(viewport->w), sceneWidthPixels - activeSceneOriginX)
+                          : sceneWidthPixels;
     const std::uint32_t activeSceneHeightPixels =
-        clampToOriginViewport ? std::min(sceneHeightPixels, static_cast<std::uint32_t>(viewport->h))
-                              : sceneHeightPixels;
+        hasCustomViewport ? std::min(static_cast<std::uint32_t>(viewport->h), sceneHeightPixels - activeSceneOriginY)
+                          : sceneHeightPixels;
 
+    std::array<std::uint32_t, dualKawaseBloomMipCount> writtenMipWidths{};
+    std::array<std::uint32_t, dualKawaseBloomMipCount> writtenMipHeights{};
     SDL_GPUTexture* sourceTexture = hdrSceneTexture;
+    glm::vec4 validSourceCoordinateBounds =
+        computeValidSourceTextureCoordinateBounds(sceneWidthPixels, sceneHeightPixels, activeSceneOriginX,
+                                                  activeSceneOriginY, activeSceneWidthPixels, activeSceneHeightPixels);
     for (std::size_t mipIndex = 0U; mipIndex < dualKawaseBloomMipCount; ++mipIndex) {
         const BloomMipTarget& destinationMip = bloomMips[mipIndex];
         // Bind with cycle = false so aliased render-graph transient textures reuse physical memory in-place with zero
@@ -143,6 +153,8 @@ struct BloomMipTarget {
             clampToOriginViewport
                 ? std::min(destinationMip.heightPixels, std::max(1U, (activeSceneHeightPixels >> (mipIndex + 1U)) + 4U))
                 : destinationMip.heightPixels;
+        writtenMipWidths[mipIndex] = dispatchWidthPixels;
+        writtenMipHeights[mipIndex] = dispatchHeightPixels;
         const DualKawaseDownsampleUniforms downsampleUniforms{
             .inverseDestinationAndFlags =
                 {
@@ -161,6 +173,7 @@ struct BloomMipTarget {
             .destinationDimensionsAndFlags = {dispatchWidthPixels, dispatchHeightPixels,
                                               parameters.autoExposureEnabled ? 1U : 0U, 0U},
             .exposureParameters = {parameters.manualExposureScale, 0.0f, 0.0f, 0.0f},
+            .validSourceCoordinateBounds = validSourceCoordinateBounds,
         };
         const SDL_GPUTextureSamplerBinding sourceBinding{sourceTexture, linearClampSampler};
         SDL_BindGPUComputePipeline(computePass, downsamplePipeline);
@@ -172,6 +185,8 @@ struct BloomMipTarget {
                                computeFilmicDispatchGroupCount(dispatchHeightPixels, filmicComputeThreadGroupSize), 1U);
         SDL_EndGPUComputePass(computePass);
         sourceTexture = destinationMip.texture;
+        validSourceCoordinateBounds = computeValidSourceTextureCoordinateBounds(
+            destinationMip.widthPixels, destinationMip.heightPixels, 0U, 0U, dispatchWidthPixels, dispatchHeightPixels);
     }
 
     for (std::size_t mipIndex = dualKawaseBloomMipCount - 1U; mipIndex > 0U; --mipIndex) {
@@ -186,14 +201,8 @@ struct BloomMipTarget {
         if (upsamplePass == nullptr) {
             return false;
         }
-        const std::uint32_t dispatchWidthPixels =
-            clampToOriginViewport
-                ? std::min(fineMip.widthPixels, std::max(1U, (activeSceneWidthPixels >> mipIndex) + 4U))
-                : fineMip.widthPixels;
-        const std::uint32_t dispatchHeightPixels =
-            clampToOriginViewport
-                ? std::min(fineMip.heightPixels, std::max(1U, (activeSceneHeightPixels >> mipIndex) + 4U))
-                : fineMip.heightPixels;
+        const std::uint32_t dispatchWidthPixels = writtenMipWidths[mipIndex - 1U];
+        const std::uint32_t dispatchHeightPixels = writtenMipHeights[mipIndex - 1U];
         if (clampToOriginViewport &&
             (dispatchWidthPixels < fineMip.widthPixels || dispatchHeightPixels < fineMip.heightPixels)) {
             const SDL_Rect scissorRectangle{0, 0, static_cast<int>(dispatchWidthPixels),
@@ -209,6 +218,9 @@ struct BloomMipTarget {
                     defaultDualKawaseFilterRadiusTexels,
                 },
             .destinationDimensions = {dispatchWidthPixels, dispatchHeightPixels, 0U, 0U},
+            .validSourceCoordinateBounds =
+                computeValidSourceTextureCoordinateBounds(coarseMip.widthPixels, coarseMip.heightPixels, 0U, 0U,
+                                                          writtenMipWidths[mipIndex], writtenMipHeights[mipIndex]),
         };
         const SDL_GPUTextureSamplerBinding coarseBinding{coarseMip.texture, linearClampSampler};
         SDL_BindGPUGraphicsPipeline(upsamplePass, upsamplePipeline);

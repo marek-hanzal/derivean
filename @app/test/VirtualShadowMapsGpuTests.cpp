@@ -1,6 +1,7 @@
-// Cohesive automated real-GPU contract suite (443 lines) for Issue #727 (Clipmap Virtual Shadow Maps with Persistent
+// Cohesive automated real-GPU contract suite (776 lines) for Issue #727 (Clipmap Virtual Shadow Maps with Persistent
 // Page Cache): verifies close-up VSM-only shadow contrast, Seed 42 terrain shadows, > 90% cache hit rate, sun-shift
-// and spatial world-region invalidation, isolated cold-vs-warm GPU timing (< 0.5 ms), and bounded VRAM (<= 68 MiB).
+// and spatial world-region invalidation, static-camera TSR skipped-pass cache integrity & monotonic readback
+// harvesting, isolated cold-vs-warm GPU timing (< 0.5 ms), and bounded VRAM (<= 68 MiB).
 #include "GpuContractTests.hpp"
 
 #include "SurfaceLightingFixtures.hpp"
@@ -11,15 +12,18 @@
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/SurfaceVoxelColumn.hpp"
+#include "virtual-shadow-maps/fn/ApplyVirtualShadowCounterWords.hpp"
 #include "visibility-buffer/fn/BuildVisibilityCameraFrameUniforms.hpp"
 #include "voronoi-sphere/fn/BuildVoronoiSphereGrid.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <glm/geometric.hpp>
 #include <numbers>
 #include <vector>
@@ -422,6 +426,333 @@ struct LuminanceDistribution {
     return passed;
 }
 
+[[nodiscard]] bool verifySkippedPassNoPoisoningAndMonotonicReadback(
+    render::device::GraphicsDevice& graphicsDevice, render::world::PlanetSurfaceRenderer& renderer,
+    const render::world::SpaceSkyTextures& skyTextures) {
+    using namespace render::virtualShadowMaps;
+    using namespace engine::surfaceExplorer;
+
+    // 1. Unit contract: monotonic frame-index guard ignores uninitialized and stale out-of-order ring readback slots.
+    VirtualShadowMapTelemetry unitTelemetry{};
+    std::uint32_t lastHarvestedFrameIndex = 0U;
+    std::uint32_t lastHarvestedDirtyOrDeferredCount = 1U;
+    std::array<std::uint32_t, virtualShadowCounterWordCount> zeroFrameWords{};
+    const bool rejectedZeroFrame = !applyVirtualShadowCounterWords(unitTelemetry, lastHarvestedFrameIndex,
+                                                                   lastHarvestedDirtyOrDeferredCount, zeroFrameWords) &&
+                                   lastHarvestedFrameIndex == 0U && lastHarvestedDirtyOrDeferredCount == 1U;
+
+    std::array<std::uint32_t, virtualShadowCounterWordCount> newerFrameFiveWords{};
+    newerFrameFiveWords[0U] = 12U;
+    newerFrameFiveWords[1U] = 9U;
+    newerFrameFiveWords[2U] = 0U;
+    newerFrameFiveWords[3U] = 9U;
+    newerFrameFiveWords[5U] = 3U;
+    newerFrameFiveWords[6U] = 5U;
+    const bool appliedFrameFive =
+        applyVirtualShadowCounterWords(unitTelemetry, lastHarvestedFrameIndex, lastHarvestedDirtyOrDeferredCount,
+                                       newerFrameFiveWords) &&
+        lastHarvestedFrameIndex == 5U && lastHarvestedDirtyOrDeferredCount == 3U &&
+        unitTelemetry.pendingBudgetDeferredPages == 3U;
+
+    std::array<std::uint32_t, virtualShadowCounterWordCount> staleFrameFourWords{};
+    staleFrameFourWords[0U] = 9U;
+    staleFrameFourWords[1U] = 9U;
+    staleFrameFourWords[2U] = 0U;
+    staleFrameFourWords[3U] = 9U;
+    staleFrameFourWords[5U] = 0U;
+    staleFrameFourWords[6U] = 4U;
+    const bool rejectedStaleFrameFour =
+        !applyVirtualShadowCounterWords(unitTelemetry, lastHarvestedFrameIndex, lastHarvestedDirtyOrDeferredCount,
+                                        staleFrameFourWords) &&
+        lastHarvestedFrameIndex == 5U && lastHarvestedDirtyOrDeferredCount == 3U &&
+        unitTelemetry.pendingBudgetDeferredPages == 3U;
+
+    std::array<std::uint32_t, virtualShadowCounterWordCount> duplicateFrameFiveWords = newerFrameFiveWords;
+    duplicateFrameFiveWords[5U] = 0U;
+    const bool rejectedDuplicateFrameFive =
+        !applyVirtualShadowCounterWords(unitTelemetry, lastHarvestedFrameIndex, lastHarvestedDirtyOrDeferredCount,
+                                        duplicateFrameFiveWords) &&
+        lastHarvestedDirtyOrDeferredCount == 3U;
+
+    std::array<std::uint32_t, virtualShadowCounterWordCount> nextFrameSixWords{};
+    nextFrameSixWords[0U] = 12U;
+    nextFrameSixWords[1U] = 9U;
+    nextFrameSixWords[2U] = 3U;
+    nextFrameSixWords[3U] = 12U;
+    nextFrameSixWords[5U] = 0U;
+    nextFrameSixWords[6U] = 6U;
+    const bool appliedFrameSix = applyVirtualShadowCounterWords(unitTelemetry, lastHarvestedFrameIndex,
+                                                                lastHarvestedDirtyOrDeferredCount, nextFrameSixWords) &&
+                                 lastHarvestedFrameIndex == 6U && lastHarvestedDirtyOrDeferredCount == 3U &&
+                                 unitTelemetry.renderedDirtyPageCount == 3U &&
+                                 unitTelemetry.pendingBudgetDeferredPages == 0U;
+    const bool monotonicReadbackPassed = rejectedZeroFrame && appliedFrameFive && rejectedStaleFrameFour &&
+                                         rejectedDuplicateFrameFive && appliedFrameSix;
+
+    // 2. Real-GPU regression: static unjittered camera with skipped Pass 4/5 must zero Pass 3 budget so newly visible
+    //    TSR-jittered / uncovered pages are NEVER stamped ValidDepth without rasterization, and instead increment
+    //    pendingBudgetDeferredPages to wake Pass 4/5 automatically on the next frame.
+    constexpr std::uint32_t widthPixels = 640U;
+    constexpr std::uint32_t heightPixels = 360U;
+    const auto seed42Relief = buildSeed42ShadowRelief(72704U);
+    auto explorer = makeTestSurfaceExplorer(true, 450.0, 0.5 * std::numbers::pi, -0.34, {-40.0, 0.0});
+    const double groundElevationMeters =
+        readSurfaceExplorerGroundElevationMeters(explorer, virtualShadowTestPlanetRadiusMeters, &seed42Relief);
+    explorer.altitudeMeters = groundElevationMeters + 120.0;
+    const double sunElevationRadians = 22.0 * std::numbers::pi / 180.0;
+    const glm::dvec3 sunDirection =
+        (explorer.east * std::cos(0.18) + explorer.south * std::sin(0.18)) * std::cos(sunElevationRadians) +
+        explorer.up * std::sin(sunElevationRadians);
+    const auto sunSky = makeDirectionalSunSkyLayout(sunDirection);
+    if (!renderVirtualShadowTestFrame(graphicsDevice, renderer, skyTextures, explorer, seed42Relief, sunSky, false,
+                                      widthPixels, heightPixels)) {
+        return false;
+    }
+
+    SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
+    const auto downloadUint32Buffer = [&](SDL_GPUBuffer* sourceBuffer, std::uint32_t wordCount,
+                                          std::vector<std::uint32_t>& wordsOut) -> bool {
+        const std::uint32_t byteSize = wordCount * sizeof(std::uint32_t);
+        const SDL_GPUTransferBufferCreateInfo transferInformation{
+            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+            .size = byteSize,
+            .props = 0U,
+        };
+        SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(gpuDevice, &transferInformation);
+        if (transferBuffer == nullptr) {
+            return false;
+        }
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+        SDL_GPUCopyPass* copyPass = commandBuffer != nullptr ? SDL_BeginGPUCopyPass(commandBuffer) : nullptr;
+        if (copyPass == nullptr) {
+            if (commandBuffer != nullptr) {
+                SDL_CancelGPUCommandBuffer(commandBuffer);
+            }
+            SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+            return false;
+        }
+        const SDL_GPUBufferRegion sourceRegion{.buffer = sourceBuffer, .offset = 0U, .size = byteSize};
+        const SDL_GPUTransferBufferLocation destinationLocation{.transfer_buffer = transferBuffer, .offset = 0U};
+        SDL_DownloadFromGPUBuffer(copyPass, &sourceRegion, &destinationLocation);
+        SDL_EndGPUCopyPass(copyPass);
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        const bool waited = fence != nullptr && SDL_WaitForGPUFences(gpuDevice, true, &fence, 1U);
+        if (fence != nullptr) {
+            SDL_ReleaseGPUFence(gpuDevice, fence);
+        }
+        if (!waited) {
+            SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+            return false;
+        }
+        const void* mapped = SDL_MapGPUTransferBuffer(gpuDevice, transferBuffer, false);
+        if (mapped == nullptr) {
+            SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+            return false;
+        }
+        wordsOut.resize(wordCount);
+        std::memcpy(wordsOut.data(), mapped, byteSize);
+        SDL_UnmapGPUTransferBuffer(gpuDevice, transferBuffer);
+        SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+        return true;
+    };
+
+    const auto createUint32ReadBuffer = [&](const std::vector<std::uint32_t>& words) -> SDL_GPUBuffer* {
+        const auto byteSize = static_cast<std::uint32_t>(words.size() * sizeof(std::uint32_t));
+        const SDL_GPUBufferCreateInfo bufferInformation{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+            .size = byteSize,
+            .props = 0U,
+        };
+        SDL_GPUBuffer* buffer = SDL_CreateGPUBuffer(gpuDevice, &bufferInformation);
+        const SDL_GPUTransferBufferCreateInfo transferInformation{
+            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+            .size = byteSize,
+            .props = 0U,
+        };
+        SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(gpuDevice, &transferInformation);
+        if (buffer == nullptr || transferBuffer == nullptr) {
+            if (buffer != nullptr) {
+                SDL_ReleaseGPUBuffer(gpuDevice, buffer);
+            }
+            if (transferBuffer != nullptr) {
+                SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+            }
+            return nullptr;
+        }
+        void* mapped = SDL_MapGPUTransferBuffer(gpuDevice, transferBuffer, true);
+        std::memcpy(mapped, words.data(), byteSize);
+        SDL_UnmapGPUTransferBuffer(gpuDevice, transferBuffer);
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+        SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+        const SDL_GPUTransferBufferLocation sourceLocation{.transfer_buffer = transferBuffer, .offset = 0U};
+        const SDL_GPUBufferRegion destinationRegion{.buffer = buffer, .offset = 0U, .size = byteSize};
+        SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, false);
+        SDL_EndGPUCopyPass(copyPass);
+        static_cast<void>(SDL_SubmitGPUCommandBuffer(commandBuffer));
+        SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
+        return buffer;
+    };
+
+    std::vector<std::uint32_t> fullDepthWords;
+    if (!downloadUint32Buffer(renderer.visibilityBufferRenderer().visibilityDepthBuffer(), widthPixels * heightPixels,
+                              fullDepthWords)) {
+        return false;
+    }
+    std::vector<std::uint32_t> leftHalfDepthWords = fullDepthWords;
+    for (std::uint32_t rowIndex = 0U; rowIndex < heightPixels; ++rowIndex) {
+        for (std::uint32_t columnIndex = widthPixels / 2U; columnIndex < widthPixels; ++columnIndex) {
+            leftHalfDepthWords[static_cast<std::size_t>(rowIndex) * widthPixels + columnIndex] = 0U;
+        }
+    }
+    SDL_GPUBuffer* leftHalfDepthBuffer = createUint32ReadBuffer(leftHalfDepthWords);
+    SDL_GPUBuffer* fullDepthBuffer = createUint32ReadBuffer(fullDepthWords);
+    if (leftHalfDepthBuffer == nullptr || fullDepthBuffer == nullptr) {
+        if (leftHalfDepthBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice, leftHalfDepthBuffer);
+        }
+        if (fullDepthBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(gpuDevice, fullDepthBuffer);
+        }
+        return false;
+    }
+
+    const SurfaceExplorerView explorerView =
+        readSurfaceExplorerView(explorer, virtualShadowTestPlanetRadiusMeters, &seed42Relief);
+    const glm::dvec3 viewUp = glm::normalize(glm::cross(explorerView.right, explorerView.look));
+    const render::world::PlanetSurfaceDrawOptions surfaceOptions{};
+    const float aspectRatio = static_cast<float>(widthPixels) / static_cast<float>(heightPixels);
+    const float fieldOfViewRadians = 1.04719755f;
+    const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
+    const render::world::PlanetSurfaceUniforms unjitteredSurfaceUniforms =
+        render::world::buildPlanetSurfaceUniforms(explorer, explorerView, viewUp, virtualShadowTestPlanetRadiusMeters,
+                                                  aspectRatio, fieldOfViewRadians, sunSky, surfaceOptions, 0.94f);
+    const render::visibilityBuffer::VisibilityCameraFrameUniforms unjitteredCameraUniforms =
+        render::visibilityBuffer::buildVisibilityCameraFrameUniforms(
+            explorerView, viewUp, fieldOfViewRadians, aspectRatio, render::world::planetSurfaceCameraNearPlaneMeters,
+            farPlaneMeters, widthPixels, heightPixels, std::nullopt);
+    const render::visibilityBuffer::VisibilityCameraFrameUniforms jitteredCameraUniforms =
+        render::visibilityBuffer::buildVisibilityCameraFrameUniforms(
+            explorerView, viewUp, fieldOfViewRadians, aspectRatio, render::world::planetSurfaceCameraNearPlaneMeters,
+            farPlaneMeters, widthPixels, heightPixels, std::nullopt, glm::vec2{0.0012f, -0.0017f});
+    const render::world::SurfaceFrameIdentity frameIdentity =
+        renderer.sparseSignedDistanceRenderer().activeFrameIdentity();
+
+    const auto runSingleVirtualShadowStep = [&](const render::visibilityBuffer::VisibilityCameraFrameUniforms& camera,
+                                                SDL_GPUBuffer* depthBuffer, bool allowProgressiveStreaming,
+                                                VirtualShadowMapTelemetry& telemetryOut,
+                                                std::uint32_t& recordedBudgetOut) -> bool {
+        SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
+        if (commandBuffer == nullptr) {
+            return false;
+        }
+        const bool recorded = renderer.virtualShadowMapRenderer().prepareAndRecordPasses(
+            commandBuffer, camera, unjitteredSurfaceUniforms, frameIdentity, &seed42Relief, depthBuffer,
+            renderer.adaptiveTerrainRenderer(), allowProgressiveStreaming);
+        if (!recorded) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+            renderer.virtualShadowMapRenderer().finishSubmission(false);
+            return false;
+        }
+        recordedBudgetOut = renderer.virtualShadowMapRenderer().currentUniforms().frameAndBudgetParameters.y;
+        SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commandBuffer);
+        if (fence == nullptr) {
+            renderer.virtualShadowMapRenderer().finishSubmission(false);
+            return false;
+        }
+        const bool waited = SDL_WaitForGPUFences(gpuDevice, true, &fence, 1U);
+        SDL_ReleaseGPUFence(gpuDevice, fence);
+        renderer.virtualShadowMapRenderer().finishSubmission(waited);
+        if (!waited) {
+            return false;
+        }
+        telemetryOut = renderer.virtualShadowMapRenderer().readbackTelemetrySynchronously();
+        return true;
+    };
+
+    renderer.virtualShadowMapRenderer().invalidateAllPages();
+    VirtualShadowMapTelemetry frame1Telemetry{};
+    VirtualShadowMapTelemetry frame2Telemetry{};
+    VirtualShadowMapTelemetry frame3Telemetry{};
+    VirtualShadowMapTelemetry frame4Telemetry{};
+    VirtualShadowMapTelemetry frame5Telemetry{};
+    VirtualShadowMapTelemetry frame6Telemetry{};
+    std::uint32_t frame1Budget = 0U;
+    std::uint32_t frame2Budget = 0U;
+    std::uint32_t frame3Budget = 999U;
+    std::uint32_t frame4Budget = 0U;
+    std::uint32_t frame5Budget = 0U;
+    std::uint32_t frame6Budget = 999U;
+
+    std::vector<std::uint32_t> pageTableAfterFrame2;
+    std::vector<std::uint32_t> pageTableAfterFrame3;
+    std::vector<std::uint32_t> pageTableAfterFrame4;
+    const bool stepsSucceeded =
+        runSingleVirtualShadowStep(unjitteredCameraUniforms, leftHalfDepthBuffer, false, frame1Telemetry,
+                                   frame1Budget) &&
+        runSingleVirtualShadowStep(unjitteredCameraUniforms, leftHalfDepthBuffer, true, frame2Telemetry,
+                                   frame2Budget) &&
+        downloadUint32Buffer(renderer.virtualShadowMapRenderer().virtualPageTableBuffer(),
+                             virtualShadowTotalVirtualPageCount, pageTableAfterFrame2) &&
+        runSingleVirtualShadowStep(jitteredCameraUniforms, fullDepthBuffer, true, frame3Telemetry, frame3Budget) &&
+        downloadUint32Buffer(renderer.virtualShadowMapRenderer().virtualPageTableBuffer(),
+                             virtualShadowTotalVirtualPageCount, pageTableAfterFrame3) &&
+        runSingleVirtualShadowStep(jitteredCameraUniforms, fullDepthBuffer, false, frame4Telemetry, frame4Budget) &&
+        downloadUint32Buffer(renderer.virtualShadowMapRenderer().virtualPageTableBuffer(),
+                             virtualShadowTotalVirtualPageCount, pageTableAfterFrame4) &&
+        runSingleVirtualShadowStep(jitteredCameraUniforms, fullDepthBuffer, true, frame5Telemetry, frame5Budget) &&
+        runSingleVirtualShadowStep(jitteredCameraUniforms, fullDepthBuffer, true, frame6Telemetry, frame6Budget);
+
+    SDL_ReleaseGPUBuffer(gpuDevice, leftHalfDepthBuffer);
+    SDL_ReleaseGPUBuffer(gpuDevice, fullDepthBuffer);
+    if (!stepsSucceeded) {
+        return false;
+    }
+
+    constexpr std::uint32_t flagAllocated = 1U << 10U;
+    constexpr std::uint32_t flagValidDepth = 1U << 13U;
+    std::uint32_t poisonedSlotsDuringSkippedPass = 0U;
+    std::uint32_t newlyRasterizedValidSlotsAfterWake = 0U;
+    for (std::uint32_t slotIndex = 0U; slotIndex < virtualShadowTotalVirtualPageCount; ++slotIndex) {
+        const bool validAtFrame2 = (pageTableAfterFrame2[slotIndex] & flagValidDepth) != 0U;
+        const bool allocatedOrValidAtFrame3 =
+            (pageTableAfterFrame3[slotIndex] & (flagAllocated | flagValidDepth)) != 0U;
+        const bool allocatedAndValidAtFrame4 =
+            (pageTableAfterFrame4[slotIndex] & (flagAllocated | flagValidDepth)) == (flagAllocated | flagValidDepth);
+        if (!validAtFrame2 && allocatedOrValidAtFrame3) {
+            ++poisonedSlotsDuringSkippedPass;
+        }
+        if (!validAtFrame2 && allocatedAndValidAtFrame4) {
+            ++newlyRasterizedValidSlotsAfterWake;
+        }
+    }
+
+    const bool settledBeforeSkip = frame1Telemetry.renderedDirtyPageCount > 0U &&
+                                   frame2Telemetry.renderedDirtyPageCount == 0U &&
+                                   frame2Telemetry.pendingBudgetDeferredPages == 0U;
+    const bool skippedPassSafe = frame3Budget == 0U && frame3Telemetry.renderedDirtyPageCount == 0U &&
+                                 frame3Telemetry.pendingBudgetDeferredPages > 0U &&
+                                 frame3Telemetry.allocatedPhysicalPages == frame2Telemetry.allocatedPhysicalPages &&
+                                 frame3Telemetry.cachedHitPageCount > 0U && poisonedSlotsDuringSkippedPass == 0U;
+    const bool wokeNextFrame = frame4Budget > 0U && frame4Telemetry.renderedDirtyPageCount > 0U &&
+                               frame4Telemetry.pendingBudgetDeferredPages == 0U &&
+                               frame4Telemetry.allocatedPhysicalPages > frame2Telemetry.allocatedPhysicalPages &&
+                               newlyRasterizedValidSlotsAfterWake > 0U;
+    const bool resettledCleanly = frame5Telemetry.renderedDirtyPageCount == 0U &&
+                                  frame5Telemetry.pendingBudgetDeferredPages == 0U && frame6Budget == 0U &&
+                                  frame6Telemetry.renderedDirtyPageCount == 0U &&
+                                  frame6Telemetry.pendingBudgetDeferredPages == 0U;
+
+    const bool passed =
+        monotonicReadbackPassed && settledBeforeSkip && skippedPassSafe && wokeNextFrame && resettledCleanly;
+    std::printf("  [virtual-shadow-maps] skipped-pass-integrity monotonic=%d f3Budget=%u f3Dirty=%u f3Deferred=%u "
+                "poisoned=%u f4Budget=%u f4Dirty=%u wokeValid=%u f6Budget=%u pass=%d\n",
+                monotonicReadbackPassed ? 1 : 0, frame3Budget, frame3Telemetry.renderedDirtyPageCount,
+                frame3Telemetry.pendingBudgetDeferredPages, poisonedSlotsDuringSkippedPass, frame4Budget,
+                frame4Telemetry.renderedDirtyPageCount, newlyRasterizedValidSlotsAfterWake, frame6Budget,
+                passed ? 1 : 0);
+    return passed;
+}
+
 } // namespace
 
 bool verifyVirtualShadowMapsGpu(render::device::GraphicsDevice& graphicsDevice) {
@@ -435,9 +766,11 @@ bool verifyVirtualShadowMapsGpu(render::device::GraphicsDevice& graphicsDevice) 
 
     const bool closeUpPassed = verifyCloseUpVirtualShadowContrast(graphicsDevice, renderer, skyTextures);
     const bool seed42Passed = verifySeed42CacheHitInvalidationAndBudget(graphicsDevice, renderer, skyTextures);
+    const bool skippedPassIntegrityPassed =
+        verifySkippedPassNoPoisoningAndMonotonicReadback(graphicsDevice, renderer, skyTextures);
     renderer.release();
     skyTextures.release();
-    return closeUpPassed && seed42Passed;
+    return closeUpPassed && seed42Passed && skippedPassIntegrityPassed;
 }
 
 } // namespace derivean::application::test

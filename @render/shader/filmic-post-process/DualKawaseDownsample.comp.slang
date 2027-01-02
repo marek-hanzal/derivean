@@ -34,8 +34,10 @@ float resolveDownsampleExposureScale() {
 }
 
 half3 sampleDownsampleTapHalf(float2 textureCoordinate, bool prefilter, float exposureScale, half maximumSafeHalf) {
+    const float2 clampedTextureCoordinate =
+        clamp(textureCoordinate, uniforms.validSourceCoordinateBounds.xy, uniforms.validSourceCoordinateBounds.zw);
     const half3 rawHalf =
-        sanitizeHalfRadiance3(sourceTexture.SampleLevel(textureCoordinate, 0.0).rgb, maximumSafeHalf);
+        sanitizeHalfRadiance3(sourceTexture.SampleLevel(clampedTextureCoordinate, 0.0).rgb, maximumSafeHalf);
     if (!prefilter) {
         return rawHalf;
     }

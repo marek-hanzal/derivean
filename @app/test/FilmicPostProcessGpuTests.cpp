@@ -1,9 +1,8 @@
-// Cohesion note (1175 lines): comprehensive headless GPU contract verification suite for Issues #706 + #731 + #860
+// Cohesion note (1339 lines): comprehensive headless GPU contract verification suite for Issues #706 + #731 + #860
 // covering embedded shader registration, 256-bin GPU luminance histogram + percentile trimming + asymmetric temporal
 // eye adaptation, AgX 32^3 lookup monotonicity/hue stability, Dual-Kawase bloom + physical veiling glare + Karis
-// firefly suppression, spatiotemporal Triangular-PDF blue-noise anti-banding dithering, Reverse-Z Screen-Space Contact
-// Shadows
-// + Bent Normals, and < 1.0 ms combined GPU pass timing.
+// firefly suppression, partial-viewport bloom isolation + NaN/Inf tap resilience, spatiotemporal Triangular-PDF
+// blue-noise anti-banding dithering, Reverse-Z Screen-Space Contact Shadows + Bent Normals, and < 1.0 ms GPU timing.
 #include "GpuContractTests.hpp"
 
 #include "camera/fn/CameraOperations.hpp"
@@ -75,10 +74,13 @@ struct RgbSample {
     return {red, green, blue, 0.2126 * red + 0.7152 * green + 0.0722 * blue};
 }
 
-[[nodiscard]] bool uploadRgba16FloatSceneTexture(SDL_GPUDevice* gpuDevice, SDL_GPUTexture* targetTexture,
-                                                 std::uint32_t widthPixels, std::uint32_t heightPixels,
-                                                 const std::vector<glm::vec4>& linearPixels) {
+[[nodiscard]] bool uploadRawRgba16HalfWordsTexture(SDL_GPUDevice* gpuDevice, SDL_GPUTexture* targetTexture,
+                                                   std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                                   const std::vector<std::uint16_t>& halfWords) {
     const std::uint32_t byteSize = widthPixels * heightPixels * 8U;
+    if (halfWords.size() != static_cast<std::size_t>(widthPixels) * static_cast<std::size_t>(heightPixels) * 4U) {
+        return false;
+    }
     const SDL_GPUTransferBufferCreateInfo transferInformation{
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
         .size = byteSize,
@@ -88,28 +90,20 @@ struct RgbSample {
     if (transferBuffer == nullptr) {
         return false;
     }
-    auto* mappedHalfs = static_cast<std::uint16_t*>(SDL_MapGPUTransferBuffer(gpuDevice, transferBuffer, true));
+    void* mappedHalfs = SDL_MapGPUTransferBuffer(gpuDevice, transferBuffer, true);
     if (mappedHalfs == nullptr) {
         SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
         return false;
     }
-    for (std::size_t pixelIndex = 0U; pixelIndex < linearPixels.size(); ++pixelIndex) {
-        const glm::vec4& pixel = linearPixels[pixelIndex];
-        mappedHalfs[pixelIndex * 4U + 0U] = engine::surfaceExplorer::encodeFloatToBinary16(pixel.x);
-        mappedHalfs[pixelIndex * 4U + 1U] = engine::surfaceExplorer::encodeFloatToBinary16(pixel.y);
-        mappedHalfs[pixelIndex * 4U + 2U] = engine::surfaceExplorer::encodeFloatToBinary16(pixel.z);
-        mappedHalfs[pixelIndex * 4U + 3U] = engine::surfaceExplorer::encodeFloatToBinary16(pixel.w);
-    }
+    std::memcpy(mappedHalfs, halfWords.data(), byteSize);
     SDL_UnmapGPUTransferBuffer(gpuDevice, transferBuffer);
 
     SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(gpuDevice);
-    if (commandBuffer == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
-        return false;
-    }
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    SDL_GPUCopyPass* copyPass = commandBuffer != nullptr ? SDL_BeginGPUCopyPass(commandBuffer) : nullptr;
     if (copyPass == nullptr) {
-        SDL_CancelGPUCommandBuffer(commandBuffer);
+        if (commandBuffer != nullptr) {
+            SDL_CancelGPUCommandBuffer(commandBuffer);
+        }
         SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
         return false;
     }
@@ -130,6 +124,20 @@ struct RgbSample {
     const bool submitted = SDL_SubmitGPUCommandBuffer(commandBuffer);
     SDL_ReleaseGPUTransferBuffer(gpuDevice, transferBuffer);
     return submitted;
+}
+
+[[nodiscard]] bool uploadRgba16FloatSceneTexture(SDL_GPUDevice* gpuDevice, SDL_GPUTexture* targetTexture,
+                                                 std::uint32_t widthPixels, std::uint32_t heightPixels,
+                                                 const std::vector<glm::vec4>& linearPixels) {
+    std::vector<std::uint16_t> encodedHalfWords(linearPixels.size() * 4U);
+    for (std::size_t pixelIndex = 0U; pixelIndex < linearPixels.size(); ++pixelIndex) {
+        const glm::vec4& pixel = linearPixels[pixelIndex];
+        encodedHalfWords[pixelIndex * 4U + 0U] = engine::surfaceExplorer::encodeFloatToBinary16(pixel.x);
+        encodedHalfWords[pixelIndex * 4U + 1U] = engine::surfaceExplorer::encodeFloatToBinary16(pixel.y);
+        encodedHalfWords[pixelIndex * 4U + 2U] = engine::surfaceExplorer::encodeFloatToBinary16(pixel.z);
+        encodedHalfWords[pixelIndex * 4U + 3U] = engine::surfaceExplorer::encodeFloatToBinary16(pixel.w);
+    }
+    return uploadRawRgba16HalfWordsTexture(gpuDevice, targetTexture, widthPixels, heightPixels, encodedHalfWords);
 }
 
 [[nodiscard]] bool verifyEmbeddedFilmicShadersContract() {
@@ -1134,6 +1142,159 @@ struct RgbSample {
     return averageMilliseconds;
 }
 
+[[nodiscard]] bool verifyPartialViewportBloomIsolationAndNonFiniteResilience(
+    render::device::GraphicsDevice& graphicsDevice, FilmicPostProcess& postProcess) {
+    SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
+    constexpr std::uint32_t widthPixels = 320U;
+    constexpr std::uint32_t heightPixels = 200U;
+    SDL_GPUTexture* sceneTexture = postProcess.prepareSceneTarget(widthPixels, heightPixels);
+    if (sceneTexture == nullptr) {
+        return false;
+    }
+
+    constexpr std::uint16_t binary16QuietNotANumber = 0x7E00U;
+    constexpr std::uint16_t binary16PositiveInfinity = 0x7C00U;
+    const std::uint16_t binary16BrightMagenta = engine::surfaceExplorer::encodeFloatToBinary16(5000.0f);
+    const std::uint16_t binary16Zero = engine::surfaceExplorer::encodeFloatToBinary16(0.0f);
+    const std::uint16_t binary16One = engine::surfaceExplorer::encodeFloatToBinary16(1.0f);
+    const std::uint16_t binary16NeutralGrey = engine::surfaceExplorer::encodeFloatToBinary16(0.18f);
+
+    const auto fillPoisonedHalfWords = [&](std::uint32_t textureWidth, std::uint32_t textureHeight,
+                                           std::optional<SDL_Rect> cleanViewport) {
+        std::vector<std::uint16_t> words(
+            static_cast<std::size_t>(textureWidth) * static_cast<std::size_t>(textureHeight) * 4U, binary16Zero);
+        for (std::uint32_t row = 0U; row < textureHeight; ++row) {
+            for (std::uint32_t column = 0U; column < textureWidth; ++column) {
+                const std::size_t offset = (static_cast<std::size_t>(row) * textureWidth + column) * 4U;
+                const bool insideCleanViewport = cleanViewport.has_value() &&
+                                                 static_cast<int>(column) >= cleanViewport->x &&
+                                                 static_cast<int>(column) < (cleanViewport->x + cleanViewport->w) &&
+                                                 static_cast<int>(row) >= cleanViewport->y &&
+                                                 static_cast<int>(row) < (cleanViewport->y + cleanViewport->h);
+                if (insideCleanViewport) {
+                    words[offset + 0U] = binary16NeutralGrey;
+                    words[offset + 1U] = binary16NeutralGrey;
+                    words[offset + 2U] = binary16NeutralGrey;
+                    words[offset + 3U] = binary16One;
+                } else {
+                    const std::uint32_t pattern = (row + column) % 3U;
+                    if (pattern == 0U) {
+                        words[offset + 0U] = binary16BrightMagenta;
+                        words[offset + 1U] = binary16Zero;
+                        words[offset + 2U] = binary16BrightMagenta;
+                    } else if (pattern == 1U) {
+                        words[offset + 0U] = binary16QuietNotANumber;
+                        words[offset + 1U] = binary16QuietNotANumber;
+                        words[offset + 2U] = binary16QuietNotANumber;
+                    } else {
+                        words[offset + 0U] = binary16PositiveInfinity;
+                        words[offset + 1U] = binary16Zero;
+                        words[offset + 2U] = binary16PositiveInfinity;
+                    }
+                    words[offset + 3U] = binary16One;
+                }
+            }
+        }
+        return words;
+    };
+
+    const auto runViewportIsolationCase = [&](const SDL_Rect& activeViewport, double& maximumActiveBloomOut,
+                                              std::uint32_t& nonFiniteBloomCountOut,
+                                              std::uint32_t& contaminatedPixelsOut) -> bool {
+        maximumActiveBloomOut = 0.0;
+        nonFiniteBloomCountOut = 0U;
+        contaminatedPixelsOut = 0U;
+        if (!uploadRawRgba16HalfWordsTexture(gpuDevice, sceneTexture, widthPixels, heightPixels,
+                                             fillPoisonedHalfWords(widthPixels, heightPixels, activeViewport))) {
+            return false;
+        }
+        for (std::size_t mipIndex = 0U; mipIndex < dualKawaseBloomMipCount; ++mipIndex) {
+            const std::uint32_t mipWidth = postProcess.bloomMipWidthPixels(mipIndex);
+            const std::uint32_t mipHeight = postProcess.bloomMipHeightPixels(mipIndex);
+            if (!uploadRawRgba16HalfWordsTexture(gpuDevice, postProcess.bloomMipTexture(mipIndex), mipWidth, mipHeight,
+                                                 fillPoisonedHalfWords(mipWidth, mipHeight, std::nullopt))) {
+                return false;
+            }
+        }
+
+        FilmicPostProcessParameters parameters{};
+        parameters.autoExposureEnabled = false;
+        parameters.manualExposureScale = 1.0f;
+        parameters.bloomIntensity = defaultDualKawaseBloomIntensity;
+        parameters.veilingGlareIntensity = defaultPhysicalVeilingGlareIntensity;
+        parameters.blueNoiseDitherEnabled = false;
+        const auto resolvedSurface =
+            readGpuImage(graphicsDevice, widthPixels, heightPixels, {0.0f, 0.0f, 0.0f, 1.0f},
+                         [&](SDL_GPUCommandBuffer* commands, SDL_GPUTexture* colorTarget) {
+                             return postProcess.applyAndResolve(commands, colorTarget, graphicsDevice.swapchainFormat(),
+                                                                activeViewport, parameters);
+                         });
+        if (!resolvedSurface) {
+            return false;
+        }
+
+        std::vector<glm::vec4> bloomMipZeroPixels;
+        const std::uint32_t mipZeroWidth = postProcess.bloomMipWidthPixels(0U);
+        const std::uint32_t mipZeroHeight = postProcess.bloomMipHeightPixels(0U);
+        if (!downloadRgba16FloatTexturePixels(gpuDevice, postProcess.bloomMipTexture(0U), mipZeroWidth, mipZeroHeight,
+                                              bloomMipZeroPixels)) {
+            return false;
+        }
+        const std::uint32_t minimumMipColumn = static_cast<std::uint32_t>(activeViewport.x) / 2U;
+        const std::uint32_t minimumMipRow = static_cast<std::uint32_t>(activeViewport.y) / 2U;
+        const std::uint32_t maximumMipColumn =
+            std::min(mipZeroWidth, static_cast<std::uint32_t>(activeViewport.x + activeViewport.w) / 2U);
+        const std::uint32_t maximumMipRow =
+            std::min(mipZeroHeight, static_cast<std::uint32_t>(activeViewport.y + activeViewport.h) / 2U);
+        for (std::uint32_t row = minimumMipRow; row < maximumMipRow; ++row) {
+            for (std::uint32_t column = minimumMipColumn; column < maximumMipColumn; ++column) {
+                const glm::vec4& sample = bloomMipZeroPixels[static_cast<std::size_t>(row) * mipZeroWidth + column];
+                if (!std::isfinite(sample.r) || !std::isfinite(sample.g) || !std::isfinite(sample.b)) {
+                    ++nonFiniteBloomCountOut;
+                } else {
+                    maximumActiveBloomOut = std::max(
+                        maximumActiveBloomOut, static_cast<double>(std::max(sample.r, std::max(sample.g, sample.b))));
+                }
+            }
+        }
+
+        for (int row = activeViewport.y; row < activeViewport.y + activeViewport.h; ++row) {
+            const auto* rowBytes =
+                static_cast<const std::uint8_t*>(resolvedSurface->pixels) + row * resolvedSurface->pitch;
+            for (int column = activeViewport.x; column < activeViewport.x + activeViewport.w; ++column) {
+                const int red = static_cast<int>(rowBytes[column * 3 + 0]);
+                const int green = static_cast<int>(rowBytes[column * 3 + 1]);
+                const int blue = static_cast<int>(rowBytes[column * 3 + 2]);
+                const bool neutralGreyIntact =
+                    red >= 85 && red <= 135 && std::abs(red - green) <= 3 && std::abs(green - blue) <= 3;
+                if (!neutralGreyIntact) {
+                    ++contaminatedPixelsOut;
+                }
+            }
+        }
+        return nonFiniteBloomCountOut == 0U && maximumActiveBloomOut < 1.0e-4 && contaminatedPixelsOut == 0U;
+    };
+
+    double originMaximumBloom = 999.0;
+    std::uint32_t originNonFinite = 999U;
+    std::uint32_t originContaminated = 999U;
+    const bool originViewportClean =
+        runViewportIsolationCase(SDL_Rect{0, 0, 160, 100}, originMaximumBloom, originNonFinite, originContaminated);
+
+    double offsetMaximumBloom = 999.0;
+    std::uint32_t offsetNonFinite = 999U;
+    std::uint32_t offsetContaminated = 999U;
+    const bool offsetViewportClean =
+        runViewportIsolationCase(SDL_Rect{80, 40, 160, 100}, offsetMaximumBloom, offsetNonFinite, offsetContaminated);
+
+    const bool passed = originViewportClean && offsetViewportClean;
+    std::printf("[filmic-post-process] partial-viewport-bloom-isolation origin(max=%.6f nonFin=%u badPx=%u) "
+                "offset(max=%.6f nonFin=%u badPx=%u) -> %s\n",
+                originMaximumBloom, originNonFinite, originContaminated, offsetMaximumBloom, offsetNonFinite,
+                offsetContaminated, passed ? "PASS" : "FAIL");
+    return passed;
+}
+
 } // namespace
 
 bool verifyFilmicPostProcessGpu(render::device::GraphicsDevice& graphicsDevice) {
@@ -1151,6 +1312,8 @@ bool verifyFilmicPostProcessGpu(render::device::GraphicsDevice& graphicsDevice) 
 
     const bool histogramOk = verifyHistogramAndAsymmetricAdaptation(graphicsDevice, postProcess);
     const bool agxBloomOk = verifyAgxBloomAndVeilingGlare(graphicsDevice, postProcess);
+    const bool partialViewportIsolationOk =
+        verifyPartialViewportBloomIsolationAndNonFiniteResilience(graphicsDevice, postProcess);
     const bool antiBandingOk = verifyAntiBandingTriangularBlueNoiseDither(graphicsDevice, postProcess);
     double contactShadowsMilliseconds = 999.0;
     const bool contactShadowsOk =
@@ -1169,7 +1332,8 @@ bool verifyFilmicPostProcessGpu(render::device::GraphicsDevice& graphicsDevice) 
 
     contactShadowsRenderer.release();
     postProcess.release();
-    return histogramOk && agxBloomOk && antiBandingOk && contactShadowsOk && withinOneMillisecondBudget;
+    return histogramOk && agxBloomOk && partialViewportIsolationOk && antiBandingOk && contactShadowsOk &&
+           withinOneMillisecondBudget;
 }
 
 } // namespace derivean::application::test

@@ -1,4 +1,4 @@
-// Cohesive SDL_GPUDevice RAII service header (258 lines): window claim, swapchain pacing & HDR color-space
+// Cohesive SDL_GPUDevice RAII service header (262 lines): window claim, swapchain pacing & HDR color-space
 // negotiation, depth target, samplers, unified-memory upload ring, and thread-safe single-flight pipeline cache.
 #pragma once
 
@@ -45,9 +45,12 @@ class GraphicsDevice {
     bool initialize(SDL_Window* window, bool enableGpuValidation = false,
                     const pipelineCache::BinaryPipelineCacheConfiguration& cacheConfiguration = {});
     void shutdown() noexcept;
-    bool configureSwapchainPacing(FramePacingPolicy policy) noexcept;
-    bool configureSwapchainColorSpace(HighDynamicRangePreference preference,
-                                      bool allowHiddenWindowHighDynamicRange = false) noexcept;
+    bool configureSwapchainPacing(
+        FramePacingPolicy policy,
+        decltype(&SDL_SetGPUSwapchainParameters) setSwapchainParameters = SDL_SetGPUSwapchainParameters) noexcept;
+    bool configureSwapchainColorSpace(
+        HighDynamicRangePreference preference, bool allowHiddenWindowHighDynamicRange = false,
+        decltype(&SDL_SetGPUSwapchainParameters) setSwapchainParameters = SDL_SetGPUSwapchainParameters) noexcept;
     DisplayRefreshMetrics refreshDisplayMetrics() noexcept;
     SwapchainColorSpaceConfiguration refreshDisplayColorSpace() noexcept;
     void releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
@@ -213,7 +216,8 @@ class GraphicsDevice {
   private:
     [[nodiscard]] bool applySwapchainParameters(
         SwapchainPacingConfiguration targetPacingConfiguration,
-        SwapchainColorSpaceConfiguration targetColorSpaceConfiguration) noexcept;
+        SwapchainColorSpaceConfiguration targetColorSpaceConfiguration,
+        decltype(&SDL_SetGPUSwapchainParameters) setSwapchainParameters = SDL_SetGPUSwapchainParameters) noexcept;
     [[nodiscard]] SDL_GPUComputePipeline* acquireCachedComputePipelineInternal(
         const terrain::EmbeddedComputePipelineSpecification& specification, bool isTerrainBundle) const;
 

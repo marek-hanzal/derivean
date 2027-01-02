@@ -1,7 +1,7 @@
-// Cohesive GPU contract suite (962 lines) for Issue #858 (Native HDR10 ST.2084 Rec.2020 & Apple EDR RGBA16F output,
-// public SDL 3.4.22 swapchain negotiation, SDR paper-white UI compositing, PlanetSurface runtime swapchain format
-// switching, ThermalGlobe non-filmic diagnostic/flat-map display encoding, active paper-white HDR10 readback, Pause
-// Menu / F3 HUD / MCP exposure, and zero Metal validation errors).
+// Cohesive GPU contract suite (1119 lines) for Issue #858 (Native HDR10 ST.2084 Rec.2020 & Apple EDR RGBA16F output,
+// public SDL 3.4.22 swapchain negotiation, SDR paper-white UI compositing, HDR-encoded partial-viewport backdrop clear
+// colors, swapchain fallback anti-thrash, PlanetSurface runtime swapchain format switching, ThermalGlobe non-filmic
+// display encoding, active paper-white HDR10 readback, Pause Menu / F3 HUD / MCP exposure, and zero Metal errors).
 #include "GpuContractTests.hpp"
 
 #include "HdrDisplayOutputHelpers.hpp"
@@ -939,6 +939,160 @@ using namespace render::filmicPostProcess;
     return passed;
 }
 
+[[nodiscard]] bool verifyHdrPartialViewportBackdropClearAndSwapchainFallback(GraphicsDevice& graphicsDevice,
+                                                                             FilmicPostProcess& postProcess) {
+    SDL_GPUDevice* gpuDevice = graphicsDevice.deviceHandle();
+    constexpr std::uint32_t widthPixels = 256U;
+    constexpr std::uint32_t heightPixels = 64U;
+    constexpr SDL_Rect leftHalfViewport{0, 0, 128, 64};
+
+    SDL_GPUTexture* sceneTexture = postProcess.prepareSceneTarget(widthPixels, heightPixels);
+    OffscreenColorTarget edrTarget;
+    OffscreenColorTarget hdr10Target;
+    SDL_GPUTexture* edrTexture =
+        edrTarget.prepare(gpuDevice, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, widthPixels, heightPixels);
+    SDL_GPUTexture* hdr10Texture =
+        hdr10Target.prepare(gpuDevice, SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, widthPixels, heightPixels);
+    if (sceneTexture == nullptr || edrTexture == nullptr || hdr10Texture == nullptr) {
+        return false;
+    }
+
+    const std::vector<glm::vec4> blackScene(static_cast<std::size_t>(widthPixels) * heightPixels,
+                                            {0.0f, 0.0f, 0.0f, 1.0f});
+    if (!hdrDisplay::uploadRgba16FloatTexture(gpuDevice, sceneTexture, widthPixels, heightPixels, blackScene)) {
+        return false;
+    }
+
+    const auto resolvePartialTarget = [&](SDL_GPUTexture* targetTexture, SDL_GPUTextureFormat targetFormat,
+                                          const SwapchainColorSpaceConfiguration& displayOverride,
+                                          std::uint32_t bytesPerPixel, std::uint32_t& alignedRowPixelsOut,
+                                          std::vector<std::uint8_t>& rawBytesOut) -> bool {
+        FilmicPostProcessParameters parameters{};
+        parameters.bloomIntensity = 0.0f;
+        parameters.veilingGlareIntensity = 0.0f;
+        parameters.autoExposureEnabled = false;
+        parameters.manualExposureScale = 1.0f;
+        parameters.blueNoiseDitherEnabled = false;
+        parameters.displayOutputOverride = displayOverride;
+        SDL_GPUCommandBuffer* commands = SDL_AcquireGPUCommandBuffer(gpuDevice);
+        const bool recorded = commands != nullptr && postProcess.applyAndResolve(commands, targetTexture, targetFormat,
+                                                                                 leftHalfViewport, parameters);
+        const bool submitted = recorded && SDL_SubmitGPUCommandBuffer(commands);
+        postProcess.finishSubmission(submitted);
+        if (!recorded && commands != nullptr) {
+            SDL_CancelGPUCommandBuffer(commands);
+        }
+        return submitted && hdrDisplay::downloadTextureBytes(gpuDevice, targetTexture, widthPixels, heightPixels,
+                                                             bytesPerPixel, alignedRowPixelsOut, rawBytesOut);
+    };
+
+    const SwapchainColorSpaceConfiguration extendedDynamicRangeConfiguration{
+        .preference = HighDynamicRangePreference::Automatic,
+        .swapchainComposition = SDL_GPU_SWAPCHAINCOMPOSITION_HDR_EXTENDED_LINEAR,
+        .swapchainTextureFormat = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT,
+        .activeOutputMode = DisplayOutputMode::AppleExtendedDynamicRange,
+        .displayHdrHeadroom = 6.0f,
+        .sdrPaperWhiteNits = 200.0f,
+        .displayPeakLuminanceNits = 1200.0f,
+        .displayHdrCapable = true,
+    };
+    const SwapchainColorSpaceConfiguration highDynamicRange10Configuration{
+        .preference = HighDynamicRangePreference::Automatic,
+        .swapchainComposition = SDL_GPU_SWAPCHAINCOMPOSITION_HDR10_ST2084,
+        .swapchainTextureFormat = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM,
+        .activeOutputMode = DisplayOutputMode::Hdr10PqRec2020,
+        .displayHdrHeadroom = 5.0f,
+        .sdrPaperWhiteNits = 200.0f,
+        .displayPeakLuminanceNits = 1000.0f,
+        .displayHdrCapable = true,
+    };
+
+    std::uint32_t extendedDynamicRangeRowPixels = 0U;
+    std::uint32_t highDynamicRange10RowPixels = 0U;
+    std::vector<std::uint8_t> extendedDynamicRangeBytes;
+    std::vector<std::uint8_t> highDynamicRange10Bytes;
+    if (!resolvePartialTarget(edrTexture, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, extendedDynamicRangeConfiguration,
+                              8U, extendedDynamicRangeRowPixels, extendedDynamicRangeBytes) ||
+        !resolvePartialTarget(hdr10Texture, SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, highDynamicRange10Configuration,
+                              4U, highDynamicRange10RowPixels, highDynamicRange10Bytes)) {
+        return false;
+    }
+
+    constexpr SDL_FColor filmicBackdropStandardRgb{0.010f, 0.012f, 0.018f, 1.0f};
+    const SDL_FColor expectedExtendedDynamicRangeClear = resolveBackdropClearColorForDisplayOutput(
+        filmicBackdropStandardRgb, DisplayOutputMode::AppleExtendedDynamicRange, 200.0f);
+    const SDL_FColor expectedHighDynamicRange10Clear =
+        resolveBackdropClearColorForDisplayOutput(filmicBackdropStandardRgb, DisplayOutputMode::Hdr10PqRec2020, 200.0f);
+    const glm::vec4 measuredExtendedDynamicRangeBorder =
+        hdrDisplay::sampleDownloadedRgba16Float(extendedDynamicRangeBytes, extendedDynamicRangeRowPixels, 200U, 32U);
+    const glm::vec4 measuredHighDynamicRange10Border =
+        hdrDisplay::sampleDownloadedR10G10B10A2(highDynamicRange10Bytes, highDynamicRange10RowPixels, 200U, 32U);
+    const bool extendedDynamicRangeClearMatches =
+        std::abs(measuredExtendedDynamicRangeBorder.r - expectedExtendedDynamicRangeClear.r) < 1.0e-4f &&
+        std::abs(measuredExtendedDynamicRangeBorder.g - expectedExtendedDynamicRangeClear.g) < 1.0e-4f &&
+        std::abs(measuredExtendedDynamicRangeBorder.b - expectedExtendedDynamicRangeClear.b) < 1.0e-4f;
+    const bool highDynamicRange10ClearMatches =
+        std::abs(measuredHighDynamicRange10Border.r - expectedHighDynamicRange10Clear.r) <= (2.0f / 1023.0f) &&
+        std::abs(measuredHighDynamicRange10Border.g - expectedHighDynamicRange10Clear.g) <= (2.0f / 1023.0f) &&
+        std::abs(measuredHighDynamicRange10Border.b - expectedHighDynamicRange10Clear.b) <= (2.0f / 1023.0f);
+
+    // Real GraphicsDevice check: rejecting HDR composition via SDL_SetGPUSwapchainParameters stops retrying on
+    // subsequent frames until refreshDisplayColorSpace() re-queries capabilities.
+    const std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> hiddenWindow(
+        SDL_CreateWindow("DeRivean Swapchain Fallback Test", 256, 128, SDL_WINDOW_HIDDEN), SDL_DestroyWindow);
+    bool deviceFallbackClean = false;
+    if (hiddenWindow) {
+        GraphicsDevice fallbackDevice;
+        if (fallbackDevice.initialize(hiddenWindow.get(), true)) {
+            static std::uint32_t rejectCallbackCalls = 0U;
+            rejectCallbackCalls = 0U;
+            const auto rejectingHighDynamicRangeSetter = [](SDL_GPUDevice* activeDevice, SDL_Window* activeWindow,
+                                                            SDL_GPUSwapchainComposition composition,
+                                                            SDL_GPUPresentMode presentMode) -> bool {
+                ++rejectCallbackCalls;
+                if (composition != SDL_GPU_SWAPCHAINCOMPOSITION_SDR) {
+                    return false;
+                }
+                return SDL_SetGPUSwapchainParameters(activeDevice, activeWindow, composition, presentMode);
+            };
+            const SwapchainColorSpaceCapabilities initialCapabilities =
+                fallbackDevice.swapchainColorSpaceCapabilities();
+            const bool firstApplied = fallbackDevice.configureSwapchainColorSpace(
+                HighDynamicRangePreference::Automatic, true, rejectingHighDynamicRangeSetter);
+            const std::uint32_t callsAfterFirstFrame = rejectCallbackCalls;
+            const SwapchainColorSpaceCapabilities postRejectCapabilities =
+                fallbackDevice.swapchainColorSpaceCapabilities();
+            bool subsequentFramesApplied = true;
+            for (int frameIndex = 0; frameIndex < 4; ++frameIndex) {
+                subsequentFramesApplied &= fallbackDevice.configureSwapchainColorSpace(
+                    HighDynamicRangePreference::Automatic, true, rejectingHighDynamicRangeSetter);
+            }
+            const bool stoppedRetrying = (rejectCallbackCalls == callsAfterFirstFrame);
+            const bool hdrFlagsClearedIfAttempted =
+                (callsAfterFirstFrame == 0U) ||
+                (!postRejectCapabilities.supportsHdrExtendedLinear && !postRejectCapabilities.supportsHdr10St2084);
+            static_cast<void>(fallbackDevice.refreshDisplayColorSpace());
+            const SwapchainColorSpaceCapabilities refreshedCapabilities =
+                fallbackDevice.swapchainColorSpaceCapabilities();
+            const bool refreshedCapabilitiesRestored =
+                refreshedCapabilities.supportsHdrExtendedLinear == initialCapabilities.supportsHdrExtendedLinear &&
+                refreshedCapabilities.supportsHdr10St2084 == initialCapabilities.supportsHdr10St2084;
+            fallbackDevice.shutdown();
+            deviceFallbackClean = firstApplied && subsequentFramesApplied && stoppedRetrying &&
+                                  hdrFlagsClearedIfAttempted && refreshedCapabilitiesRestored;
+        }
+    }
+
+    const bool passed = extendedDynamicRangeClearMatches && highDynamicRange10ClearMatches && deviceFallbackClean;
+    std::printf("[hdr-display-test] partial-backdrop-clear+fallback edrBorder=(%.5f,%.5f,%.5f) "
+                "hdr10Border=(%.4f,%.4f,%.4f) deviceFallback=%d -> %s\n",
+                measuredExtendedDynamicRangeBorder.r, measuredExtendedDynamicRangeBorder.g,
+                measuredExtendedDynamicRangeBorder.b, measuredHighDynamicRange10Border.r,
+                measuredHighDynamicRange10Border.g, measuredHighDynamicRange10Border.b, deviceFallbackClean ? 1 : 0,
+                passed ? "PASS" : "FAIL");
+    return passed;
+}
+
 } // namespace
 
 bool verifyHdrDisplayOutputGpu(render::device::GraphicsDevice& graphicsDevice) {
@@ -950,13 +1104,16 @@ bool verifyHdrDisplayOutputGpu(render::device::GraphicsDevice& graphicsDevice) {
     }
     const bool appleEdrPassed = verifyAppleEdrRgba16FloatGpuOutput(graphicsDevice, postProcess);
     const bool hdr10PqPassed = verifyHdr10PqSt2084Rec2020GpuOutput(graphicsDevice, postProcess);
+    const bool partialBackdropAndFallbackPassed =
+        verifyHdrPartialViewportBackdropClearAndSwapchainFallback(graphicsDevice, postProcess);
     postProcess.release();
     const bool interfacePaperWhitePassed = verifyInterfaceOverlayHdrPaperWhite(graphicsDevice);
     const bool swapchainUiMcpPassed = verifyValidatedSwapchainUiAndMcpIntegration();
     const bool surfaceRuntimeSwitchPassed = verifyPlanetSurfaceRuntimeSwapchainFormatSwitch();
     const bool thermalGlobeNonFilmicPassed = verifyThermalGlobeNonFilmicDisplayOutputEncoding(graphicsDevice);
-    return unitPassed && appleEdrPassed && hdr10PqPassed && interfacePaperWhitePassed && swapchainUiMcpPassed &&
-           surfaceRuntimeSwitchPassed && thermalGlobeNonFilmicPassed;
+    return unitPassed && appleEdrPassed && hdr10PqPassed && partialBackdropAndFallbackPassed &&
+           interfacePaperWhitePassed && swapchainUiMcpPassed && surfaceRuntimeSwitchPassed &&
+           thermalGlobeNonFilmicPassed;
 }
 
 } // namespace derivean::application::test

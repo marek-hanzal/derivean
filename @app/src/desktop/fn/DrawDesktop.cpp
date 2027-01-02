@@ -1,5 +1,5 @@
 // Cohesive desktop frame orchestration, scene preparation, orbital/surface draw dispatch, HUD overlay, and
-// swapchain presentation with scoped frame profiler zones (288 lines).
+// swapchain presentation with scoped frame profiler zones (313 lines).
 #include "desktop/fn/DrawDesktop.hpp"
 
 #include "desktop/fn/DesktopFrameProfilerHooks.hpp"
@@ -7,6 +7,7 @@
 #include "desktop/fn/DrawDesktopSurfaceScene.hpp"
 #include "desktop/fn/RecordDesktopPerformanceOverlay.hpp"
 #include "desktop/schema/DesktopScene.hpp"
+#include "device/fn/ResolveBackdropClearColor.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "frame-profiler/service/ScopedFrameProfilerZone.hpp"
 #include "input/viewport/fn/DesktopViewportMetrics.hpp"
@@ -51,10 +52,31 @@ bool prepareScene(DesktopScene& scene, ui::DiagnosticHud& desktop, bool allowAsy
     return true;
 }
 
+thread_local const render::device::SwapchainColorSpaceConfiguration* activeDesktopClearDisplayOutput = nullptr;
+
+struct ScopedDesktopClearDisplayOutput {
+    const render::device::SwapchainColorSpaceConfiguration* previousDisplayOutput = nullptr;
+
+    explicit ScopedDesktopClearDisplayOutput(
+        const render::device::SwapchainColorSpaceConfiguration& displayOutput) noexcept
+        : previousDisplayOutput(activeDesktopClearDisplayOutput) {
+        activeDesktopClearDisplayOutput = &displayOutput;
+    }
+
+    ~ScopedDesktopClearDisplayOutput() {
+        activeDesktopClearDisplayOutput = previousDisplayOutput;
+    }
+};
+
 bool clearTarget(SDL_GPUCommandBuffer* commands, SDL_GPUTexture* screen) {
+    const render::device::SwapchainColorSpaceConfiguration displayOutput =
+        activeDesktopClearDisplayOutput != nullptr ? *activeDesktopClearDisplayOutput
+                                                   : render::device::SwapchainColorSpaceConfiguration{};
+    constexpr SDL_FColor desktopBackdropSrgbColor{0.012f, 0.016f, 0.022f, 1.0f};
     SDL_GPUColorTargetInfo target{};
     target.texture = screen;
-    target.clear_color = {0.012f, 0.016f, 0.022f, 1.0f};
+    target.clear_color = render::device::resolveBackdropClearColorForDisplayOutput(
+        desktopBackdropSrgbColor, displayOutput.activeOutputMode, displayOutput.sdrPaperWhiteNits);
     target.load_op = SDL_GPU_LOADOP_CLEAR;
     target.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(commands, &target, 1U, nullptr);
@@ -160,6 +182,9 @@ DesktopFrameResult drawDesktop(render::device::GraphicsDevice& graphicsDevice, u
         if (!device) {
             return DesktopFrameResult::Failed;
         }
+        const render::device::SwapchainColorSpaceConfiguration activeDisplayOutput =
+            graphicsDevice.swapchainColorSpaceConfiguration();
+        const ScopedDesktopClearDisplayOutput clearDisplayOutputScope(activeDisplayOutput);
         if (window) {
             const auto viewport = input::readDesktopViewport(window);
             if (!viewport) {
