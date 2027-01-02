@@ -33,11 +33,11 @@ inline constexpr float horizonPanoramaMaximumClampElevationRadians = 0.78539816f
 inline constexpr float horizonPanoramaElevationWindowRebaseToleranceRadians = 0.03490659f;
 
 // Observer and illumination invalidation thresholds for amortized 1/12-slice rolling updates vs synchronous warm-up.
-inline constexpr float horizonPanoramaAmortizedHorizontalMoveMeters = 25.0f;
+inline constexpr float horizonPanoramaAmortizedHorizontalMoveMeters = 12.0f;
 inline constexpr float horizonPanoramaAmortizedAltitudeChangeMeters = 8.0f;
 inline constexpr float horizonPanoramaAmortizedSunDotThreshold = 0.9999965f;
 inline constexpr float horizonPanoramaAmortizedMoonDotThreshold = 0.9999619f;
-inline constexpr float horizonPanoramaFullRefreshHorizontalJumpMeters = 1'500.0f;
+inline constexpr float horizonPanoramaFullRefreshHorizontalJumpMeters = 600.0f;
 inline constexpr float horizonPanoramaFullRefreshAltitudeJumpMeters = 250.0f;
 inline constexpr float horizonPanoramaFullRefreshSunDotThreshold = 0.9961947f;
 inline constexpr float horizonPanoramaAtmospherePressureTolerance = 1.0e-4f;

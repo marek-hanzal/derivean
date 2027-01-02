@@ -1,4 +1,4 @@
-// Cohesive ColumnContextClipmap cell sampler (345 lines): evaluates planetary/synthetic elevation, archetypes,
+// Cohesive ColumnContextClipmap cell sampler (343 lines): evaluates planetary/synthetic elevation, archetypes,
 // geological stack recipe, stratigraphy horizons, surficial cover, fluid state, and tight GPU-matched Band A vertical
 // margins into one 192-byte GPU cell.
 #include "sparse-sdf/fn/SampleColumnContextClipmapCell.hpp"
@@ -63,13 +63,11 @@ EvaluatedColumnContextSample sampleColumnContextClipmapCell(
     double solidBedMeters = context.solidSeabedElevationMeters;
     ResolvedGeologicalStackRecipe resolvedRecipe{};
     if (hasValidPlanetary) {
-        // Keep CPU base elevation strictly observer-independent across Rings 0..5 (0..6.1 km), matching
-        // ContinuousSurfaceElevation, SampleSurfaceCollisionTile, SampleFarFieldAimSupportElevation, and
-        // BuildSurfacePointInspectionReport bit-for-bit. Apply cell-spacing Nyquist anti-aliasing strictly on distant
-        // horizon Rings 6..8 (>= 384 m) where sub-kilometer peaks fall below the grid's Shannon-Nyquist limit.
-        const double baseElevationFilterWidthMeters = (cellSpacingMeters > 96.0f)
-                                                          ? static_cast<double>(cellSpacingMeters)
-                                                          : canonicalSurfaceBaseElevationFilterWidthMeters;
+        // Sample the mean-preserving band-limited macro envelope at each ring's cell spacing (floored at
+        // canonicalSurfaceBaseElevationFilterWidthMeters = 5.0 m so Rings 0..2 match CPU ground/collision bit-for-bit
+        // while Rings 3..8 eliminate point-sample peak clipping and silhouette growth across approach).
+        const double baseElevationFilterWidthMeters =
+            std::max(canonicalSurfaceBaseElevationFilterWidthMeters, static_cast<double>(cellSpacingMeters));
         const double sanitizedWaterDepthMeters =
             engine::terrainArchetypes::detail::sanitizeNonNegativeDouble(context.waterDepthMeters);
         const double sanitizedBaseElevationMeters =

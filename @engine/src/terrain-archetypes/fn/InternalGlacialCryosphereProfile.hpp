@@ -115,9 +115,15 @@ struct GlacialTroughFaceSample {
     double combinedWall = evaluatePolynomialSmoothMinimum(trunkWallCoordinate, tributaryOneWall, 0.14);
     combinedWall = evaluatePolynomialSmoothMinimum(combinedWall, tributaryTwoWall, 0.14);
 
-    // Band-A/B watertight wide sinuous medial moraines (filter-aware half-width -> zero dotted aliasing across Band B).
+    // Band-A/B watertight wide sinuous medial moraines with cross-section-conserving geometric filtering so moraine
+    // ridges never collapse to zero at coarse filter widths and sprout during approach.
     const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
-    const double nyquistMoraineMacro = evaluateMacroSilhouetteNyquistWeight(280.0, safeFilterWidthMeters);
+    const auto evaluateAreaPreservingMoraineHeight = [&](double offsetMeters, double baseHalfWidthMeters,
+                                                         double baseHeightMeters) noexcept -> double {
+        const double effectiveHalfWidthMeters = std::hypot(baseHalfWidthMeters, 0.70 * safeFilterWidthMeters);
+        return baseHeightMeters * (baseHalfWidthMeters / effectiveHalfWidthMeters) *
+               evaluateMoraineRidgeProfile(offsetMeters, effectiveHalfWidthMeters);
+    };
     const double trunkTongueGate = 1.0 - evaluateHermiteSmoothStep(0.66, 0.76, trunkWallCoordinate);
     const double centerTargetOne =
         0.04 + 0.078 * std::sin(twoPi * (axisTwoMeters / 4'500.0) + phaseOne) + 0.036 * warpMediumOne;
@@ -128,8 +134,6 @@ struct GlacialTroughFaceSample {
 
     const double ribbonOneHalfWidthOptical = std::hypot(64.0, 0.90 * safeFilterWidthMeters);
     const double ribbonTwoHalfWidthOptical = std::hypot(52.0, 0.90 * safeFilterWidthMeters);
-    const double ribbonOneGeometryProfile = evaluateMoraineRidgeProfile(offsetOneMeters, 64.0);
-    const double ribbonTwoGeometryProfile = evaluateMoraineRidgeProfile(offsetTwoMeters, 52.0);
     const double ribbonOneOpticalProfile = evaluateMoraineRidgeProfile(offsetOneMeters, ribbonOneHalfWidthOptical) *
                                            std::clamp(std::sqrt(64.0 / ribbonOneHalfWidthOptical), 0.55, 1.0);
     const double ribbonTwoOpticalProfile = evaluateMoraineRidgeProfile(offsetTwoMeters, ribbonTwoHalfWidthOptical) *
@@ -147,10 +151,6 @@ struct GlacialTroughFaceSample {
         outsideTrunkInterior * (1.0 - evaluateHermiteSmoothStep(0.60, 0.76, tributaryTwoWall));
     const double tributaryOneHalfWidthOptical = std::hypot(52.0, 0.90 * safeFilterWidthMeters);
     const double tributaryTwoHalfWidthOptical = std::hypot(48.0, 0.90 * safeFilterWidthMeters);
-    const double tributaryOneGeometryProfile =
-        tributaryOneGate * evaluateMoraineRidgeProfile(tributaryOneOffsetMeters, 52.0);
-    const double tributaryTwoGeometryProfile =
-        tributaryTwoGate * evaluateMoraineRidgeProfile(tributaryTwoOffsetMeters, 48.0);
     const double tributaryOneOpticalProfile =
         tributaryOneGate * evaluateMoraineRidgeProfile(tributaryOneOffsetMeters, tributaryOneHalfWidthOptical) *
         std::clamp(std::sqrt(52.0 / tributaryOneHalfWidthOptical), 0.55, 1.0);
@@ -161,20 +161,22 @@ struct GlacialTroughFaceSample {
     const double rawMedialWeight =
         std::max({trunkTongueGate * ribbonOneOpticalProfile, trunkTongueGate * ribbonTwoOpticalProfile,
                   0.92 * tributaryOneOpticalProfile, 0.90 * tributaryTwoOpticalProfile});
+    const double hummockModulation = 0.84 + 0.16 * moraineHummockNoise;
     const double rawMedialHeightMeters =
-        std::max({trunkTongueGate * 13.5 * ribbonOneGeometryProfile, trunkTongueGate * 10.5 * ribbonTwoGeometryProfile,
-                  9.5 * tributaryOneGeometryProfile, 8.8 * tributaryTwoGeometryProfile}) *
-        (0.84 + 0.16 * moraineHummockNoise) * nyquistMoraineMacro;
+        std::max({trunkTongueGate * evaluateAreaPreservingMoraineHeight(offsetOneMeters, 64.0, 13.5),
+                  trunkTongueGate * evaluateAreaPreservingMoraineHeight(offsetTwoMeters, 52.0, 10.5),
+                  tributaryOneGate * evaluateAreaPreservingMoraineHeight(tributaryOneOffsetMeters, 52.0, 9.5),
+                  tributaryTwoGate * evaluateAreaPreservingMoraineHeight(tributaryTwoOffsetMeters, 48.0, 8.8)}) *
+        hummockModulation;
 
     // Continuous dark lateral moraine ridges hugging both outer margins at u ~ 0.83 (watertight across Band A -> B).
     const double lateralTarget = 0.835 + 0.018 * warpFineTwo;
     const double lateralOffsetMeters = (combinedWall - lateralTarget) * trunkHalfWidthMeters;
     const double lateralHalfWidthOptical = std::hypot(76.0, 0.90 * safeFilterWidthMeters);
-    const double lateralGeometryProfile = evaluateMoraineRidgeProfile(lateralOffsetMeters, 76.0);
     const double lateralOpticalProfile = evaluateMoraineRidgeProfile(lateralOffsetMeters, lateralHalfWidthOptical) *
                                          std::clamp(std::sqrt(76.0 / lateralHalfWidthOptical), 0.58, 1.0);
     const double lateralHeightMeters =
-        20.0 * lateralGeometryProfile * (0.84 + 0.16 * moraineHummockNoise) * nyquistMoraineMacro;
+        evaluateAreaPreservingMoraineHeight(lateralOffsetMeters, 76.0, 20.0) * hummockModulation;
 
     // Evaluate arcuate/chevron crevasses on main glacier and converging tributaries; suppress directly under moraines.
     const GlacialCrevasseEvaluation trunkCrevasses = evaluateGlacialStreamCrevasseField(

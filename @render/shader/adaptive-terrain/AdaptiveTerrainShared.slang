@@ -7,12 +7,12 @@
 static const uint adaptiveTerrainRootGridSide = 8u;
 static const uint adaptiveTerrainRootNodeCount = adaptiveTerrainRootGridSide * adaptiveTerrainRootGridSide;
 static const uint adaptiveTerrainMaximumLevel = 15u;
-static const uint adaptiveTerrainMaximumQueueNodes = 4096u;
-static const uint adaptiveTerrainMaximumLeafPatches = 12288u;
+static const uint adaptiveTerrainMaximumQueueNodes = 8192u;
+static const uint adaptiveTerrainMaximumLeafPatches = 20480u;
 static const uint adaptiveTerrainCounterWordCount = 64u;
 static const uint adaptiveTerrainIndirectDispatchParitySlotCount = (adaptiveTerrainMaximumLevel + 2u) / 2u;
 static const uint adaptiveTerrainIndirectDispatchSlotWordStride = 8u;
-static const float adaptiveTerrainMaximumGeometricErrorPixels = 1.20;
+static const float adaptiveTerrainMaximumGeometricErrorPixels = 0.50;
 static const float adaptiveTerrainDomainHalfExtentMeters = 524288.0;
 static const float adaptiveTerrainDomainSpanMeters = adaptiveTerrainDomainHalfExtentMeters * 2.0;
 
@@ -43,7 +43,7 @@ static const uint adaptiveTerrainDecisionHiZCulled = 4u;
 
 // Matches C++ AdaptiveTerrainQuadtreeNode (16 bytes, std140/std430).
 struct AdaptiveTerrainQuadtreeNode {
-    // x = originWestMeters, y = originNorthMeters, z = edgeMeters, w = float(level).
+    // x = originWestMeters, y = originNorthMeters, z = edgeMeters, w = float(level) + quantizedMorph * (1 / 256).
     float4 originEdgeAndLevel;
 };
 

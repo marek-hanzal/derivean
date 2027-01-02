@@ -29,10 +29,15 @@ namespace derivean::render::adaptiveTerrain {
     SDL_GPUBuffer* columnContextClipmapBuffer,
     const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings,
     const AdaptiveTerrainHiZCullingInputs& hiZCullingInputs, double planetRadiusMeters,
-    float verticalFieldOfViewRadians, float observerAltitudeMeters, bool& usedPreviousFrameHiZOut) noexcept {
+    float verticalFieldOfViewRadians, std::uint32_t viewportHeightPixels, float observerAltitudeMeters,
+    bool& usedPreviousFrameHiZOut) noexcept {
+    const float effectiveViewportHeightPixels =
+        viewportHeightPixels > 0U
+            ? std::clamp(static_cast<float>(viewportHeightPixels), adaptiveTerrainMinimumReferenceHeightPixels,
+                         adaptiveTerrainMaximumReferenceHeightPixels)
+            : adaptiveTerrainCanonicalReferenceHeightPixels;
     const float halfFieldOfViewTangent = std::max(std::tan(0.5f * std::max(verticalFieldOfViewRadians, 0.2f)), 0.1f);
-    const float canonicalFocalLengthPixels =
-        0.5f * adaptiveTerrainCanonicalReferenceHeightPixels / halfFieldOfViewTangent;
+    const float viewportFocalLengthPixels = 0.5f * effectiveViewportHeightPixels / halfFieldOfViewTangent;
 
     const bool enableHiZ = hiZCullingInputs.enabled && hiZCullingInputs.previousHiZPyramidTexture != nullptr &&
                            hiZCullingInputs.hiZWidthPixels > 0U && hiZCullingInputs.hiZHeightPixels > 0U &&
@@ -53,7 +58,7 @@ namespace derivean::render::adaptiveTerrain {
         static_cast<float>(planetRadiusMeters),
     };
     uniforms.projectionAndErrorThresholds = {
-        canonicalFocalLengthPixels,
+        viewportFocalLengthPixels,
         adaptiveTerrainTargetPatchPixels,
         adaptiveTerrainShadowCasterKeepRadiusMeters,
         0.0f,
@@ -123,11 +128,9 @@ namespace derivean::render::adaptiveTerrain {
         SDL_EndGPUComputePass(seedPass);
     }
 
-    const std::uint32_t activeMaximumLevel =
-        observerAltitudeMeters > 1200.0f
-            ? 12U
-            : (observerAltitudeMeters > 450.0f ? 13U
-                                               : (observerAltitudeMeters > 120.0f ? 14U : adaptiveTerrainMaximumLevel));
+    // Pure SSE + geometric-error subdivision with zero altitude staircase cap so silhouettes never jump at fixed
+    // heights.
+    constexpr std::uint32_t activeMaximumLevel = adaptiveTerrainMaximumLevel;
 
     // Per-level 100% GPU-driven indirect evaluate -> indirect prefix-sum compact/scatter ping-pong (zero atomics).
     for (std::uint32_t level = 0U; level <= activeMaximumLevel; ++level) {

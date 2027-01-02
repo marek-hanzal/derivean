@@ -81,10 +81,12 @@ struct JointedArenitePointSample {
     const double clearingLandmarkMask = evaluateHermiteSmoothStep(-0.62, -0.18, macroTablelandWave) *
                                         (1.0 - 0.55 * evaluateHermiteSmoothStep(0.45, 0.85, mesoValleyFloor));
 
-    // 2. Mesoscale organic coalesced rock-city clusters (~280 m) parted by domain-warped meandering glade corridors.
-    const double nyquistBastion = evaluateMacroSilhouetteNyquistWeight(380.0, safeFilterWidthMeters);
+    // 2. Mesoscale organic coalesced rock-city clusters (~380 m half-width / ~760 m wavelength) parted by domain-warped
+    //    meandering glade corridors; center glade cuts around their analytic retention mean so Ring 6 preserves DC.
+    const double nyquistBastion = evaluateMacroSilhouetteNyquistWeight(760.0, safeFilterWidthMeters);
+    constexpr double analyticGladeRetentionMean = 0.68;
 
-    double bastionMask = macroTablelandMask;
+    double bastionMask = macroTablelandMask * analyticGladeRetentionMean;
     double bastionVariation = 0.0;
     if (nyquistBastion > 1.0e-4 && macroTablelandMask > 1.0e-4) {
         const core::Vector3Double gladeWarpOffsetMeters{
@@ -100,7 +102,10 @@ struct JointedArenitePointSample {
         const double organicGladeCut = evaluateHermiteSmoothStep(0.05, 0.17, meanderingGladeBand) *
                                        evaluateHermiteSmoothStep(-0.62, -0.32, amphitheaterPocket);
         bastionVariation = evaluateSmoothLatticeNoiseSigned(warpedMesoPosition, 210.0, seed ^ 0x42415354494F31ULL);
-        bastionMask = macroTablelandMask * std::lerp(1.0, organicGladeCut, nyquistBastion);
+        bastionMask =
+            macroTablelandMask *
+            std::clamp(analyticGladeRetentionMean + nyquistBastion * (organicGladeCut - analyticGladeRetentionMean),
+                       0.0, 1.0);
     }
 
     const double valleyUndulationMeters =
@@ -110,8 +115,11 @@ struct JointedArenitePointSample {
     const double chasmFloorOffsetMeters =
         std::max(6.2, jointedAreniteChasmFloorBaselineMeters + 2.2 + valleyUndulationMeters);
 
+    // Match the coarse macro tableland envelope to the area-weighted spatial mean of the detailed monolith forest
+    // (including sparse clearing spires) so Ring 6 -> Ring 5 transitions never sprout monoliths out of flat ground.
     const double tablelandBastionHeightMeters =
-        68.0 * vigor * bastionMask * std::clamp(0.88 + 0.18 * nyquistBastion * bastionVariation, 0.65, 1.14);
+        48.0 * vigor * bastionMask * std::clamp(0.92 + 0.16 * nyquistBastion * bastionVariation, 0.68, 1.16) +
+        3.2 * vigor * clearingLandmarkMask;
 
     // 3. Individual polygonal sandstone monoliths, winding chasms, and isolated clearing spires: silhouette-invariant
     //    across clipmap Rings 0..5 (0..6.1 km) so sandstone towers never grow out of flat ground during flight!

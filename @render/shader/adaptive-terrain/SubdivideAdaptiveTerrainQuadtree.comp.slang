@@ -190,8 +190,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const float slopeRatio = elevationRangeMeters / max(edgeMeters, 4.0);
     const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
-    const float reliefPriorityFactor = clamp(0.60 + 0.65 * slopeRatio + 1.45 * curvatureRatio, 0.60, 2.20);
-    const float geometricErrorMeters = max(midpointDeviationMeters * 0.25, elevationRangeMeters * 0.045);
+    const float reliefPriorityFactor = clamp(0.85 + 0.65 * slopeRatio + 1.50 * curvatureRatio, 0.85, 2.40);
+    const float geometricErrorMeters = max(midpointDeviationMeters * 0.65, elevationRangeMeters * 0.09);
     const float projectedGeometricErrorPixels = (geometricErrorMeters * focalLengthPixels) / centerDistanceMeters;
     const float maximumGeometricErrorPixels = adaptiveTerrainMaximumGeometricErrorPixels * deterministicPressureScale;
 
@@ -205,7 +205,17 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                  (projectedGeometricErrorPixels > maximumGeometricErrorPixels)))
              : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel));
 
-    nodeDecisions[threadIdentifier.x] =
+    // Continuous parent-grid geomorph weight: 1.0 at the parent split threshold (metric <= 0.50) gliding smoothly to
+    // 0.0 by metric >= 0.76 so every split/merge is C^0 seamless; observer-containing and shadow-only leaves stay 0.0.
+    const float screenSubdivisionRatio = (projectedEdgePixels * reliefPriorityFactor) / max(targetPatchPixels, 1.0);
+    const float geometricErrorRatio = projectedGeometricErrorPixels / max(maximumGeometricErrorPixels, 1.0e-4);
+    const float subdivisionMetric = max(screenSubdivisionRatio, geometricErrorRatio);
+    const float morphToParentFactor = (containsObserver || (currentLevel == 0u) || !insideCameraFrustum || occludedByHiZ)
+                                          ? 0.0
+                                          : (1.0 - smoothstep(0.50, 0.76, subdivisionMetric));
+    const uint quantizedMorph = uint(round(saturate(morphToParentFactor) * 255.0)) & 0xFFu;
+    const uint decisionCode =
         wantsSplit ? (containsObserver ? adaptiveTerrainDecisionPrioritySplit : adaptiveTerrainDecisionNormalSplit)
                    : adaptiveTerrainDecisionLeaf;
+    nodeDecisions[threadIdentifier.x] = decisionCode | (quantizedMorph << 8u);
 }

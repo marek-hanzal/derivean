@@ -21,9 +21,17 @@ namespace derivean::engine::terrainArchetypes::detail {
     double horizontalFilterWidthMeters, const std::array<OrogenicPlanetaryAxisFrame, 6U>& frames,
     std::uint64_t planetSeed) noexcept {
     constexpr double heroCellScaleMeters = 1'180.0;
-    const double nyquistHero = evaluateMacroSilhouetteNyquistWeight(heroCellScaleMeters, horizontalFilterWidthMeters);
-    if (!(nyquistHero > 1.0e-4) || massifSkeleton < 0.28) {
+    const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
+    // Preserve macro thrust-sheet spire silhouette cleanly across Ring 6 (384 m, 6-24 km) while smoothly converging
+    // to its analytic spatial mean at Ring 7/8 (2048+ m) and making sub-wavelength rib fluting strictly zero-mean.
+    const double nyquistHeroMacro = evaluateMacroSilhouetteNyquistWeight(2'400.0, safeFilterWidthMeters);
+    const double ridgeNucleationMask = evaluateHermiteSmoothStep(0.32, 0.76, massifSkeleton);
+    constexpr double analyticMeanSpireContributionMeters = 1.8;
+    if (massifSkeleton < 0.28 || !(ridgeNucleationMask > 1.0e-4)) {
         return 0.0;
+    }
+    if (!(nyquistHeroMacro > 1.0e-4)) {
+        return analyticMeanSpireContributionMeters * ridgeNucleationMask * vigor;
     }
 
     const core::Vector3Double rotatedMeters = rotatePositionIntoAxisFrame(warpedSurfaceMeters, frames[1U]);
@@ -36,9 +44,14 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double localX = scaledX - static_cast<double>(baseX);
     const double localY = scaledY - static_cast<double>(baseY);
     const double localZ = scaledZ - static_cast<double>(baseZ);
-    const double couloirRibFluting =
-        0.84 +
-        0.16 * std::abs(evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 125.0, planetSeed ^ 0x4845524F464CULL));
+    const double nyquistRibFluting = evaluateWavelengthNyquistWeight(125.0, safeFilterWidthMeters);
+    const double centeredRibFluting =
+        nyquistRibFluting > 1.0e-4
+            ? (std::abs(evaluateSmoothLatticeNoiseSigned(warpedSurfaceMeters, 125.0, planetSeed ^ 0x4845524F464CULL)) -
+               0.35)
+            : 0.0;
+    const double couloirRibFluting = 0.896 + 0.16 * nyquistRibFluting * centeredRibFluting;
+    const double nyquistAreteCrease = evaluateWavelengthNyquistWeight(280.0, safeFilterWidthMeters);
 
     const std::uint64_t heroSeed = planetSeed ^ 0x4845524F53504952ULL;
     double maximumSpireReliefMeters = 0.0;
@@ -67,7 +80,7 @@ namespace derivean::engine::terrainArchetypes::detail {
                 const double asymmetricX = deltaX < 0.0 ? (deltaX * 2.15) : (deltaX * 0.80);
                 const double facetedDistance =
                     std::sqrt(asymmetricX * asymmetricX + 1.20 * deltaY * deltaY + 1.20 * deltaZ * deltaZ) -
-                    0.06 * std::min(std::abs(asymmetricX), std::abs(deltaY));
+                    0.06 * nyquistAreteCrease * std::min(std::abs(asymmetricX), std::abs(deltaY));
                 constexpr double supportRadius = 0.72;
                 if (facetedDistance >= supportRadius) {
                     continue;
@@ -82,8 +95,9 @@ namespace derivean::engine::terrainArchetypes::detail {
         }
     }
 
-    const double ridgeNucleationMask = evaluateHermiteSmoothStep(0.32, 0.76, massifSkeleton);
-    return maximumSpireReliefMeters * ridgeNucleationMask * vigor * nyquistHero;
+    const double resolvedSpireMeters =
+        std::lerp(analyticMeanSpireContributionMeters, maximumSpireReliefMeters, nyquistHeroMacro);
+    return resolvedSpireMeters * ridgeNucleationMask * vigor;
 }
 
 // 90/10 Hero Landmark rule for stratified incised plateaus: rare (~11% of 740 m cells) standalone flat-topped mesas
@@ -95,8 +109,11 @@ namespace derivean::engine::terrainArchetypes::detail {
                                                                    double horizontalFilterWidthMeters,
                                                                    std::uint64_t planetSeed) noexcept {
     constexpr double mesaCellScaleMeters = 740.0;
-    const double nyquistMesa = evaluateMacroSilhouetteNyquistWeight(mesaCellScaleMeters, horizontalFilterWidthMeters);
-    if (!(nyquistMesa > 1.0e-4) || trunkWallCoordinate < 0.14) {
+    const double safeFilterWidthMeters = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
+    // Keep hero mesa macro silhouettes fully preserved across Ring 6 (384 m) instead of collapsing 80% at 6 km;
+    // soften cliff edges over filter width and smoothly converge to the analytic spatial mean only past Ring 6.
+    const double nyquistMesaMacro = evaluateMacroSilhouetteNyquistWeight(1'800.0, safeFilterWidthMeters);
+    if (trunkWallCoordinate < 0.14) {
         return 0.0;
     }
 
@@ -110,13 +127,21 @@ namespace derivean::engine::terrainArchetypes::detail {
     if (!(validMesaPlacementMask > 1.0e-4)) {
         return 0.0;
     }
+    constexpr double analyticMeanMesaContributionMeters = 1.6;
+    if (!(nyquistMesaMacro > 1.0e-4)) {
+        return analyticMeanMesaContributionMeters * validMesaPlacementMask * vigor;
+    }
 
     const auto& rotationBasis = buildGlobalSeededRotationBasis(planetSeed ^ 0x4D45534142415331ULL);
-    // Strong organic 2-octave coordinate warp so residual mesas have angular scalloped alcoves instead of smooth domes.
+    // Strong organic 2-octave coordinate warp with Nyquist-gated zero-mean sub-wavelength detail.
+    const double nyquistSecondaryWarp = evaluateWavelengthNyquistWeight(92.0, safeFilterWidthMeters);
     const double warpPrimary =
         115.0 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 260.0, planetSeed ^ 0x4D455341575231ULL);
     const double warpSecondary =
-        42.0 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 92.0, planetSeed ^ 0x4D455341575232ULL);
+        nyquistSecondaryWarp > 1.0e-4
+            ? 42.0 * nyquistSecondaryWarp *
+                  evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 92.0, planetSeed ^ 0x4D455341575232ULL)
+            : 0.0;
     const double coordinateX = core::computeDotProduct(sphereSurfaceMeters, rotationBasis[0U]) + warpPrimary;
     const double coordinateY =
         core::computeDotProduct(sphereSurfaceMeters, rotationBasis[1U]) - 0.75 * warpPrimary + warpSecondary;
@@ -132,9 +157,18 @@ namespace derivean::engine::terrainArchetypes::detail {
     const double localY = scaledY - static_cast<double>(baseY);
     const double localZ = scaledZ - static_cast<double>(baseZ);
 
+    const double nyquistScallopPrimary = evaluateWavelengthNyquistWeight(88.0, safeFilterWidthMeters);
+    const double nyquistScallopSecondary = evaluateWavelengthNyquistWeight(34.0, safeFilterWidthMeters);
     const double wallScallop =
-        0.055 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 88.0, planetSeed ^ 0x4D455341534331ULL) +
-        0.028 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 34.0, planetSeed ^ 0x4D455341534332ULL);
+        (nyquistScallopPrimary > 1.0e-4
+             ? 0.055 * nyquistScallopPrimary *
+                   evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 88.0, planetSeed ^ 0x4D455341534331ULL)
+             : 0.0) +
+        (nyquistScallopSecondary > 1.0e-4
+             ? 0.028 * nyquistScallopSecondary *
+                   evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 34.0, planetSeed ^ 0x4D455341534332ULL)
+             : 0.0);
+    const double filterCellTransition = std::min(0.22, 0.30 * (safeFilterWidthMeters / mesaCellScaleMeters));
     const std::uint64_t mesaSeed = planetSeed ^ 0x4D4553414845524FULL;
     double maximumMesaElevationMeters = 0.0;
 
@@ -165,15 +199,17 @@ namespace derivean::engine::terrainArchetypes::detail {
                     std::max({std::abs(deltaX) * std::sqrt(aspectStretch), std::abs(deltaY), std::abs(deltaZ)});
                 const double radius = 0.55 * euclideanRadius + 0.45 * facetedBoxRadius + wallScallop;
                 const double capRadius = 0.09 + 0.07 * convertBitsToUnitDouble(sizeHash);
-                const double baseRadius = capRadius + 0.11;
-                if (radius >= baseRadius) {
+                const double effectiveBaseRadius = std::min(capRadius + 0.11 + filterCellTransition, 0.72);
+                if (radius >= effectiveBaseRadius) {
                     continue;
                 }
 
                 // Steep flat-topped erosional outlier: narrow talus skirt -> sheer stepped caprock cliff -> flat crown.
-                const double apronProfile = 1.0 - evaluateHermiteSmoothStep(capRadius + 0.015, baseRadius, radius);
+                const double apronProfile =
+                    1.0 - evaluateHermiteSmoothStep(capRadius + 0.015, effectiveBaseRadius, radius);
                 const double cliffProfile =
-                    1.0 - evaluateHermiteSmoothStep(capRadius - 0.012, capRadius + 0.022, radius);
+                    1.0 - evaluateHermiteSmoothStep(std::max(0.0, capRadius - 0.012 - 0.5 * filterCellTransition),
+                                                    capRadius + 0.022 + 0.5 * filterCellTransition, radius);
                 const double mesaProfile = 0.30 * apronProfile + 0.70 * cliffProfile;
                 const double mesaHeightMeters =
                     (upperPlateauZone > 0.5 ? 64.0 : 92.0) + 52.0 * convertBitsToUnitDouble(jitterHashZ);
@@ -182,7 +218,9 @@ namespace derivean::engine::terrainArchetypes::detail {
         }
     }
 
-    return maximumMesaElevationMeters * validMesaPlacementMask * vigor * nyquistMesa;
+    const double resolvedMesaMeters =
+        std::lerp(analyticMeanMesaContributionMeters, maximumMesaElevationMeters, nyquistMesaMacro);
+    return resolvedMesaMeters * validMesaPlacementMask * vigor;
 }
 
 } // namespace derivean::engine::terrainArchetypes::detail

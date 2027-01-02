@@ -146,7 +146,11 @@ struct OrogenicErosionGullySample {
     }
 
     const double screeChuteFactor = std::clamp(couloirConcavity * lowerFanWindow * nyquistPrimaryCouloir, 0.0, 1.0);
-    const double screeDepositMeters = 28.0 * vigor * screeChuteFactor;
+    const double ribConcavityComplement =
+        std::clamp(flankSlopeGate * evaluateHermiteSmoothStep(0.02, 0.70, combinedGullyWave), 0.0, 1.0);
+    // Zero-mean scree redistribution: couloir fans deposit sediment while adjacent interfluve bases recess equally.
+    const double screeDepositMeters =
+        14.0 * vigor * lowerFanWindow * nyquistPrimaryCouloir * (couloirConcavity - ribConcavityComplement);
 
     return OrogenicErosionGullySample{
         .reliefDeltaMeters =

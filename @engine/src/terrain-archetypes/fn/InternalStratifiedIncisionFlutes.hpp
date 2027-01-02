@@ -57,23 +57,32 @@ struct StratifiedIncisionWallSculptSample {
     if (nyquistAlcove > 1.0e-4) {
         const double alcoveRidge =
             evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[4U], 86.0, 1.85, seed ^ 0x414C435631ULL);
-        const double scallopShape = (alcoveRidge - 0.38) - 0.32 * (1.0 - alcoveRidge) * (1.0 - alcoveRidge);
+        const double alcoveComplement = 1.0 - alcoveRidge;
+        const double scallopShape = (alcoveRidge - 0.45) - 0.32 * (alcoveComplement * alcoveComplement - 0.31);
         wallDelta += 0.036 * nyquistAlcove * scallopShape;
-        reEntrantDriver += 0.32 * (1.0 - alcoveRidge) * nyquistAlcove;
+        reEntrantDriver += 0.32 * alcoveComplement * nyquistAlcove;
     }
 
     const double flutedWall = std::clamp(combinedWallCoordinate + wallDelta * wallPerturbationMask, 0.0, 1.5);
     const double alcoveReEntrantMask = std::clamp(evaluateHermiteSmoothStep(0.28, 0.86, reEntrantDriver), 0.0, 1.0);
 
     // 2. Coalescing conical talus/debris fans spilling out of cliff re-entrants onto the broad Bright Angel shale
-    //    bench (u: 0.18..0.39) and middle Supai terrace shelves (u: 0.45..0.55).
+    //    bench (u: 0.18..0.39) and middle Supai terrace shelves (u: 0.45..0.55). Preserves the analytic macro apron
+    //    mean across coarse filter widths while Nyquist-gating only the zero-mean 140 m fan-lobe modulation.
     const double nyquistTalusCoarse = evaluateWavelengthNyquistWeight(140.0, horizontalFilterWidthMeters);
     double talusDepositMeters = 0.0;
     double talusFanWeight = 0.0;
-    if (nyquistTalusCoarse > 1.0e-4 && flutedWall > 0.175 && flutedWall < 0.76) {
-        const double fanLobeCoarse =
-            0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 140.0, seed ^ 0x54414C4631ULL);
-        const double fanCoalescence = std::clamp(0.45 * alcoveReEntrantMask + 0.55 * fanLobeCoarse, 0.0, 1.0);
+    if (flutedWall > 0.175 && flutedWall < 0.76) {
+        constexpr double analyticMeanFanShape = 0.36;
+        double resolvedFanShape = analyticMeanFanShape;
+        double fanCoalescence = 0.50;
+        if (nyquistTalusCoarse > 1.0e-4) {
+            const double fanLobeCoarse =
+                0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(sphereSurfaceMeters, 140.0, seed ^ 0x54414C4631ULL);
+            fanCoalescence = std::clamp(0.45 * alcoveReEntrantMask + 0.55 * fanLobeCoarse, 0.0, 1.0);
+            const double rawFanShape = fanCoalescence * (0.45 + 0.55 * fanCoalescence);
+            resolvedFanShape = analyticMeanFanShape + nyquistTalusCoarse * (rawFanShape - analyticMeanFanShape);
+        }
 
         // Redwall cliff-foot apron: thickest at the precipice base (u ~ 0.355), tapering smoothly down to u ~ 0.185.
         const double redwallApronRunout = evaluateHermiteSmoothStep(0.185, 0.355, flutedWall) *
@@ -85,9 +94,7 @@ struct StratifiedIncisionWallSculptSample {
                                      (1.0 - evaluateHermiteSmoothStep(0.635, 0.662, flutedWall));
         const double supaiApronRunout = std::max(supaiApronOne, supaiApronTwo);
 
-        const double fanShape = fanCoalescence * (0.45 + 0.55 * fanCoalescence);
-        talusDepositMeters =
-            vigor * nyquistTalusCoarse * (38.0 * redwallApronRunout + 13.5 * supaiApronRunout) * fanShape;
+        talusDepositMeters = vigor * (38.0 * redwallApronRunout + 13.5 * supaiApronRunout) * resolvedFanShape;
         talusFanWeight = std::clamp(nyquistTalusCoarse * std::max(redwallApronRunout, 0.72 * supaiApronRunout) *
                                         evaluateHermiteSmoothStep(0.22, 0.78, fanCoalescence),
                                     0.0, 1.0);

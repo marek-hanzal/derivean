@@ -70,6 +70,7 @@ constexpr GpuContractSuite suites[]{
     {"variable-rate-shading", "variableRateShading", runDeviceContract<verifyVariableRateShadingGpu>},
     {"gpu-software-rasterizer", "gpuSoftwareRasterizer", runDeviceContract<verifyGpuSoftwareRasterizerGpu>},
     {"unified-gpu-fluid", "unifiedGpuFluid", runDeviceContract<verifyUnifiedGpuFluidPipelineGpu>},
+    {"zero-growth-extreme-lod", "zeroGrowthExtremeLod", runDeviceContract<verifyZeroGrowthExtremeLodGpu>},
 };
 
 } // namespace

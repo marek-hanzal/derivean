@@ -1,6 +1,6 @@
 // Cohesive deterministic single-workgroup quadtree root seeder and 2-tier Hillis-Steele prefix-sum compaction/scatter
-// kernel (273 lines): warp-order-independent split allocation, child ordering, Hi-Z cull telemetry, per-level indirect
-// dispatch command generation, and leaf emission with zero InterlockedAdd atomics (Karis, Stubbe & Wihlidal 2021).
+// kernel (282 lines): warp-order-independent split allocation (32 items/thread across 8,192 queue nodes), child
+// ordering, Hi-Z cull telemetry, per-level indirect dispatch command generation, and leaf morph emission.
 #include "adaptive-terrain/AdaptiveTerrainShared.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -138,8 +138,8 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
         computeAdaptiveTerrainMaximumSafeSplits(activeInputCount, previousEmittedLeaves, nextLevelCapacity);
     const uint effectiveNextLevelChildCapacity = maximumSafeSplitsThisLevel * 4u;
 
-    // Stage 1: Load 16 decisions per thread into one packed 32-bit word and count splits + Hi-Z/frustum culls.
-    uint packedLocalDecisions = 0u;
+    // Stage 1: Load 32 decisions per thread into one packed 64-bit uint2 and count splits + Hi-Z/frustum culls.
+    uint2 packedLocalDecisions = uint2(0u, 0u);
     uint localPrioritySplitCount = 0u;
     uint localNormalSplitCount = 0u;
     uint localHiZCulledCount = 0u;
@@ -149,16 +149,20 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
         const uint nodeIndex = sliceStart + localOffset;
         uint packedDecision = adaptiveTerrainDecisionCulled;
         if (nodeIndex < activeInputCount) {
-            const uint rawDecision = loadCompactNodeDecision(nodeIndex);
-            if (rawDecision == adaptiveTerrainDecisionHiZCulled) {
+            const uint decisionCode = loadCompactNodeDecision(nodeIndex) & 0xFFu;
+            if (decisionCode == adaptiveTerrainDecisionHiZCulled) {
                 ++localHiZCulledCount;
-            } else if (rawDecision == adaptiveTerrainDecisionCulled) {
+            } else if (decisionCode == adaptiveTerrainDecisionCulled) {
                 ++localFrustumCulledCount;
             } else {
-                packedDecision = rawDecision & 3u;
+                packedDecision = decisionCode & 3u;
             }
         }
-        packedLocalDecisions |= (packedDecision << (localOffset * 2u));
+        if (localOffset < 16u) {
+            packedLocalDecisions.x |= (packedDecision << (localOffset * 2u));
+        } else {
+            packedLocalDecisions.y |= (packedDecision << ((localOffset - 16u) * 2u));
+        }
         if (packedDecision == adaptiveTerrainDecisionPrioritySplit) {
             ++localPrioritySplitCount;
         } else if (packedDecision == adaptiveTerrainDecisionNormalSplit) {
@@ -182,7 +186,10 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
     uint runningPriorityRank = exclusiveSplitRequestRanks.x;
     uint runningNormalRank = exclusiveSplitRequestRanks.y;
     for (uint localOffset = 0u; localOffset < maximumItemsPerCompactThread; ++localOffset) {
-        const uint decision = (packedLocalDecisions >> (localOffset * 2u)) & 3u;
+        const uint decision =
+            ((localOffset < 16u) ? (packedLocalDecisions.x >> (localOffset * 2u))
+                                 : (packedLocalDecisions.y >> ((localOffset - 16u) * 2u))) &
+            3u;
         if (decision == adaptiveTerrainDecisionCulled) {
             continue;
         }
@@ -237,9 +244,11 @@ void computeMain(uint3 groupThreadIdentifier : SV_GroupThreadID) {
             }
             ++runningSplitOutputIndex;
         } else if ((localFinalLeafMask & bitMask) != 0u) {
-            const AdaptiveTerrainQuadtreeNode node = loadCompactInputQuadtreeNode(sliceStart + localOffset);
+            AdaptiveTerrainQuadtreeNode leafNode = loadCompactInputQuadtreeNode(sliceStart + localOffset);
+            const uint leafQuantizedMorph = (loadCompactNodeDecision(sliceStart + localOffset) >> 8u) & 0xFFu;
+            leafNode.originEdgeAndLevel.w = float(currentLevel) + float(leafQuantizedMorph) * (1.0 / 256.0);
             if (runningLeafOutputIndex < adaptiveTerrainMaximumLeafPatches) {
-                leafPatchNodes[runningLeafOutputIndex] = node;
+                leafPatchNodes[runningLeafOutputIndex] = leafNode;
             }
             ++runningLeafOutputIndex;
         }

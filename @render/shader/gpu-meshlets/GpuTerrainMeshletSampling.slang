@@ -43,8 +43,8 @@ float sampleWeightedMesoDeltaForMeshletPoint(Sampler2DArray mesoElevationDeltaAr
 float sampleClipmapSolidElevationForCorners(ColumnContextClipmapBuffer columnContextClipmap,
                                             SparseSdfGridUniforms gridUniforms, Sampler2DArray mesoElevationDeltaArray,
                                             MesoTilePoolUniforms mesoTilePoolUniforms, float2 chartPositionMeters,
-                                            SparseSdfToroidalCornerQuery corners, out float slopeOut,
-                                            out uint moltenFlagOut, out uint liveOverrideFlagOut) {
+                                            float vertexSpacingMeters, SparseSdfToroidalCornerQuery corners,
+                                            out float slopeOut, out uint moltenFlagOut, out uint liveOverrideFlagOut) {
     float elevation00, slope00, elevation10, slope10, elevation01, slope01, elevation11, slope11;
     float mesoDelta00, mesoDelta10, mesoDelta01, mesoDelta11;
     uint metadata00, metadata10, metadata01, metadata11;
@@ -61,26 +61,47 @@ float sampleClipmapSolidElevationForCorners(ColumnContextClipmapBuffer columnCon
     moltenFlagOut = (combinedFlags & sparseSdfColumnFlagMoltenPlate) != 0u ? 1u : 0u;
     liveOverrideFlagOut = (combinedFlags & sparseSdfColumnFlagLiveDepositedOverride) != 0u ? 1u : 0u;
 
-    // Two-scale high-resolution Meso reconstruction across ALL rings (0..8) with ZERO corner texture fetches:
-    // subtract each cell's stored appliedMesoDeltaMeters to recover exact pre-Meso raw clipmap height, then add ONE
-    // hardware-bilinear 2048x2048 (5.88 m/texel) Meso delta sample at chartPositionMeters!
-    const bool applyHighResolutionMesoResidual =
-        (liveOverrideFlagOut == 0u) && (mesoTilePoolUniforms.blendWidthsSpacingAndActive.w > 0.5);
-    float fineMesoDeltaMeters = 0.0;
-    if (applyHighResolutionMesoResidual) {
-        float centerBlendWeight = 0.0;
-        fineMesoDeltaMeters = sampleWeightedMesoDeltaForMeshletPoint(
-            mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters, centerBlendWeight);
-        elevation00 -= mesoDelta00;
-        elevation10 -= mesoDelta10;
-        elevation01 -= mesoDelta01;
-        elevation11 -= mesoDelta11;
-    }
-
     const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
     const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
     const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
     const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
+
+    const float override00 = (((metadata00 >> 24u) & sparseSdfColumnFlagLiveDepositedOverride) != 0u) ? 1.0 : 0.0;
+    const float override10 = (((metadata10 >> 24u) & sparseSdfColumnFlagLiveDepositedOverride) != 0u) ? 1.0 : 0.0;
+    const float override01 = (((metadata01 >> 24u) & sparseSdfColumnFlagLiveDepositedOverride) != 0u) ? 1.0 : 0.0;
+    const float override11 = (((metadata11 >> 24u) & sparseSdfColumnFlagLiveDepositedOverride) != 0u) ? 1.0 : 0.0;
+    const float overrideWeight =
+        override00 * weight00 + override10 * weight10 + override01 * weight01 + override11 * weight11;
+
+    // Two-scale high-resolution Meso reconstruction across ALL rings (0..8) with per-corner override decoupling:
+    // each non-override corner subtracts its own stored appliedMesoDeltaMeters independently of neighbor corners,
+    // and the hardware-bilinear 2048x2048 (5.88 m/texel) zero-mean Meso delta is weighted by (1 - overrideWeight)
+    // and damped smoothly above vertexSpacingMeters so coarse meshes never alias sub-vertex Meso relief.
+    float fineMesoDeltaMeters = 0.0;
+    if (mesoTilePoolUniforms.blendWidthsSpacingAndActive.w > 0.5) {
+        if (override00 < 0.5) {
+            elevation00 -= mesoDelta00;
+        }
+        if (override10 < 0.5) {
+            elevation10 -= mesoDelta10;
+        }
+        if (override01 < 0.5) {
+            elevation01 -= mesoDelta01;
+        }
+        if (override11 < 0.5) {
+            elevation11 -= mesoDelta11;
+        }
+        const float mesoFrequencyWeight = 1.0 - smoothstep(5.88, 24.0, vertexSpacingMeters);
+        const float combinedMesoWeight = (1.0 - overrideWeight) * mesoFrequencyWeight;
+        if (combinedMesoWeight > 1.0e-5) {
+            float centerBlendWeight = 0.0;
+            fineMesoDeltaMeters =
+                sampleWeightedMesoDeltaForMeshletPoint(
+                    mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters, centerBlendWeight) *
+                combinedMesoWeight;
+        }
+    }
+
     slopeOut = slope00 * weight00 + slope10 * weight10 + slope01 * weight01 + slope11 * weight11;
     return elevation00 * weight00 + elevation10 * weight10 + elevation01 * weight01 + elevation11 * weight11 +
            fineMesoDeltaMeters;
@@ -97,7 +118,7 @@ float sampleTerrainMeshletSolidElevationMeters(ColumnContextClipmapBuffer column
     uint fineLiveOverride = 0u;
     float resolvedElevation = sampleClipmapSolidElevationForCorners(
         columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
-        fineCorners, fineSlope, fineMolten, fineLiveOverride);
+        vertexSpacingMeters, fineCorners, fineSlope, fineMolten, fineLiveOverride);
     float resolvedSlope = fineSlope;
     uint resolvedMolten = fineMolten;
 
@@ -109,7 +130,7 @@ float sampleTerrainMeshletSolidElevationMeters(ColumnContextClipmapBuffer column
         uint coarseLiveOverride = 0u;
         const float coarseElevation = sampleClipmapSolidElevationForCorners(
             columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
-            coarseCorners, coarseSlope, coarseMolten, coarseLiveOverride);
+            vertexSpacingMeters, coarseCorners, coarseSlope, coarseMolten, coarseLiveOverride);
         resolvedElevation = lerp(resolvedElevation, coarseElevation, fineCorners.coarseRingBlendWeight);
         resolvedSlope = lerp(resolvedSlope, coarseSlope, fineCorners.coarseRingBlendWeight);
         resolvedMolten = (resolvedMolten | coarseMolten);

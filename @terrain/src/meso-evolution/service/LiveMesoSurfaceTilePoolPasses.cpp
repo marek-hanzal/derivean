@@ -1,7 +1,7 @@
-// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (435 lines; single owner for
+// Cohesive GPU compute pass & triple-buffered fence-free async 64x64 readback recording (446 lines; single owner for
 // LiveMesoSurfaceTilePool GPU command encoding and generation-checked SDL_QueryGPUFence harvest): 128x128 seed upload,
-// GPU Catmull-Rom upsample, 11-operator MesoSurfaceEvolutionPipeline bake, 2048x2048 / 1024x1024 / 64x64 slot
-// finalization, clipmap apply, and 3-slot non-blocking DMA ring harvest (0.00 ms main-thread fence wait).
+// GPU Catmull-Rom upsample, 11-operator MesoSurfaceEvolutionPipeline bake, zero-mean high-pass 2048x2048 / 1024x1024 /
+// 64x64 slot finalization, clipmap apply, and 3-slot non-blocking DMA ring harvest (0.00 ms main-thread fence wait).
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
 
 #include "meso-evolution/constant/PlanetaryMesoTileConstants.hpp"
@@ -113,9 +113,11 @@ bool LiveMesoSurfaceTilePool::uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* co
     }
     const MesoEvolutionOutputs evolved = evolutionPipeline_.outputs();
 
-    // 4. Finalize slot layer: write pure Meso delta (evolved - upsampledSeed) into 2048x2048
-    //    elevationDeltaMetersArray[slot], 2x2 box-filter water & 3 physical masks into 1024x1024 arrays[slot], and
-    //    write 64x64 delta/height envelope for async CPU readback.
+    // 4. Finalize slot layer: run 2048x2048 -> 128x128 box downsample (Mode 3) + 2-pass separable Gaussian blur
+    //    (Modes 4 & 5, R_macro ~ 202 m) in-place in the 64 KiB readback buffer, write strictly zero-mean high-pass
+    //    Meso delta into 2048x2048 elevationDeltaMetersArray[slot] (Mode 0), 2x2 box-filter water & 3 physical masks
+    //    into 1024x1024 arrays[slot] (Mode 1), and finalize 64x64 zero-mean delta/height envelope for async readback
+    //    (Mode 2).
     const std::array<SDL_GPUTextureSamplerBinding, 6U> finalizeSamplers{{
         {.texture = evolved.elevationMetersTexture, .sampler = nearestClampSampler_},
         {.texture = evolved.waterSurfaceElevationTexture, .sampler = nearestClampSampler_},
@@ -131,13 +133,15 @@ bool LiveMesoSurfaceTilePool::uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* co
         {.texture = secondaryPhysicalMasksArray_, .mip_level = 0U, .layer = slotIndex, .cycle = false},
         {.texture = tertiaryPhysicalMasksArray_, .mip_level = 0U, .layer = slotIndex, .cycle = false},
     }};
-    const SDL_GPUStorageBufferReadWriteBinding finalizeBufferTarget{
-        .buffer = coldSlots_[slotIndex].readbackGpuBuffer,
-        .cycle = true,
-    };
 
     const float standingWaterFlag = (recipe.standingWaterDatumMeters > 1.0F) ? 1.0F : 0.0F;
-    const auto dispatchFinalizeMode = [&](std::uint32_t passMode, std::uint32_t destinationDimension) noexcept -> bool {
+    const auto dispatchFinalizeMode = [&](std::uint32_t passMode, std::uint32_t destinationDimension,
+                                          std::uint32_t groupCountX, std::uint32_t groupCountY,
+                                          bool cycleReadbackBuffer) noexcept -> bool {
+        const SDL_GPUStorageBufferReadWriteBinding finalizeBufferTarget{
+            .buffer = coldSlots_[slotIndex].readbackGpuBuffer,
+            .cycle = cycleReadbackBuffer,
+        };
         SDL_GPUComputePass* finalizePass =
             SDL_BeginGPUComputePass(commandBuffer, finalizeTextureTargets.data(),
                                     static_cast<Uint32>(finalizeTextureTargets.size()), &finalizeBufferTarget, 1U);
@@ -152,14 +156,21 @@ bool LiveMesoSurfaceTilePool::uploadAndBakeTileIntoSlot(SDL_GPUCommandBuffer* co
             .elevationBiasAndFlags = {planetaryMesoElevationBiasMeters, standingWaterFlag, 0.0F, 0.0F},
         };
         SDL_PushGPUComputeUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-        const std::uint32_t groupCount = (passMode == 2U) ? destinationDimension : ((destinationDimension + 7U) / 8U);
-        SDL_DispatchGPUCompute(finalizePass, groupCount, groupCount, 1U);
+        SDL_DispatchGPUCompute(finalizePass, groupCountX, groupCountY, 1U);
         SDL_EndGPUComputePass(finalizePass);
         return true;
     };
 
-    return dispatchFinalizeMode(0U, liveMesoElevationDimension) && dispatchFinalizeMode(1U, liveMesoMaskDimension) &&
-           dispatchFinalizeMode(2U, liveMesoReadbackDimension);
+    constexpr std::uint32_t macroPackedSide = liveMesoReadbackDimension;
+    constexpr std::uint32_t elevationGroups = (liveMesoElevationDimension + 7U) / 8U;
+    constexpr std::uint32_t maskGroups = (liveMesoMaskDimension + 7U) / 8U;
+    return dispatchFinalizeMode(3U, macroPackedSide, macroPackedSide, macroPackedSide, true) &&
+           dispatchFinalizeMode(4U, macroPackedSide, macroPackedSide, 1U, false) &&
+           dispatchFinalizeMode(5U, macroPackedSide, macroPackedSide, 1U, false) &&
+           dispatchFinalizeMode(0U, liveMesoElevationDimension, elevationGroups, elevationGroups, false) &&
+           dispatchFinalizeMode(1U, liveMesoMaskDimension, maskGroups, maskGroups, false) &&
+           dispatchFinalizeMode(2U, liveMesoReadbackDimension, liveMesoReadbackDimension, liveMesoReadbackDimension,
+                                false);
 }
 
 bool LiveMesoSurfaceTilePool::recordApplyToClipmap(SDL_GPUCommandBuffer* commandBuffer,

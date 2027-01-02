@@ -47,9 +47,12 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
     const float patchWestMeters = node.originEdgeAndLevel.x;
     const float patchNorthMeters = node.originEdgeAndLevel.y;
     const float patchEdgeMeters = node.originEdgeAndLevel.z;
-    const float patchLevel = node.originEdgeAndLevel.w;
+    const float packedLevelAndMorph = max(node.originEdgeAndLevel.w, 0.0);
+    const float patchLevel = floor(packedLevelAndMorph);
+    const float morphToParentFactor = saturate((packedLevelAndMorph - patchLevel) * (256.0 / 255.0));
     const float inverseQuadsPerSide = 1.0 / float(gpuTerrainMeshletQuadsPerSide);
     const float vertexSpacingMeters = patchEdgeMeters * inverseQuadsPerSide;
+    const float effectiveMesoSpacingMeters = lerp(vertexSpacingMeters, vertexSpacingMeters * 2.0, morphToParentFactor);
     const uint linearThread = groupThreadIdentifier.y * 8u + groupThreadIdentifier.x;
 
     // Pass 1: Sample all 81 (9x9) surface vertex elevations into groupshared memory from ONE unified height truth.
@@ -63,9 +66,33 @@ void computeMain(uint3 groupIdentifier : SV_GroupID, uint3 groupThreadIdentifier
         uint unusedMolten = 0u;
         sharedElevations[vertexSlot] = sampleTerrainMeshletSolidElevationMeters(
             columnContextClipmap, gridUniforms, mesoElevationDeltaArray, mesoTilePoolUniforms, chartPositionMeters,
-            vertexSpacingMeters, unusedSlope, unusedMolten);
+            effectiveMesoSpacingMeters, unusedSlope, unusedMolten);
     }
     GroupMemoryBarrierWithGroupSync();
+
+    // Pass 1b: Continuous parent-grid geomorphing on odd vertices matching BuildStaticMeshletIndexTable's v10--v01
+    // shared diagonal so every quadtree split/merge is C^0 seamless (reads strictly immutable even-even vertices).
+    if (morphToParentFactor > 1.0e-4) {
+        for (uint vertexSlot = linearThread; vertexSlot < gpuTerrainMeshletSurfaceVertexCount; vertexSlot += 64u) {
+            const uint eastIndex = vertexSlot % gpuTerrainMeshletGridPointsPerSide;
+            const uint southIndex = vertexSlot / gpuTerrainMeshletGridPointsPerSide;
+            const bool eastOdd = (eastIndex & 1u) != 0u;
+            const bool southOdd = (southIndex & 1u) != 0u;
+            if (eastOdd || southOdd) {
+                float parentGridElevation = sharedElevations[vertexSlot];
+                if (eastOdd && !southOdd) {
+                    parentGridElevation = 0.5 * (sharedElevations[vertexSlot - 1u] + sharedElevations[vertexSlot + 1u]);
+                } else if (!eastOdd && southOdd) {
+                    parentGridElevation = 0.5 * (sharedElevations[vertexSlot - 9u] + sharedElevations[vertexSlot + 9u]);
+                } else {
+                    parentGridElevation = 0.5 * (sharedElevations[vertexSlot - 8u] + sharedElevations[vertexSlot + 8u]);
+                }
+                sharedElevations[vertexSlot] =
+                    lerp(sharedElevations[vertexSlot], parentGridElevation, morphToParentFactor);
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
 
     // Pass 2: Deterministic 8-band min/max reduction over surface elevations for full-range uint16 vertical precision.
     if (linearThread < 8u) {

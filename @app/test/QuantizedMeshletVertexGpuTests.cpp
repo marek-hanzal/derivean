@@ -1,4 +1,4 @@
-// Cohesive GPU contract suite (314 lines) for Issue #855: Karis et al. (SIGGRAPH 2021, Nanite) 8-byte quantized
+// Cohesive GPU contract suite (315 lines) for Issue #855: Karis et al. (SIGGRAPH 2021, Nanite) 8-byte quantized
 // meshlet vertex compression + Cigolle et al. (JCGT 2014) 16-bit snorm8x2 octahedral normals, exact boundary snapping,
 // virtual skirt parity, live AdaptiveTerrain GPU readback + normal/seam audit, and VRAM savings verification.
 #include "GpuContractTests.hpp"
@@ -292,12 +292,13 @@ bool verifyQuantizedMeshletVerticesGpu(render::device::GraphicsDevice& graphicsD
         }
     }
 
+    // Issue #867 expands adaptiveTerrainMaximumLeafPatches to 20,480 (8,192 queue nodes -> 28.07 MiB total VRAM).
     const bool livePassed = highDefinitionFrame.succeeded && liveHighDynamicRangeAudit.present &&
                             liveHighDynamicRangeAudit.isZeroNotANumberAndInfinity() && gpuBorderSnapAndBoundsValid &&
                             invalidGpuNormalCount == 0U && adaptiveTerrainMegabytes > 1.0 &&
-                            adaptiveTerrainMegabytes < 25.0;
+                            adaptiveTerrainMegabytes < 30.0;
     passed &= livePassed;
-    std::printf("[quantized-meshlet-vertices] live-gpu adaptiveTerrain=%.2fMB(<25MB) leaves=%u borderSnap=%d "
+    std::printf("[quantized-meshlet-vertices] live-gpu adaptiveTerrain=%.2fMB(<30MB) leaves=%u borderSnap=%d "
                 "invalidNormals=%u hdrNaN=%llu hdrInf=%llu -> %s\n",
                 adaptiveTerrainMegabytes, snapshot.activeLeafCount, gpuBorderSnapAndBoundsValid ? 1 : 0,
                 invalidGpuNormalCount, static_cast<unsigned long long>(liveHighDynamicRangeAudit.notANumberPixelCount),

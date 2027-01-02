@@ -6,7 +6,7 @@
 static const uint horizonPanoramaWidthTexels = 2048u;
 static const uint horizonPanoramaHeightTexels = 192u;
 static const uint horizonPanoramaSliceCount = 12u;
-static const uint horizonPanoramaMarchStepCount = 48u;
+static const uint horizonPanoramaMarchStepCount = 96u;
 static const uint horizonPanoramaSweepThreadGroupSize = 32u;
 static const uint horizonPanoramaShadeThreadGroupWidth = 8u;
 static const uint horizonPanoramaShadeThreadGroupHeight = 8u;

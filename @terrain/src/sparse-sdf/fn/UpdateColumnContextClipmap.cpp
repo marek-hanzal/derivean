@@ -1,5 +1,5 @@
-// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (301 lines): coordinates chart re-anchor reprojection,
-// progressive/full ring dirty scheduling, live-flow patching, and GPU span emission.
+// Cohesive 9-ring toroidal ColumnContextClipmap orchestrator (340 lines): coordinates chart re-anchor reprojection,
+// ground-clearance-aware ring activation, progressive/full ring dirty scheduling, live-flow patching, and GPU spans.
 #include "sparse-sdf/fn/UpdateColumnContextClipmap.hpp"
 
 #include "frame-arena/fn/ArenaScratchContainers.hpp"
@@ -14,7 +14,9 @@
 #include "sparse-sdf/fn/EvaluateClipmapRingDirtyCells.hpp"
 #include "sparse-sdf/fn/InternColumnContextTables.hpp"
 #include "sparse-sdf/fn/PackSparseSdfGpuSchemas.hpp"
+#include "sparse-sdf/fn/QueryColumnContextClipmapEnvelope.hpp"
 #include "sparse-sdf/fn/ReprojectPreservedClipmapRings.hpp"
+#include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-relief/fn/BuildPlanetarySurfaceRelief.hpp"
 #include "surface-relief/fn/EvaluateLocalSurfaceFlowSnapshot.hpp"
 
@@ -28,8 +30,13 @@
 namespace derivean::terrain::sparseSdf {
 namespace {
 
-constexpr double altitudeFreezeRingZeroMeters = 300.0;
-constexpr double altitudeFreezeRingOneMeters = 1500.0;
+// Ground-clearance-aware activation thresholds with hysteresis so Rings 0 & 1 stay smoothly ready below 400 m
+// terrain clearance (and alongside steep cliffs) rather than snapping abruptly at fixed sea-level/valley altitudes.
+constexpr double groundClearanceActivateRingZeroMeters = 400.0;
+constexpr double groundClearanceFreezeRingZeroMeters = 560.0;
+constexpr double groundClearanceActivateRingOneMeters = 1200.0;
+constexpr double groundClearanceFreezeRingOneMeters = 1600.0;
+constexpr float nearbyTerrainClearanceProbeHalfExtentMeters = 256.0f;
 
 } // namespace
 
@@ -119,9 +126,41 @@ void updateColumnContextClipmapForObserver(ColumnContextClipmapState& clipmapSta
 
     std::uint32_t minimumActiveRing = 0U;
     if (allowProgressiveStreaming) {
-        if (explorer.altitudeMeters > altitudeFreezeRingOneMeters) {
+        const double groundElevationMeters =
+            engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(explorer, planetRadiusMeters, &relief);
+        const double feetElevationMeters =
+            engine::surfaceExplorer::readSurfaceExplorerFeetElevationMeters(explorer, planetRadiusMeters, &relief);
+        const double rawClearanceMeters = (std::isfinite(feetElevationMeters) && std::isfinite(groundElevationMeters))
+                                              ? (feetElevationMeters - groundElevationMeters)
+                                              : explorer.altitudeMeters;
+        double effectiveTerrainClearanceMeters = std::max(0.0, rawClearanceMeters);
+        if (clipmapState.initialized && !forceFullRefresh && std::isfinite(feetElevationMeters)) {
+            float nearbyMinimumElevationMeters = 0.0f;
+            float nearbyMaximumElevationMeters = 0.0f;
+            float unusedUpwardMarginMeters = 0.0f;
+            float unusedDownwardMarginMeters = 0.0f;
+            const float observerEastMeters = static_cast<float>(explorer.chartMeters.x);
+            const float observerSouthMeters = static_cast<float>(explorer.chartMeters.y);
+            queryColumnContextElevationEnvelopeMeters(
+                clipmapState, observerEastMeters - nearbyTerrainClearanceProbeHalfExtentMeters,
+                observerEastMeters + nearbyTerrainClearanceProbeHalfExtentMeters,
+                observerSouthMeters - nearbyTerrainClearanceProbeHalfExtentMeters,
+                observerSouthMeters + nearbyTerrainClearanceProbeHalfExtentMeters, nearbyMinimumElevationMeters,
+                nearbyMaximumElevationMeters, unusedUpwardMarginMeters, unusedDownwardMarginMeters);
+            if (std::isfinite(nearbyMaximumElevationMeters)) {
+                const double nearbyWallClearanceMeters =
+                    std::max(0.0, feetElevationMeters - static_cast<double>(nearbyMaximumElevationMeters));
+                effectiveTerrainClearanceMeters = std::min(effectiveTerrainClearanceMeters, nearbyWallClearanceMeters);
+            }
+        }
+        const double ringZeroThresholdMeters = clipmapState.rings[0U].initialized
+                                                   ? groundClearanceFreezeRingZeroMeters
+                                                   : groundClearanceActivateRingZeroMeters;
+        const double ringOneThresholdMeters = clipmapState.rings[1U].initialized ? groundClearanceFreezeRingOneMeters
+                                                                                 : groundClearanceActivateRingOneMeters;
+        if (effectiveTerrainClearanceMeters > ringOneThresholdMeters) {
             minimumActiveRing = 2U;
-        } else if (explorer.altitudeMeters > altitudeFreezeRingZeroMeters) {
+        } else if (effectiveTerrainClearanceMeters > ringZeroThresholdMeters) {
             minimumActiveRing = 1U;
         }
     }

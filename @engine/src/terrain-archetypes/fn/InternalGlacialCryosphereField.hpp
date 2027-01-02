@@ -129,22 +129,27 @@ struct GlacialCryospherePointSample {
             evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[2U], 1'050.0, 1.90, seed ^ 0x4E554E4132ULL);
         const double nyquistMediumFacet = evaluateMacroSilhouetteNyquistWeight(340.0, horizontalFilterWidthMeters);
         const double nyquistFineFacet = evaluateWavelengthNyquistWeight(145.0, horizontalFilterWidthMeters);
+        constexpr double analyticFacetMean = 0.42;
         const double mediumFacet =
             nyquistMediumFacet > 1.0e-4
                 ? evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[4U], 340.0, 1.75, seed ^ 0x4E554E4133ULL)
-                : 0.42;
+                : analyticFacetMean;
         const double fineFacet =
             nyquistFineFacet > 1.0e-4
                 ? evaluateSharpRidgedOctave(sphereSurfaceMeters, frames[1U], 145.0, 1.85, seed ^ 0x4E554E4134ULL)
-                : 0.42;
-        const double resolvedMediumFacet = 0.42 + (mediumFacet - 0.42) * nyquistMediumFacet;
-        const double resolvedFineFacet = 0.42 + (fineFacet - 0.42) * nyquistFineFacet;
+                : analyticFacetMean;
         const double massifFootprint = evaluateHermiteSmoothStep(
             0.36, 0.84, (0.50 * massifEnvelope + 0.50 * hornSpireCore) * (0.28 + 0.72 * provinceGate));
-        const double sculptedSpire = 0.62 * hornSpireCore + 0.30 * resolvedMediumFacet + 0.08 * resolvedFineFacet;
+        // Keep zero-mean Nyquist-gated facet perturbations outside the convex pow(..., 1.38) envelope so Jensen's
+        // inequality never lifts nunatak peak mean height as filter width narrows during approach.
+        const double macroSpireCore = 0.62 * hornSpireCore + 0.38 * analyticFacetMean;
+        const double macroSpireShape = std::pow(macroSpireCore, 1.38);
+        const double centeredFacetDelta = 0.30 * (mediumFacet - analyticFacetMean) * nyquistMediumFacet +
+                                          0.08 * (fineFacet - analyticFacetMean) * nyquistFineFacet;
+        const double facetPerturbation = 1.38 * std::pow(std::max(macroSpireCore, 0.05), 0.38) * centeredFacetDelta;
         const double smoothBaseApron = std::pow(massifFootprint, 1.45);
-        nunatakHeightMeters =
-            520.0 * vigor * clampedNunatakGate * smoothBaseApron * (0.34 + 1.15 * std::pow(sculptedSpire, 1.38));
+        nunatakHeightMeters = std::max(0.0, 520.0 * vigor * clampedNunatakGate * smoothBaseApron *
+                                                (0.34 + 1.15 * (macroSpireShape + facetPerturbation)));
         nunatakExposure =
             std::clamp(clampedNunatakGate * evaluateHermiteSmoothStep(0.16, 0.52, smoothBaseApron), 0.0, 1.0);
         couloirSnowMask =

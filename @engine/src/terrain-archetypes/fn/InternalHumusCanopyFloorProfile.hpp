@@ -70,8 +70,8 @@ struct HumusCanopyFloorFaceSample {
     const double minorKnollWave =
         0.5 + 0.5 * evaluateSmoothLatticeNoiseSigned(rotatedDetailPosition, 145.0, faceSeed ^ 0x48494C4C33ULL);
     const double convexRidgeFactor =
-        std::clamp(0.56 * macroHillWave + 0.32 * mesoSpurWave +
-                       0.12 * evaluateWavelengthNyquistWeight(145.0, safeFilterWidthMeters) * minorKnollWave,
+        std::clamp(0.56 * macroHillWave + 0.32 * mesoSpurWave + 0.06 +
+                       0.12 * evaluateWavelengthNyquistWeight(145.0, safeFilterWidthMeters) * (minorKnollWave - 0.5),
                    0.0, 1.0);
     const double absoluteValleyLateralMeters = std::abs(valleyLateralMeters);
     const double hillReliefMeters = (20.0 * evaluateHermiteSmoothStep(34.0, 195.0, absoluteValleyLateralMeters) +

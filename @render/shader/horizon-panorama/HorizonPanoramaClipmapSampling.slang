@@ -23,34 +23,6 @@ float loadHorizonClipmapSurfaceElevationMeters(ColumnContextClipmapBuffer column
 #endif
 }
 
-float blendHorizonClipmapElevationCorners(ColumnContextClipmapBuffer columnContextClipmap,
-                                          SparseSdfToroidalCornerQuery corners) {
-    const float weight00 = (1.0 - corners.bilinearFraction.x) * (1.0 - corners.bilinearFraction.y);
-    const float weight10 = corners.bilinearFraction.x * (1.0 - corners.bilinearFraction.y);
-    const float weight01 = (1.0 - corners.bilinearFraction.x) * corners.bilinearFraction.y;
-    const float weight11 = corners.bilinearFraction.x * corners.bilinearFraction.y;
-    return loadHorizonClipmapSurfaceElevationMeters(columnContextClipmap, corners.index00) * weight00 +
-           loadHorizonClipmapSurfaceElevationMeters(columnContextClipmap, corners.index10) * weight10 +
-           loadHorizonClipmapSurfaceElevationMeters(columnContextClipmap, corners.index01) * weight01 +
-           loadHorizonClipmapSurfaceElevationMeters(columnContextClipmap, corners.index11) * weight11;
-}
-
-float sampleHorizonClipmapSurfaceElevationMeters(SparseSdfGridUniforms gridUniforms,
-                                                 ColumnContextClipmapBuffer columnContextClipmap,
-                                                 float2 chartPositionMeters, out uint ringIndexOut) {
-    const SparseSdfToroidalCornerQuery fineCorners =
-        resolveToroidalClipmapCornersAtMinimumRing(gridUniforms, chartPositionMeters, 7u);
-    ringIndexOut = fineCorners.ringIndex;
-    float elevationMeters = blendHorizonClipmapElevationCorners(columnContextClipmap, fineCorners);
-    if (fineCorners.coarseRingBlendWeight > 1.0e-4) {
-        const SparseSdfToroidalCornerQuery coarseCorners = resolveToroidalClipmapCornersForExactRing(
-            gridUniforms, chartPositionMeters, fineCorners.ringIndex + 1u);
-        const float coarseElevationMeters = blendHorizonClipmapElevationCorners(columnContextClipmap, coarseCorners);
-        elevationMeters = lerp(elevationMeters, coarseElevationMeters, fineCorners.coarseRingBlendWeight);
-    }
-    return elevationMeters;
-}
-
 HorizonPanoramaMaterialSample loadHorizonCellMaterialSample(ColumnContextClipmapBuffer columnContextClipmap,
                                                             uint cellIndex) {
     HorizonPanoramaMaterialSample sample;
@@ -149,7 +121,12 @@ float sampleHorizonClipmapElevationSingleRing(SparseSdfGridUniforms gridUniforms
                                               float2 chartPositionMeters) {
     const SparseSdfToroidalCornerQuery corners =
         resolveToroidalClipmapCornersAtMinimumRing(gridUniforms, chartPositionMeters, 7u);
-    return blendHorizonClipmapElevationCorners(columnContextClipmap, corners);
+    const float elevation00 = loadHorizonClipmapSurfaceElevationMeters(columnContextClipmap, corners.index00);
+    const float elevation10 = loadHorizonClipmapSurfaceElevationMeters(columnContextClipmap, corners.index10);
+    const float elevation01 = loadHorizonClipmapSurfaceElevationMeters(columnContextClipmap, corners.index01);
+    const float elevation11 = loadHorizonClipmapSurfaceElevationMeters(columnContextClipmap, corners.index11);
+    return lerp(lerp(elevation00, elevation10, corners.bilinearFraction.x),
+                lerp(elevation01, elevation11, corners.bilinearFraction.x), corners.bilinearFraction.y);
 }
 
 // 4-step planetary horizon self-shadow march (Max 1988) with spherical planet drop -d^2 / (2 R).

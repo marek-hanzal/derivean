@@ -53,6 +53,7 @@ bool verifyHdrDisplayOutputGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVariableRateShadingGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyGpuSoftwareRasterizerGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyUnifiedGpuFluidPipelineGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyZeroGrowthExtremeLodGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

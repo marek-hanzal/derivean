@@ -88,7 +88,7 @@ bool AdaptiveTerrainRenderer::prepareAndBuildFrame(
     const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
     const terrain::meso_evolution::LiveMesoSurfaceTilePoolBindings& liveMesoBindings,
     const AdaptiveTerrainHiZCullingInputs& hiZCullingInputs, double planetRadiusMeters,
-    float verticalFieldOfViewRadians, std::uint32_t /*viewportHeightPixels*/, float observerAltitudeMeters) noexcept {
+    float verticalFieldOfViewRadians, std::uint32_t viewportHeightPixels, float observerAltitudeMeters) noexcept {
     readyForCurrentFrame_ = false;
     usedPreviousFrameHiZThisFrame_ = false;
     softwareRasterPreparedThisFrame_ = false;
@@ -108,8 +108,8 @@ bool AdaptiveTerrainRenderer::prepareAndBuildFrame(
     if (!recordAdaptiveTerrainSubdivideAndBuildPasses(
             commandBuffer, pipelines_, frameSlot, resources_.dummyIndirectDispatchBuffer, resources_.fallbackHiZTexture,
             nearestClampSampler_, surfaceUniforms, gridUniforms, columnContextClipmapBuffer, liveMesoBindings,
-            hiZCullingInputs, planetRadiusMeters, verticalFieldOfViewRadians, observerAltitudeMeters,
-            usedPreviousFrameHiZThisFrame_)) {
+            hiZCullingInputs, planetRadiusMeters, verticalFieldOfViewRadians, viewportHeightPixels,
+            observerAltitudeMeters, usedPreviousFrameHiZThisFrame_)) {
         return false;
     }
     readyForCurrentFrame_ = true;
