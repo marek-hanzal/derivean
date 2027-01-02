@@ -6,7 +6,8 @@
 
 #include <SDL3/SDL.h>
 #include <algorithm>
-#include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <format>
@@ -48,10 +49,15 @@ inline void fillSurfaceRectangleRgb24(SDL_Surface& surface, std::uint32_t origin
 }
 
 inline void drawBitmapTextRgb24(SDL_Surface& surface, std::uint32_t originX, std::uint32_t originY,
-                                std::string_view text, std::uint32_t scale, ContactSheetColor color) noexcept {
+                                std::uint32_t maximumRightX, std::string_view text, std::uint32_t scale,
+                                ContactSheetColor color) noexcept {
     const std::uint32_t safeScale = std::max(scale, 1U);
+    const std::uint32_t scaledGlyphWidth = bitmapGlyphWidthPixels * safeScale;
     std::uint32_t cursorX = originX;
     for (const char character : text) {
+        if (cursorX + scaledGlyphWidth > maximumRightX) {
+            break;
+        }
         const BitmapGlyphRows glyph = lookupBitmapGlyphRows(character);
         for (std::uint32_t glyphRow = 0U; glyphRow < bitmapGlyphHeightPixels; ++glyphRow) {
             const std::uint8_t rowMask = glyph.rows[glyphRow];
@@ -163,10 +169,11 @@ using OwnedRgb24Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurf
         report.totalHighDynamicRangeNotANumberPixels, report.totalHighDynamicRangeInfinityPixels,
         report.totalGpuValidationErrorCount, report.totalJoltFallThroughCount, report.totalWallMilliseconds / 1000.0,
         report.passed ? "PASS" : "FAIL");
+    const std::uint32_t bannerRightX = contactSheetOuterMarginPixels + bannerWidthPixels - 12U;
     detail::drawBitmapTextRgb24(*contactSheet, contactSheetOuterMarginPixels + 22U, contactSheetOuterMarginPixels + 10U,
-                                headlineText, 2U, primaryTextColor);
+                                bannerRightX, headlineText, 2U, primaryTextColor);
     detail::drawBitmapTextRgb24(*contactSheet, contactSheetOuterMarginPixels + 22U, contactSheetOuterMarginPixels + 34U,
-                                summaryText, 2U, globalAccent);
+                                bannerRightX, summaryText, 2U, globalAccent);
 
     // Render all 10 tiles in a clean 5x2 grid with per-stop captions and pass/fail borders.
     const std::uint32_t gridOriginY =
@@ -211,19 +218,23 @@ using OwnedRgb24Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurf
                 "LAT {:+.1f} LON {:+.1f} EL {:+.0f}M SUN {:+.0f}  HDR:{}/{} JOLT:{}", stopReport.pose.latitudeDegrees,
                 stopReport.pose.longitudeDegrees, displayElevationMeters, stopReport.pose.solarElevationDegrees,
                 stopNotANumber, stopInfinity, stopReport.joltProbe.passed() ? "OK" : "FAIL");
-            detail::drawBitmapTextRgb24(*contactSheet, imageX + 10U, captionY + 7U, stopReport.pose.displayTitle, 2U,
-                                        primaryTextColor);
+            const std::uint32_t captionRightX = imageX + tileWidthPixels - 6U;
             const std::uint32_t badgeWidthPixels = 64U;
             const std::uint32_t badgeHeightPixels = 18U;
-            if (tileWidthPixels > badgeWidthPixels + 16U) {
+            const bool showStatusBadge = tileWidthPixels > badgeWidthPixels + 24U;
+            const std::uint32_t titleRightX =
+                showStatusBadge ? (imageX + tileWidthPixels - badgeWidthPixels - 14U) : captionRightX;
+            detail::drawBitmapTextRgb24(*contactSheet, imageX + 10U, captionY + 7U, titleRightX,
+                                        stopReport.pose.displayTitle, 2U, primaryTextColor);
+            if (showStatusBadge) {
                 const std::uint32_t badgeX = imageX + tileWidthPixels - badgeWidthPixels - 8U;
                 const std::uint32_t badgeY = captionY + 5U;
                 detail::fillSurfaceRectangleRgb24(*contactSheet, badgeX, badgeY, badgeWidthPixels, badgeHeightPixels,
                                                   borderColor);
-                detail::drawBitmapTextRgb24(*contactSheet, badgeX + 9U, badgeY + 2U, stopPassed ? "PASS" : "FAIL", 2U,
-                                            canvasBackground);
+                detail::drawBitmapTextRgb24(*contactSheet, badgeX + 9U, badgeY + 2U, badgeX + badgeWidthPixels - 2U,
+                                            stopPassed ? "PASS" : "FAIL", 2U, canvasBackground);
             }
-            detail::drawBitmapTextRgb24(*contactSheet, imageX + 10U, captionY + 28U, telemetryLine, 1U,
+            detail::drawBitmapTextRgb24(*contactSheet, imageX + 10U, captionY + 28U, captionRightX, telemetryLine, 1U,
                                         stopPassed ? secondaryTextColor : failAccentColor);
         }
     }

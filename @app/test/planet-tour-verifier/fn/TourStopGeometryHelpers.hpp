@@ -9,13 +9,13 @@
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <glm/geometric.hpp>
 #include <glm/vec3.hpp>
 #include <limits>
 #include <numbers>
-#include <string>
 
 namespace derivean::application::planetTour::detail {
 

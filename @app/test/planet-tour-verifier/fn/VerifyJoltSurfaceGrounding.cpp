@@ -5,12 +5,15 @@
 #include "planet-tour-verifier/fn/RenderCleanSurfaceFrame.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceMotion.hpp"
+#include "surface-player-collision/fn/RefreshLocalSignedDistanceCollisionBody.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
+#include <utility>
 
 namespace derivean::application::planetTour {
 namespace {
@@ -100,6 +103,7 @@ JoltCollisionProbeReport verifyJoltSurfaceGroundingAtStop(render::device::Graphi
 
     // Wait for the authoritative 288 KiB GPU SDF collision bubble to evaluate and synchronize to PlanetControl.
     std::shared_ptr<const engine::surfaceExplorer::LocalSignedDistanceCollisionField> collisionField{};
+    bool bubbleSynchronized = false;
     for (std::uint32_t frameIndex = 0U; frameIndex < joltProbeMaximumBubbleWaitFrames; ++frameIndex) {
         if (!renderCleanSurfaceFrame(graphicsDevice, presentedFrame, scene, viewportWidthPixels,
                                      viewportHeightPixels)) {
@@ -110,27 +114,36 @@ JoltCollisionProbeReport verifyJoltSurfaceGroundingAtStop(render::device::Graphi
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         collisionField = scene.surfaceRenderer.latestCollisionField();
         const auto& surface = scene.planet.surfaceState();
-        const std::uint64_t expectedSourceRevision = surface.relief ? surface.relief->sourceMatterRevision : 0U;
-        const std::uint64_t expectedOverlayRevision = surface.relief ? surface.relief->revision : 0U;
-        const bool bubbleSynchronized =
-            collisionField != nullptr && collisionField->isReady() && collisionField->authoritativeGpuVolumetricField &&
-            collisionField->matchesContext(surface.explorer.up, surface.explorer.east, planetRadiusMeters,
-                                           expectedSourceRevision, expectedOverlayRevision);
+        const double currentFeetElevationMeters = engine::surfaceExplorer::readSurfaceExplorerGroundElevationMeters(
+                                                      surface.explorer, planetRadiusMeters, surface.relief.get()) +
+                                                  surface.explorer.altitudeMeters;
+        const glm::dvec3 currentFeetChartMeters{surface.explorer.chartMeters.x, currentFeetElevationMeters,
+                                                surface.explorer.chartMeters.y};
+        bubbleSynchronized =
+            collisionField != nullptr && collisionField->authoritativeGpuVolumetricField &&
+            engine::surfaceExplorer::canUseLocalSignedDistanceCollisionField(
+                surface.explorer, surface.relief.get(), collisionField, planetRadiusMeters, currentFeetChartMeters);
         if (bubbleSynchronized && !scene.surfaceRenderer.hasPendingProgressiveChunks()) {
             break;
         }
     }
 
-    if (collisionField == nullptr || !collisionField->isReady() || !collisionField->authoritativeGpuVolumetricField) {
+    if (!bubbleSynchronized || collisionField == nullptr || !collisionField->isReady() ||
+        !collisionField->authoritativeGpuVolumetricField) {
         report.volumetricFieldReady = false;
         finalizeJoltProbeReport(report);
         return report;
     }
 
     report.volumetricFieldReady = true;
-    const SignedDistanceBubbleAudit bubbleAudit = auditSignedDistanceCollisionBubble(*collisionField);
-    report.signedDistanceBubbleNotANumberCount = bubbleAudit.notANumberCount;
-    report.signedDistanceBubbleInfinityCount = bubbleAudit.infinityCount;
+    std::uint64_t lastAuditedFieldRevision = collisionField->fieldRevision;
+    const auto accumulateBubbleAudit =
+        [&](const engine::surfaceExplorer::LocalSignedDistanceCollisionField& field) noexcept {
+            const SignedDistanceBubbleAudit bubbleAudit = auditSignedDistanceCollisionBubble(field);
+            report.signedDistanceBubbleNotANumberCount += bubbleAudit.notANumberCount;
+            report.signedDistanceBubbleInfinityCount += bubbleAudit.infinityCount;
+        };
+    accumulateBubbleAudit(*collisionField);
 
     {
         const auto& initialSurface = scene.planet.surfaceState();
@@ -150,6 +163,10 @@ JoltCollisionProbeReport verifyJoltSurfaceGroundingAtStop(render::device::Graphi
         SDL_WaitForGPUIdle(graphicsDevice.deviceHandle());
         if (auto refreshed = scene.surfaceRenderer.latestCollisionField();
             refreshed != nullptr && refreshed->isReady() && refreshed->authoritativeGpuVolumetricField) {
+            if (refreshed != collisionField || refreshed->fieldRevision != lastAuditedFieldRevision) {
+                accumulateBubbleAudit(*refreshed);
+                lastAuditedFieldRevision = refreshed->fieldRevision;
+            }
             collisionField = std::move(refreshed);
         }
         return true;
@@ -222,9 +239,6 @@ JoltCollisionProbeReport verifyJoltSurfaceGroundingAtStop(render::device::Graphi
     const auto& finalExplorer = scene.planet.surfaceState().explorer;
     report.endedGrounded = finalExplorer.grounded && std::abs(finalExplorer.radialVelocityMetersPerSecond) <=
                                                          joltProbeMaximumAllowedSettledVerticalSpeedMetersPerSecond;
-    if (!std::isfinite(report.minimumSignedDistanceMeters)) {
-        report.minimumSignedDistanceMeters = 0.0;
-    }
     finalizeJoltProbeReport(report);
     return report;
 }

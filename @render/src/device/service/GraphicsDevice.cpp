@@ -52,12 +52,13 @@ GraphicsDevice::~GraphicsDevice() {
 
 bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation) {
     window_ = window;
-    gpuValidationEnabled_ = enableGpuValidation;
+    gpuValidationEnabled_ = false;
     gpuDevice_ = SDL_CreateGPUDevice(embeddedGpuShaderFormat, enableGpuValidation, nullptr);
     if (gpuDevice_ == nullptr) {
         std::fprintf(stderr, "[render] SDL_CreateGPUDevice failed: %s\n", SDL_GetError());
         return false;
     }
+    gpuValidationEnabled_ = enableGpuValidation;
 
     if (window_ != nullptr) {
         if (!SDL_ClaimWindowForGPUDevice(gpuDevice_, window_)) {

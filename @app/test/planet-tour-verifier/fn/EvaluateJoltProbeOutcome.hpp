@@ -61,6 +61,12 @@ inline void finalizeJoltProbeReport(JoltCollisionProbeReport& reportInOut) {
         reportInOut.failureReason = "Player feet exited the bottom boundary of the Jolt collision bubble.";
         return;
     }
+    if (!std::isfinite(reportInOut.minimumSignedDistanceMeters)) {
+        reportInOut.fallThroughDetected = true;
+        reportInOut.failureReason =
+            "Jolt probe never sampled player feet inside the authoritative GPU SDF collision bubble.";
+        return;
+    }
     if (reportInOut.minimumSignedDistanceMeters < joltProbeMinimumAllowedSignedDistanceMeters) {
         reportInOut.fallThroughDetected = true;
         reportInOut.failureReason =

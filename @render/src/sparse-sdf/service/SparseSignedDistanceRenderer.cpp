@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (375 lines): coordinates toroidal ColumnContextClipmap updates,
+// Cohesive GPU Sparse 3D SDF renderer service (358 lines): coordinates toroidal ColumnContextClipmap updates,
 // 4-ring brick atlas baking, raymarch visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 

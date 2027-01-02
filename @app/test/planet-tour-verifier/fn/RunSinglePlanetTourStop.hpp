@@ -20,14 +20,16 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <format>
 #include <string>
+#include <utility>
 
 namespace derivean::application::planetTour {
 
 namespace detail {
 
-inline void recordStopAuditFailures(TourStopVerificationReport& stopReport) {
+inline void recordStopAuditFailures(TourStopVerificationReport& stopReport, bool temporalAntialiasingRequired) {
     const auto checkAudit = [&](const HighDynamicRangeBufferAudit& audit, bool required) {
         if (!audit.present) {
             if (required) {
@@ -46,7 +48,7 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport) {
     };
 
     checkAudit(stopReport.sceneHighDynamicRangeAudit, true);
-    checkAudit(stopReport.temporalAntialiasingAudit, false);
+    checkAudit(stopReport.temporalAntialiasingAudit, temporalAntialiasingRequired);
     checkAudit(stopReport.bloomMipZeroAudit, true);
 
     if (!stopReport.screenshotCaptured) {
@@ -151,8 +153,10 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport) {
                         *configuration.individualTilesDirectoryPath /
                         std::format("{:02d}_{}.png", pose.stopIndex + 1U, pose.stableIdentifier);
                     std::string pngWriteError;
-                    static_cast<void>(
-                        render::device::writeSurfaceToPngFile(tileSurface.get(), individualPath, &pngWriteError));
+                    if (!render::device::writeSurfaceToPngFile(tileSurface.get(), individualPath, &pngWriteError)) {
+                        stopReport.failureReasons.push_back("Failed writing individual tile PNG '" +
+                                                            individualPath.string() + "': " + pngWriteError);
+                    }
                 }
                 capturedTileSurfaceOut = std::move(tileSurface);
             }
@@ -165,7 +169,7 @@ inline void recordStopAuditFailures(TourStopVerificationReport& stopReport) {
     stopReport.gpuValidationErrorCount = validationLogCapture.errorCount() - validationErrorsBeforeStop;
     stopReport.stopWallMilliseconds =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stopStarted).count();
-    detail::recordStopAuditFailures(stopReport);
+    detail::recordStopAuditFailures(stopReport, scene.planet.surfaceState().temporalAntialiasingEnabled);
     return stopReport;
 }
 

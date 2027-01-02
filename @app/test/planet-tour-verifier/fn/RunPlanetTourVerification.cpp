@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace derivean::application::planetTour {
@@ -86,7 +87,6 @@ std::expected<PlanetTourVerificationReport, std::string> runPlanetTourVerificati
         const auto failAndCleanup =
             [&](std::string message) -> std::expected<PlanetTourVerificationReport, std::string> {
             scene.releaseRenderResources();
-            graphicsDevice.shutdown();
             return std::unexpected(std::move(message));
         };
 

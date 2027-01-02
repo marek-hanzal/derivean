@@ -1,4 +1,4 @@
-// Cohesion note (309 lines): single cohesive contract test suite covering all 5 Planet Tour Verifier pure components
+// Cohesion note (336 lines): single cohesive contract test suite covering all 5 Planet Tour Verifier pure components
 // (bit-exact HDR decoders, CLI argument parsing, validation log classifier, Jolt fall-through evaluator, sheet/JSON).
 #include "GpuContractTests.hpp"
 
@@ -16,7 +16,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace derivean::application::test {
@@ -212,8 +215,12 @@ bool verifyJoltFallThroughEvaluator() {
     ungroundedProbe.endedGrounded = false;
     finalizeJoltProbeReport(ungroundedProbe);
 
+    JoltCollisionProbeReport unsampledBubbleProbe = cleanProbe;
+    unsampledBubbleProbe.minimumSignedDistanceMeters = std::numeric_limits<double>::infinity();
+    finalizeJoltProbeReport(unsampledBubbleProbe);
+
     return !tunneledProbe.passed() && !freeFallProbe.passed() && !sunkProbe.passed() && !bubbleExitProbe.passed() &&
-           !ungroundedProbe.passed();
+           !ungroundedProbe.passed() && !unsampledBubbleProbe.passed();
 }
 
 bool verifyContactSheetCompositionAndJson() {
@@ -253,7 +260,8 @@ bool verifyContactSheetCompositionAndJson() {
         TourStopVerificationReport stopReport{};
         stopReport.pose.stopIndex = static_cast<std::uint32_t>(stopIndex);
         stopReport.pose.stableIdentifier = "stop-" + std::to_string(stopIndex);
-        stopReport.pose.displayTitle = "STOP " + std::to_string(stopIndex + 1U);
+        stopReport.pose.displayTitle = (stopIndex == 0U) ? "01 OVERLONG STOP TITLE VERIFYING CAPTION CLIPPING"
+                                                         : ("STOP " + std::to_string(stopIndex + 1U));
         stopReport.sceneHighDynamicRangeAudit.present = true;
         stopReport.sceneHighDynamicRangeAudit.readbackSucceeded = true;
         stopReport.sceneHighDynamicRangeAudit.totalPixelCount = tileWidth * tileHeight;
@@ -280,6 +288,25 @@ bool verifyContactSheetCompositionAndJson() {
         (planetTourGridRowCount - 1U) * contactSheetTileGapPixels;
     if (!sheet || sheet->w != static_cast<int>(expectedWidth) || sheet->h != static_cast<int>(expectedHeight)) {
         return false;
+    }
+
+    // Verify narrow-tile (160x90) overlong titles and telemetry clip strictly inside tile 0 without bleeding onto
+    // tile 0's right border or the canvas gap between column 0 and column 1.
+    const std::uint32_t cellWidthPixels = tileWidth + 2U * contactSheetTileBorderPixels;
+    const std::uint32_t gridOriginY =
+        contactSheetOuterMarginPixels + contactSheetHeaderBannerHeightPixels + contactSheetTileGapPixels;
+    const std::uint32_t captionOriginY = gridOriginY + contactSheetTileBorderPixels + tileHeight;
+    const std::uint32_t gapStartX = contactSheetOuterMarginPixels + cellWidthPixels;
+    const auto* const sheetBytes = static_cast<const std::uint8_t*>(sheet->pixels);
+    for (std::uint32_t rowIndex = captionOriginY; rowIndex < captionOriginY + contactSheetTileCaptionHeightPixels;
+         ++rowIndex) {
+        const std::uint8_t* const rowPointer = sheetBytes + static_cast<std::size_t>(rowIndex) * sheet->pitch;
+        for (std::uint32_t gapOffset = 0U; gapOffset < contactSheetTileGapPixels; ++gapOffset) {
+            const std::uint8_t* const gapPixel = rowPointer + static_cast<std::size_t>(gapStartX + gapOffset) * 3U;
+            if (gapPixel[0] != 11U || gapPixel[1] != 15U || gapPixel[2] != 22U) {
+                return false;
+            }
+        }
     }
 
     const nlohmann::json reportJson = serializePlanetTourReportToJson(report);

@@ -112,16 +112,20 @@ class GpuValidationLogCapture final {
     }
 
     static void SDLCALL handleSdlLogOutput(void* userdata, int category, SDL_LogPriority priority,
-                                           const char* message) {
-        auto* const self = static_cast<GpuValidationLogCapture*>(userdata);
-        if (self == nullptr) {
-            return;
-        }
-        self->recordLogMessage(category, priority, message);
-        if (isValidationFailureLog(category, priority)) {
-            std::fprintf(stderr, "[tour-verify-validation] %s\n", message != nullptr ? message : "");
-        } else if (self->previousCallback_ != nullptr) {
-            self->previousCallback_(self->previousUserdata_, category, priority, message);
+                                           const char* message) noexcept {
+        try {
+            auto* const self = static_cast<GpuValidationLogCapture*>(userdata);
+            if (self == nullptr) {
+                return;
+            }
+            self->recordLogMessage(category, priority, message);
+            if (isValidationFailureLog(category, priority)) {
+                std::fprintf(stderr, "[tour-verify-validation] %s\n", message != nullptr ? message : "");
+            } else if (self->previousCallback_ != nullptr) {
+                self->previousCallback_(self->previousUserdata_, category, priority, message);
+            }
+        } catch (...) {
+            std::fprintf(stderr, "[tour-verify-validation] Exception suppressed while capturing SDL GPU log.\n");
         }
     }
 
