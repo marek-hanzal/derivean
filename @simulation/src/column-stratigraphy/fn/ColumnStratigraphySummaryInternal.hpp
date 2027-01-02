@@ -172,7 +172,7 @@ template <bool EvaluateExposedSurface>
     summary.upperHalfThermalResistanceSquareMeterKelvinPerWatt = upperHalfResistance;
     if constexpr (EvaluateExposedSurface) {
         writeNormalizedExposedSurfaceToSummary(
-            summary, mask.finalizeSample(static_cast<float>(unitThicknessMeters[activeCount - 1U]), 1.0F));
+            summary, mask.finalizeSample(static_cast<float>(unitThicknessMeters[activeCount - 1U]), 0.0F));
     }
     return summary;
 }

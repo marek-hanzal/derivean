@@ -1,4 +1,4 @@
-// Cohesive bounded 128-byte-padded lock-free SPSC ring buffer (259 lines): owns aligned raw slot storage, cached
+// Cohesive bounded 128-byte-padded lock-free SPSC ring buffer (268 lines): owns aligned raw slot storage, cached
 // producer/consumer shadows, single-element and batch acquire/release handoff, and exception-safe teardown.
 #pragma once
 
@@ -189,10 +189,19 @@ class alignas(cacheLineAlignmentBytes) SingleProducerSingleConsumerRingBuffer fi
         }
         const std::size_t popCount = std::min(availableCount, outputSpan.size());
         const std::size_t mask = this->control_.bufferDescriptor.indexMask;
-        for (std::size_t offset = 0U; offset < popCount; ++offset) {
-            ValueType* source = slotValuePointer((readIndex + offset) & mask);
-            outputSpan[offset] = std::move(*source);
-            std::destroy_at(source);
+        std::size_t consumedCount = 0U;
+        try {
+            for (; consumedCount < popCount; ++consumedCount) {
+                ValueType* source = slotValuePointer((readIndex + consumedCount) & mask);
+                outputSpan[consumedCount] = std::move(*source);
+                std::destroy_at(source);
+            }
+        } catch (...) {
+            if (consumedCount > 0U) {
+                this->control_.consumerState.consumerReadIndex.store(readIndex + consumedCount,
+                                                                     std::memory_order_release);
+            }
+            throw;
         }
         this->control_.consumerState.consumerReadIndex.store(readIndex + popCount, std::memory_order_release);
         return popCount;

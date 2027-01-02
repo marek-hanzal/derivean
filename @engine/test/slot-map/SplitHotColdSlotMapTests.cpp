@@ -1,4 +1,4 @@
-// Cohesive SplitHotColdSlotMap and LeastRecentlyUsedSplitSlotMap unit contract checks (328 lines): verifies
+// Cohesive SplitHotColdSlotMap and LeastRecentlyUsedSplitSlotMap unit contract checks (453 lines): verifies
 // generational ABA protection, swap-and-pop hot/cold lockstep sync, exception safety, LRU oracle parity, and
 // production hot-struct byte-size invariants.
 #include "jolt/schema/JoltBodyPoolColdMetadata.hpp"
@@ -15,6 +15,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace derivean::engine::test {
@@ -82,6 +83,33 @@ struct ThrowingColdAssignPayload {
         }
         if (throwOnAssign != nullptr && *throwOnAssign) {
             throw std::runtime_error("Injected cold assignment failure");
+        }
+        value = other.value;
+        throwOnAssign = other.throwOnAssign;
+        return *this;
+    }
+};
+
+struct ThrowingHotAssignPayload {
+    std::uint64_t value = 0U;
+    bool* throwOnAssign = nullptr;
+
+    ThrowingHotAssignPayload() = default;
+
+    ThrowingHotAssignPayload(std::uint64_t inputValue, bool* throwFlag) noexcept
+        : value(inputValue), throwOnAssign(throwFlag) {
+    }
+
+    ThrowingHotAssignPayload(const ThrowingHotAssignPayload&) = default;
+    ThrowingHotAssignPayload(ThrowingHotAssignPayload&&) noexcept = default;
+    ~ThrowingHotAssignPayload() = default;
+
+    ThrowingHotAssignPayload& operator=(const ThrowingHotAssignPayload& other) {
+        if (this == &other) {
+            return *this;
+        }
+        if (throwOnAssign != nullptr && *throwOnAssign) {
+            throw std::runtime_error("Injected hot assignment failure");
         }
         value = other.value;
         throwOnAssign = other.throwOnAssign;
@@ -182,6 +210,103 @@ struct ThrowingColdAssignPayload {
         coldThrowPool.findCold(secondThrowHandle)->value != 200U) {
         std::fprintf(stderr, "[FAIL] splitSlotMap: throwing cold assignment rollback failed\n");
         return false;
+    }
+
+    // Length invariant when BOTH HotValueType and ColdValueType have throwing move-assignment during erase.
+    struct BothThrowTag {};
+
+    using BothThrowPool = SplitHotColdSlotMap<ThrowingHotAssignPayload, ThrowingColdAssignPayload, BothThrowTag>;
+    static_assert(!noexcept(std::declval<BothThrowPool&>().erase(std::declval<SlotHandle<BothThrowTag>>())));
+    static_assert(noexcept(
+        std::declval<SplitHotColdSlotMap<MoveOnlyHotValue, MoveOnlyColdValue, SplitSampleTag>&>().eraseAndExtract(
+            std::declval<SplitSampleHandle>())));
+    {
+        BothThrowPool bothThrowPool;
+        bool armHotThrow = false;
+        bool armColdThrowBoth = false;
+        const auto firstHandleBoth = bothThrowPool.emplace(ThrowingHotAssignPayload{10U, &armHotThrow},
+                                                           ThrowingColdAssignPayload{1000U, &armColdThrowBoth});
+        const auto secondHandleBoth = bothThrowPool.emplace(ThrowingHotAssignPayload{20U, &armHotThrow},
+                                                            ThrowingColdAssignPayload{2000U, &armColdThrowBoth});
+        armColdThrowBoth = true;
+        bool caughtColdBoth = false;
+        try {
+            static_cast<void>(bothThrowPool.erase(firstHandleBoth));
+        } catch (const std::runtime_error&) {
+            caughtColdBoth = true;
+        }
+        armColdThrowBoth = false;
+        if (!caughtColdBoth || bothThrowPool.hotSpan().size() != bothThrowPool.coldSpan().size() ||
+            bothThrowPool.size() != 2U) {
+            std::fprintf(stderr, "[FAIL] splitSlotMap: dual-throwing erase desynced on cold throw\n");
+            return false;
+        }
+        armHotThrow = true;
+        bool caughtHotBoth = false;
+        try {
+            static_cast<void>(bothThrowPool.erase(firstHandleBoth));
+        } catch (const std::runtime_error&) {
+            caughtHotBoth = true;
+        }
+        armHotThrow = false;
+        if (!caughtHotBoth || bothThrowPool.hotSpan().size() != bothThrowPool.coldSpan().size() ||
+            bothThrowPool.size() != 2U || !bothThrowPool.erase(firstHandleBoth) || bothThrowPool.size() != 1U ||
+            bothThrowPool.findHot(secondHandleBoth)->value != 20U) {
+            std::fprintf(stderr, "[FAIL] splitSlotMap: dual-throwing erase desynced on hot throw\n");
+            return false;
+        }
+    }
+
+    // Length invariant on eraseAndExtract when cold swap-and-pop assignment throws (both nothrow-hot and throwing-hot).
+    struct ColdExtractThrowTag {};
+
+    using ColdExtractThrowPool = SplitHotColdSlotMap<std::uint64_t, ThrowingColdAssignPayload, ColdExtractThrowTag>;
+    static_assert(!noexcept(
+        std::declval<ColdExtractThrowPool&>().eraseAndExtract(std::declval<SlotHandle<ColdExtractThrowTag>>())));
+    {
+        ColdExtractThrowPool extractPool;
+        bool armExtractAssign = false;
+        const auto firstExtractHandle = extractPool.emplace(11U, ThrowingColdAssignPayload{110U, &armExtractAssign});
+        const auto secondExtractHandle = extractPool.emplace(22U, ThrowingColdAssignPayload{220U, &armExtractAssign});
+
+        armExtractAssign = true;
+        bool caughtExtractAssign = false;
+        try {
+            static_cast<void>(extractPool.eraseAndExtract(firstExtractHandle));
+        } catch (const std::runtime_error&) {
+            caughtExtractAssign = true;
+        }
+        armExtractAssign = false;
+        if (!caughtExtractAssign || extractPool.hotSpan().size() != extractPool.coldSpan().size() ||
+            extractPool.size() != 2U || !extractPool.erase(firstExtractHandle) || extractPool.size() != 1U ||
+            extractPool.coldSpan().size() != 1U || *extractPool.findHot(secondExtractHandle) != 22U ||
+            extractPool.findCold(secondExtractHandle)->value != 220U) {
+            std::fprintf(stderr, "[FAIL] splitSlotMap: eraseAndExtract desynced on cold swap-and-pop throw\n");
+            return false;
+        }
+    }
+    {
+        BothThrowPool dualExtractPool;
+        bool armDualHot = false;
+        bool armDualCold = false;
+        const auto firstDualHandle = dualExtractPool.emplace(ThrowingHotAssignPayload{31U, &armDualHot},
+                                                             ThrowingColdAssignPayload{310U, &armDualCold});
+        const auto secondDualHandle = dualExtractPool.emplace(ThrowingHotAssignPayload{42U, &armDualHot},
+                                                              ThrowingColdAssignPayload{420U, &armDualCold});
+        armDualHot = true;
+        bool caughtDualHotExtract = false;
+        try {
+            static_cast<void>(dualExtractPool.eraseAndExtract(firstDualHandle));
+        } catch (const std::runtime_error&) {
+            caughtDualHotExtract = true;
+        }
+        armDualHot = false;
+        if (!caughtDualHotExtract || dualExtractPool.hotSpan().size() != dualExtractPool.coldSpan().size() ||
+            dualExtractPool.size() != 2U || !dualExtractPool.erase(firstDualHandle) || dualExtractPool.size() != 1U ||
+            dualExtractPool.findHot(secondDualHandle)->value != 42U) {
+            std::fprintf(stderr, "[FAIL] splitSlotMap: dual-throwing eraseAndExtract desynced on hot throw\n");
+            return false;
+        }
     }
     return true;
 }

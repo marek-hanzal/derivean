@@ -195,8 +195,8 @@ void accumulateStagedTileUnitRangeHighway(std::uint32_t unitIndex, std::size_t c
         detail::StratigraphyDoubleVector bulkThickness{};
         detail::StratigraphyDoubleVector thermalResistance{};
         if (highway::AllFalse(doubleTag, activeNonPureMask)) {
-            detail::evaluatePureCrystallineThicknessAndResistanceHighway(mafic, felsic, iron, solidMass, totalMass,
-                                                                         bulkThickness, thermalResistance);
+            detail::evaluatePureCrystallineThicknessAndResistanceHighway(mafic, felsic, iron, solidMass, bulkThickness,
+                                                                         thermalResistance);
         } else {
             const auto attenuation = highway::Load(doubleTag, scratch.sedimentaryAttenuations.data() + offset);
             detail::evaluatePorousOrSedimentaryThicknessAndResistanceHighway(
@@ -206,7 +206,7 @@ void accumulateStagedTileUnitRangeHighway(std::uint32_t unitIndex, std::size_t c
                                   FirstUnit ? nonPureMask : highway::Or(highway::Not(activeMask), nonPureMask))) {
                 detail::StratigraphyDoubleVector pureThickness{};
                 detail::StratigraphyDoubleVector pureResistance{};
-                detail::evaluatePureCrystallineThicknessAndResistanceHighway(mafic, felsic, iron, solidMass, totalMass,
+                detail::evaluatePureCrystallineThicknessAndResistanceHighway(mafic, felsic, iron, solidMass,
                                                                              pureThickness, pureResistance);
                 bulkThickness = highway::IfThenElse(nonPureMask, bulkThickness, pureThickness);
                 thermalResistance = highway::IfThenElse(nonPureMask, thermalResistance, pureResistance);

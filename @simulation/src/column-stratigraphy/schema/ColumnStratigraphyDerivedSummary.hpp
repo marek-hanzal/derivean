@@ -39,7 +39,7 @@ struct ColumnStratigraphyDerivedSummary {
     float exposedCarbonateFraction = 0.0F;
     float exposedEvaporiteFraction = 0.0F;
     float exposedPorosityFraction = 0.0F;
-    float exposedCementationFraction = 1.0F;
+    float exposedCementationFraction = 0.0F;
     float exposedBrittleDamageFraction = 0.0F;
 };
 

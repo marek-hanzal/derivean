@@ -4,6 +4,7 @@
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 #include "planet-persistence/schema/CapturedPlanetCheckpoint.hpp"
 #include "planet-persistence/schema/PlanetArchiveSummary.hpp"
+#include "planet-persistence/service/ZstdDictionaryCodec.hpp"
 #include "planet-run/schema/Configuration.hpp"
 #include "planet-run/schema/Snapshot.hpp"
 
@@ -38,6 +39,7 @@ struct RecordedRunCheckpoints {
     std::array<std::uint8_t, 32> sourcePlanetIdentityHash{};
     std::uint64_t loadedCheckpointStep = 0U;
     std::uint64_t loadedSnapshotRevision = 0U;
+    std::shared_ptr<const ZstdDictionaryCodec> archiveDictionary{};
     std::vector<CapturedPlanetCheckpoint> capturedCheckpoints{};
 };
 
@@ -81,6 +83,8 @@ class DeepTimeCheckpointRecorder final {
     std::array<std::uint8_t, 32> sourcePlanetIdentityHash_{};
     std::uint64_t loadedCheckpointStep_ = 0U;
     std::uint64_t loadedSnapshotRevision_ = 0U;
+    mutable std::shared_ptr<const ZstdDictionaryCodec> archiveDictionary_{};
+    mutable bool archiveDictionaryTrainingAttempted_ = false;
     std::vector<CapturedPlanetCheckpoint> capturedCheckpoints_{};
 };
 

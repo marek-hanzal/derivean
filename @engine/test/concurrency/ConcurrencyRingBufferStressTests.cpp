@@ -1,4 +1,4 @@
-// Cohesive concurrency layout, edge-case, and high-contention stress suite (347 lines): verifies 128-byte Apple
+// Cohesive concurrency layout, edge-case, and high-contention stress suite (512 lines): verifies 128-byte Apple
 // Silicon alignment & offsetof separation across audited engine types, move-only & exception-safe ring operations,
 // 2M-message SPSC stress, 1.2M-message 4-producer MPSC stress, striped counter accuracy, and lock-free object pooling.
 #include "concurrency/ConcurrencyTests.hpp"
@@ -56,6 +56,71 @@ struct ThrowingPayload {
 struct TaggedProducerMessage {
     std::uint32_t producerIdentifier = 0U;
     std::uint32_t sequenceNumber = 0U;
+};
+
+struct TrackedThrowingMoveAssignCounter {
+    std::size_t liveInstances = 0U;
+    std::size_t doubleDestructionCount = 0U;
+    std::size_t moveAssignCount = 0U;
+    std::size_t throwOnMoveAssignNumber = 0U;
+};
+
+struct TrackedThrowingMoveAssignPayload {
+    std::uint64_t value = 0U;
+    TrackedThrowingMoveAssignCounter* counter = nullptr;
+    bool alive = true;
+
+    TrackedThrowingMoveAssignPayload() noexcept = default;
+
+    TrackedThrowingMoveAssignPayload(std::uint64_t inputValue, TrackedThrowingMoveAssignCounter* inputCounter) noexcept
+        : value(inputValue), counter(inputCounter), alive(true) {
+        if (counter != nullptr) {
+            ++counter->liveInstances;
+        }
+    }
+
+    TrackedThrowingMoveAssignPayload(const TrackedThrowingMoveAssignPayload& other) noexcept
+        : value(other.value), counter(other.counter), alive(true) {
+        if (counter != nullptr) {
+            ++counter->liveInstances;
+        }
+    }
+
+    TrackedThrowingMoveAssignPayload(TrackedThrowingMoveAssignPayload&& other) noexcept
+        : value(other.value), counter(other.counter), alive(true) {
+        if (counter != nullptr) {
+            ++counter->liveInstances;
+        }
+    }
+
+    ~TrackedThrowingMoveAssignPayload() noexcept {
+        if (!alive) {
+            if (counter != nullptr) {
+                ++counter->doubleDestructionCount;
+            }
+            return;
+        }
+        alive = false;
+        if (counter != nullptr) {
+            --counter->liveInstances;
+        }
+    }
+
+    TrackedThrowingMoveAssignPayload& operator=(const TrackedThrowingMoveAssignPayload& other) {
+        if (this == &other) {
+            return *this;
+        }
+        TrackedThrowingMoveAssignCounter* activeCounter = counter != nullptr ? counter : other.counter;
+        if (activeCounter != nullptr) {
+            ++activeCounter->moveAssignCount;
+            if (activeCounter->throwOnMoveAssignNumber != 0U &&
+                activeCounter->moveAssignCount == activeCounter->throwOnMoveAssignNumber) {
+                throw std::runtime_error("Simulated tryPopBatch move-assignment failure");
+            }
+        }
+        value = other.value;
+        return *this;
+    }
 };
 
 // Compile-time 128-byte Apple Silicon cache-line alignment & separation invariants across audited engine owners.
@@ -171,6 +236,105 @@ static_assert(alignof(planetPersistence::AsyncPlanetDeltaAutosaveWorker) == 128U
     if (multiPointerQueue.tryPushMoveOnSuccess(rejectedPointer) || !rejectedPointer || *rejectedPointer != 777U) {
         std::fprintf(stderr, "[FAIL] concurrency: MPSC full tryPushMoveOnSuccess consumed rejected unique_ptr\n");
         return false;
+    }
+
+    // 4. SPSC tryPopBatch exception safety: throwing mid-batch advances consumerReadIndex past destroyed slots so
+    // neither subsequent pops nor ring-buffer destruction ever double-destroys elements.
+    {
+        TrackedThrowingMoveAssignCounter counter{};
+        {
+            SingleProducerSingleConsumerRingBuffer<TrackedThrowingMoveAssignPayload> batchRing(8U);
+            for (std::uint64_t value = 10U; value <= 40U; value += 10U) {
+                if (!batchRing.tryEmplace(value, &counter)) {
+                    return false;
+                }
+            }
+            std::array<TrackedThrowingMoveAssignPayload, 4U> outputBatch{};
+            counter.throwOnMoveAssignNumber = 3U; // Throw on offset == 2 after slots 0 and 1 are destroyed.
+            bool caughtBatchThrow = false;
+            try {
+                static_cast<void>(batchRing.tryPopBatch(outputBatch));
+            } catch (const std::runtime_error&) {
+                caughtBatchThrow = true;
+            }
+            counter.throwOnMoveAssignNumber = 0U;
+            if (!caughtBatchThrow || batchRing.approximateSize() != 2U || outputBatch[0].value != 10U ||
+                outputBatch[1].value != 20U) {
+                std::fprintf(stderr, "[FAIL] concurrency: SPSC tryPopBatch failed to consume destroyed prefix\n");
+                return false;
+            }
+            std::array<TrackedThrowingMoveAssignPayload, 2U> remainderBatch{};
+            const std::size_t poppedRemainder = batchRing.tryPopBatch(remainderBatch);
+            if (poppedRemainder != 2U || !batchRing.empty() || remainderBatch[0].value != 30U ||
+                remainderBatch[1].value != 40U) {
+                std::fprintf(stderr, "[FAIL] concurrency: SPSC tryPopBatch remainder corrupted after throw\n");
+                return false;
+            }
+        }
+        if (counter.liveInstances != 0U || counter.doubleDestructionCount != 0U) {
+            std::fprintf(stderr, "[FAIL] concurrency: SPSC tryPopBatch lifetime imbalance (live=%zu double=%zu)\n",
+                         counter.liveInstances, counter.doubleDestructionCount);
+            return false;
+        }
+    }
+    {
+        TrackedThrowingMoveAssignCounter counter{};
+        {
+            SingleProducerSingleConsumerRingBuffer<TrackedThrowingMoveAssignPayload> teardownRing(8U);
+            for (std::uint64_t value = 1U; value <= 4U; ++value) {
+                if (!teardownRing.tryEmplace(value, &counter)) {
+                    return false;
+                }
+            }
+            std::array<TrackedThrowingMoveAssignPayload, 4U> outputBatch{};
+            counter.throwOnMoveAssignNumber = 2U; // Throw on offset == 1, then immediately destroy ring buffer.
+            bool caughtTeardownThrow = false;
+            try {
+                static_cast<void>(teardownRing.tryPopBatch(outputBatch));
+            } catch (const std::runtime_error&) {
+                caughtTeardownThrow = true;
+            }
+            if (!caughtTeardownThrow || teardownRing.approximateSize() != 3U) {
+                return false;
+            }
+        }
+        if (counter.liveInstances != 0U || counter.doubleDestructionCount != 0U) {
+            std::fprintf(stderr,
+                         "[FAIL] concurrency: SPSC teardown double-destroyed popped slots (live=%zu double=%zu)\n",
+                         counter.liveInstances, counter.doubleDestructionCount);
+            return false;
+        }
+    }
+    {
+        TrackedThrowingMoveAssignCounter counter{};
+        {
+            SingleProducerSingleConsumerRingBuffer<TrackedThrowingMoveAssignPayload> zeroOffsetRing(8U);
+            for (std::uint64_t value = 100U; value <= 400U; value += 100U) {
+                if (!zeroOffsetRing.tryEmplace(value, &counter)) {
+                    return false;
+                }
+            }
+            std::array<TrackedThrowingMoveAssignPayload, 4U> outputBatch{};
+            counter.throwOnMoveAssignNumber = 1U; // Throw on offset == 0 before destroying any slot.
+            bool caughtZeroOffsetThrow = false;
+            try {
+                static_cast<void>(zeroOffsetRing.tryPopBatch(outputBatch));
+            } catch (const std::runtime_error&) {
+                caughtZeroOffsetThrow = true;
+            }
+            counter.throwOnMoveAssignNumber = 0U;
+            if (!caughtZeroOffsetThrow || zeroOffsetRing.approximateSize() != 4U ||
+                zeroOffsetRing.tryPopBatch(outputBatch) != 4U || !zeroOffsetRing.empty() ||
+                outputBatch[0].value != 100U || outputBatch[3].value != 400U) {
+                std::fprintf(stderr, "[FAIL] concurrency: SPSC offset-0 tryPopBatch throw corrupted ring\n");
+                return false;
+            }
+        }
+        if (counter.liveInstances != 0U || counter.doubleDestructionCount != 0U) {
+            std::fprintf(stderr, "[FAIL] concurrency: SPSC offset-0 throw lifetime imbalance (live=%zu double=%zu)\n",
+                         counter.liveInstances, counter.doubleDestructionCount);
+            return false;
+        }
     }
     return true;
 }
@@ -341,7 +505,8 @@ bool checkConcurrency() {
     const bool stressPassed = detail::checkConcurrencyLayoutAndRingBufferStress();
     const bool benchmarkPassed = detail::checkConcurrencyContentionBenchmarks();
     const bool qualityOfServiceAndAutosavePassed = detail::checkConcurrencyQualityOfServiceAndAutosave();
-    return stressPassed && benchmarkPassed && qualityOfServiceAndAutosavePassed;
+    const bool asyncAutosaveConcurrencyPassed = detail::checkAsyncAutosaveWorkerConcurrencyContracts();
+    return stressPassed && benchmarkPassed && qualityOfServiceAndAutosavePassed && asyncAutosaveConcurrencyPassed;
 }
 
 } // namespace derivean::engine::test

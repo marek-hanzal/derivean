@@ -12,7 +12,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -30,9 +32,13 @@ class alignas(concurrency::cacheLineAlignmentBytes) AsyncPlanetDeltaAutosaveWork
   public:
     static constexpr std::size_t defaultCommandQueueCapacity = 256U;
 
+    using FlushExecutor = std::function<std::expected<DirtyChunkDeltaAutosaveReport, std::string>(
+        PlanetDeltaAutosaveService&, const std::filesystem::path&, FileDurabilityMode, bool)>;
+
     explicit AsyncPlanetDeltaAutosaveWorker(int compressionLevel = defaultArchiveCompressionLevel,
                                             std::shared_ptr<const ZstdDictionaryCodec> compressionDictionary = nullptr,
-                                            std::size_t commandQueueCapacity = defaultCommandQueueCapacity);
+                                            std::size_t commandQueueCapacity = defaultCommandQueueCapacity,
+                                            FlushExecutor flushExecutor = {});
     ~AsyncPlanetDeltaAutosaveWorker();
 
     AsyncPlanetDeltaAutosaveWorker(const AsyncPlanetDeltaAutosaveWorker&) = delete;
@@ -85,6 +91,9 @@ class alignas(concurrency::cacheLineAlignmentBytes) AsyncPlanetDeltaAutosaveWork
         std::variant<BindCheckpointCommand, DirtySurfaceChunkDelta, PlayerSessionState, FlushOrCompactCommand>;
 
     [[nodiscard]] bool submitCommand(CommandPayload&& payload) noexcept;
+    [[nodiscard]] std::uint64_t submitFlushOrCompact(std::filesystem::path deltaPath, FileDurabilityMode durabilityMode,
+                                                     bool compactAllRecords) noexcept;
+    void completeFlushSequence(std::uint64_t flushSequence) noexcept;
     void runWorkerLoop();
     void executeCommand(CommandPayload& payload);
 
@@ -97,19 +106,23 @@ class alignas(concurrency::cacheLineAlignmentBytes) AsyncPlanetDeltaAutosaveWork
     std::atomic<std::uint64_t> wakeSignal_{0U};
     std::atomic<bool> stopRequested_{false};
     std::atomic<bool> drainPendingOnStop_{true};
+    mutable std::mutex flushSubmitMutex_{};
 
     // Worker-owned completion and telemetry state isolated on its own 128-byte Apple Silicon cache line.
     alignas(concurrency::cacheLineAlignmentBytes) std::atomic<std::uint64_t> processedCommandCount_{0U};
     std::atomic<std::uint64_t> completedFlushSequence_{0U};
+    std::atomic<std::uint64_t> flushWakeEpoch_{0U};
     std::atomic<std::uint64_t> completedFlushCount_{0U};
     std::atomic<std::uint64_t> failedFlushCount_{0U};
     std::atomic<bool> workerRoutedToEfficiencyCore_{false};
+    std::atomic<bool> workerExited_{false};
 
     alignas(concurrency::cacheLineAlignmentBytes) mutable std::mutex reportMutex_{};
     std::optional<DirtyChunkDeltaAutosaveReport> lastCompletedReport_{};
     std::string lastErrorMessage_{};
 
     PlanetDeltaAutosaveService autosaveService_;
+    FlushExecutor flushExecutor_{};
     std::jthread workerThread_;
 };
 

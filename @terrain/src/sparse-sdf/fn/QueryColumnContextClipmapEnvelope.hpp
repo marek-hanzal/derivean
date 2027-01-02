@@ -2,13 +2,13 @@
 
 #include "branchless-math/fn/BranchlessBitMath.hpp"
 #include "sparse-sdf/schema/ColumnContextClipmapState.hpp"
-#include "spatial-layout/fn/MortonCode2D.hpp"
-#include "spatial-layout/fn/TiledLayout2D.hpp"
+#include "spatial-layout/fn/SpatialMdspanViews.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 
 namespace derivean::terrain::sparseSdf {
 
@@ -53,9 +53,12 @@ inline void queryColumnContextElevationEnvelopeMeters(const ColumnContextClipmap
         const std::int32_t maximumGridZ =
             std::clamp<std::int32_t>(static_cast<std::int32_t>(std::ceil(maximumCellZ)) + 1, 0, maximumGridIndex);
 
-        const std::uint32_t tileCoordinateMask = (ring.gridSide >> spatialLayout::tiledGrid2DTileDimensionShift) - 1U;
-        const ColumnContextSpatialEnvelopeTile* const ringTiles =
-            clipmapState.mortonEnvelopeTiles.data() + ringTileOffset;
+        const std::uint32_t tileSideCount = ring.gridSide >> spatialLayout::tiledGrid2DTileDimensionShift;
+        const std::uint32_t tileCoordinateMask = tileSideCount - 1U;
+        const auto ringTilesView = spatialLayout::makeMortonMdspan(
+            std::span<const ColumnContextSpatialEnvelopeTile>(clipmapState.mortonEnvelopeTiles.data() + ringTileOffset,
+                                                              sparseSdfClipmapEnvelopeTilesPerRing),
+            tileSideCount, tileSideCount);
         const std::int32_t worldStartX = ring.originCellX + minimumGridX;
         const std::int32_t worldEndX = ring.originCellX + maximumGridX;
         const std::int32_t worldStartZ = ring.originCellZ + minimumGridZ;
@@ -72,8 +75,6 @@ inline void queryColumnContextElevationEnvelopeMeters(const ColumnContextClipmap
 
         for (std::int32_t tileCoordinateZ = startTileZ; tileCoordinateZ <= endTileZ; ++tileCoordinateZ) {
             const std::uint32_t wrappedTileZ = static_cast<std::uint32_t>(tileCoordinateZ) & tileCoordinateMask;
-            const std::uint32_t mortonTileZBits =
-                static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[wrappedTileZ]) << 1U;
             const std::uint32_t localStartZ =
                 (tileCoordinateZ == startTileZ) ? (static_cast<std::uint32_t>(worldStartZ) & 7U) : 0U;
             const std::uint32_t localEndZ =
@@ -81,8 +82,7 @@ inline void queryColumnContextElevationEnvelopeMeters(const ColumnContextClipmap
             const bool coversFullTileZ = (localStartZ == 0U && localEndZ == 7U);
             for (std::int32_t tileCoordinateX = startTileX; tileCoordinateX <= endTileX; ++tileCoordinateX) {
                 const std::uint32_t wrappedTileX = static_cast<std::uint32_t>(tileCoordinateX) & tileCoordinateMask;
-                const ColumnContextSpatialEnvelopeTile& tile =
-                    ringTiles[mortonTileZBits | spatialLayout::morton2DDilatedNibbleTable[wrappedTileX]];
+                const ColumnContextSpatialEnvelopeTile& tile = ringTilesView[wrappedTileZ, wrappedTileX];
                 const std::uint32_t localStartX =
                     (tileCoordinateX == startTileX) ? (static_cast<std::uint32_t>(worldStartX) & 7U) : 0U;
                 const std::uint32_t localEndX =

@@ -3,7 +3,7 @@
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
 #include "sparse-sdf/fn/ColumnContextSpatialEnvelopeHelpers.hpp"
 #include "sparse-sdf/fn/EmitDirtyClipmapSpans.hpp"
-#include "spatial-layout/fn/MortonCode2D.hpp"
+#include "spatial-layout/fn/SpatialMdspanViews.hpp"
 
 #include <algorithm>
 #include <array>
@@ -75,6 +75,10 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
                 previousMortonEnvelopeTileSnapshot.begin());
     const std::span<ColumnContextSpatialEnvelopeTile> destinationRingTiles{
         clipmapState.mortonEnvelopeTiles.data() + ringTileOffset, sparseSdfClipmapEnvelopeTilesPerRing};
+    const std::uint32_t tileSide = side >> spatialLayout::tiledGrid2DTileDimensionShift;
+    const auto sourceTilesView = spatialLayout::makeMortonMdspan(
+        std::span<const ColumnContextSpatialEnvelopeTile>(previousMortonEnvelopeTileSnapshot), tileSide, tileSide);
+    const auto destinationTilesView = spatialLayout::makeMortonMdspan(destinationRingTiles, tileSide, tileSide);
 
     const std::int32_t previousOriginX = ring.originCellX;
     const std::int32_t previousOriginZ = ring.originCellZ;
@@ -112,8 +116,7 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
         const double rowPreviousEast = upDotPreviousEast + newSouthNormalized * southDotPreviousEast;
         const double rowPreviousSouth = upDotPreviousSouth + newSouthNormalized * southDotPreviousSouth;
         const std::uint32_t destinationRowBase = ringBase + newWrapZ * side;
-        const std::uint32_t destinationTileZBits =
-            static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[newWrapZ >> 3U]) << 1U;
+        const std::uint32_t destinationTileZ = newWrapZ >> 3U;
         const std::uint32_t destinationIntraRow = (newWrapZ & 7U) << 3U;
 
         for (std::uint32_t localX = 0U; localX < side; ++localX) {
@@ -135,8 +138,6 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
             const std::uint32_t sourceWrapX = static_cast<std::uint32_t>(previousOriginX + sourceLocalX) & mask;
             const std::uint32_t sourceWrapZ = static_cast<std::uint32_t>(previousOriginZ + sourceLocalZ) & mask;
             const std::uint32_t sourceFlatIndex = sourceWrapZ * side + sourceWrapX;
-            const std::uint32_t sourceTileIndex =
-                spatialLayout::encodeMorton2DNibble(sourceWrapX >> 3U, sourceWrapZ >> 3U);
             const std::uint32_t sourceIntraCell = ((sourceWrapZ & 7U) << 3U) | (sourceWrapX & 7U);
 
             GpuColumnContextCell copiedCell = previousRingSnapshot[sourceFlatIndex];
@@ -156,12 +157,10 @@ void reprojectPreservedClipmapRing(ColumnContextClipmapState& clipmapState, std:
             copiedCell.fluidWaveAndFlow.w = flowEast * rotateEastToNewSouth + flowSouth * rotateSouthToNewSouth;
 
             const std::uint32_t destinationSlot = destinationRowBase + newWrapX;
-            const std::uint32_t destinationTileIndex =
-                destinationTileZBits | spatialLayout::morton2DDilatedNibbleTable[newWrapX >> 3U];
             const std::uint32_t destinationIntraCell = destinationIntraRow | (newWrapX & 7U);
             clipmapState.cpuCells[destinationSlot] = copiedCell;
-            const ColumnContextSpatialEnvelopeTile& sourceTile = previousMortonEnvelopeTileSnapshot[sourceTileIndex];
-            ColumnContextSpatialEnvelopeTile& destinationTile = destinationRingTiles[destinationTileIndex];
+            const ColumnContextSpatialEnvelopeTile& sourceTile = sourceTilesView[sourceWrapZ >> 3U, sourceWrapX >> 3U];
+            ColumnContextSpatialEnvelopeTile& destinationTile = destinationTilesView[destinationTileZ, newWrapX >> 3U];
             destinationTile.surfaceElevationsMeters[destinationIntraCell] =
                 sourceTile.surfaceElevationsMeters[sourceIntraCell];
             destinationTile.upwardMarginsMeters[destinationIntraCell] = sourceTile.upwardMarginsMeters[sourceIntraCell];

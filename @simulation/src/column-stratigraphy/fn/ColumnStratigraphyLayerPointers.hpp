@@ -97,12 +97,14 @@ inline void assignCoreStratigraphicLayerPointers(LayerType& layer, PointerBundle
     summary.upperHalfThermalResistanceSquareMeterKelvinPerWatt =
         0.5 * summary.thermalResistanceSquareMeterKelvinPerWatt;
     summary.exposedThicknessMeters = static_cast<float>(totalThickness);
-    if (totalMass > 0.0) {
+    if (totalThickness > 0.0 && totalMass > 0.0) {
         summary.exposedCrystallineMaficFraction = static_cast<float>(std::clamp(mafic / totalMass, 0.0, 1.0));
         summary.exposedCrystallineFelsicFraction = static_cast<float>(std::clamp(felsic / totalMass, 0.0, 1.0));
     }
-    summary.exposedCementationFraction = std::clamp(layer.cementationFraction[columnIndex], 0.0F, 1.0F);
-    summary.exposedBrittleDamageFraction = std::clamp(layer.brittleDamageFraction[columnIndex], 0.0F, 1.0F);
+    summary.exposedCementationFraction =
+        totalThickness > 0.0 ? std::clamp(layer.cementationFraction[columnIndex], 0.0F, 1.0F) : 0.0F;
+    summary.exposedBrittleDamageFraction =
+        totalThickness > 0.0 ? std::clamp(layer.brittleDamageFraction[columnIndex], 0.0F, 1.0F) : 0.0F;
     return true;
 }
 
@@ -172,6 +174,11 @@ inline void evaluateHorizonThicknessAndResistanceFromConstituents(
     const bool pureCrystalline = !(porosity > 0.0) && !(coarse > 0.0) && !(fine > 0.0) &&
                                  !(carbonateCarbonDioxide > 0.0) && !(evaporite > 0.0) && !(poreFluid > 0.0);
     if (pureCrystalline) {
+        if (!(solidMass > 0.0)) {
+            bulkThicknessOut = 0.0;
+            thermalResistanceOut = 0.0;
+            return;
+        }
         bulkThicknessOut = mafic * inverseMaficDensity + felsic * inverseFelsicDensity + iron * inverseIronDensity;
         const double conductivity = (mafic * maficMatrixThermalConductivityWattsPerMeterKelvin +
                                      felsic * felsicMatrixThermalConductivityWattsPerMeterKelvin +

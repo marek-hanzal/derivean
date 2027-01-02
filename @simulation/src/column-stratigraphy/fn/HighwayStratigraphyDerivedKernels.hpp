@@ -20,13 +20,13 @@ using StratigraphyDoubleMask = hwy::HWY_NAMESPACE::Mask<StratigraphyDoubleTag>;
 
 inline void evaluatePureCrystallineThicknessAndResistanceHighway(
     StratigraphyDoubleVector mafic, StratigraphyDoubleVector felsic, StratigraphyDoubleVector iron,
-    StratigraphyDoubleVector solidMass, StratigraphyDoubleVector totalMass, StratigraphyDoubleVector& bulkThicknessOut,
+    StratigraphyDoubleVector solidMass, StratigraphyDoubleVector& bulkThicknessOut,
     StratigraphyDoubleVector& thermalResistanceOut) noexcept {
     namespace highway = hwy::HWY_NAMESPACE;
     const StratigraphyDoubleTag doubleTag;
     const auto zero = highway::Zero(doubleTag);
     const auto one = highway::Set(doubleTag, 1.0);
-    const auto positiveTotalMass = highway::Gt(totalMass, zero);
+    const auto positiveSolidMass = highway::Gt(solidMass, zero);
     const auto maficThickness = highway::Mul(mafic, highway::Set(doubleTag, inverseMaficDensity));
     const auto felsicThickness = highway::Mul(felsic, highway::Set(doubleTag, inverseFelsicDensity));
     const auto rawThickness = highway::MulAdd(iron, highway::Set(doubleTag, inverseIronDensity),
@@ -36,11 +36,11 @@ inline void evaluatePureCrystallineThicknessAndResistanceHighway(
         highway::MulAdd(
             felsic, highway::Set(doubleTag, felsicMatrixThermalConductivityWattsPerMeterKelvin),
             highway::Mul(mafic, highway::Set(doubleTag, maficMatrixThermalConductivityWattsPerMeterKelvin))));
-    const auto safeSolidMass = highway::IfThenElse(positiveTotalMass, solidMass, one);
+    const auto safeSolidMass = highway::IfThenElse(positiveSolidMass, solidMass, one);
     const auto conductivity = highway::Div(weightedConductivity, safeSolidMass);
-    bulkThicknessOut = highway::IfThenElseZero(positiveTotalMass, rawThickness);
+    bulkThicknessOut = highway::IfThenElseZero(positiveSolidMass, rawThickness);
     thermalResistanceOut = highway::IfThenElseZero(
-        positiveTotalMass, highway::Div(rawThickness, highway::Max(conductivity, highway::Set(doubleTag, 1.0e-3))));
+        positiveSolidMass, highway::Div(rawThickness, highway::Max(conductivity, highway::Set(doubleTag, 1.0e-3))));
 }
 
 inline void evaluatePorousOrSedimentaryThicknessAndResistanceHighway(

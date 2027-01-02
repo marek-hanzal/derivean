@@ -46,7 +46,7 @@ inline void resizeExposedSurfaceHorizonSummary(ExposedSurfaceHorizonSummary& sum
     summary.exposedFineClasticFraction.assign(columnCount, 0.0F);
     summary.exposedCarbonateFraction.assign(columnCount, 0.0F);
     summary.exposedEvaporiteFraction.assign(columnCount, 0.0F);
-    summary.exposedCementationFraction.assign(columnCount, 1.0F);
+    summary.exposedCementationFraction.assign(columnCount, 0.0F);
 }
 
 inline void resizeColumnStratigraphyEvaporiteAndSoluteTotals(ColumnStratigraphyEvaporiteAndSoluteTotals& totals,

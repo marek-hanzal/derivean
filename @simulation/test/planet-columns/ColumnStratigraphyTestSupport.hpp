@@ -229,5 +229,6 @@ void runColumnStratigraphyIsostasyAndBlanketingChecks(int& failures);
 void runColumnStratigraphyDecarbonationChecks(int& failures);
 void runColumnStratigraphyMechanicsChecks(int& failures);
 void runColumnConservationAuditChecks(int& failures);
+void runColumnStratigraphyDerivedParityChecks(int& failures);
 
 } // namespace derivean::simulation::test::columnStratigraphySuite

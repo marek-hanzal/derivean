@@ -225,6 +225,7 @@ int runColumnStratigraphyCoreTests() {
     columnStratigraphySuite::runColumnStratigraphyDecarbonationChecks(failures);
     columnStratigraphySuite::runColumnStratigraphyMechanicsChecks(failures);
     columnStratigraphySuite::runColumnConservationAuditChecks(failures);
+    columnStratigraphySuite::runColumnStratigraphyDerivedParityChecks(failures);
     checkLevelFourBitwiseParityAndLevelSixOperatorOverhead(failures);
     return failures;
 }

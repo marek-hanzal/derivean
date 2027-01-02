@@ -1,4 +1,4 @@
-// Cohesive planetary Meso seed grid sampler (472 lines): evaluates a 128x128 world-locked haloed seed grid
+// Cohesive planetary Meso seed grid sampler (460 lines): evaluates a 128x128 world-locked haloed seed grid
 // deterministically on core::WorkQueue (bitwise 1T == NT), consuming authoritative planetary relief, #661 Regional/Meso
 // multiscale fields, and #687 prevailing wind + preserved impact basin fields while matching ColumnContextClipmap
 // macro elevation silhouette.
@@ -14,7 +14,7 @@
 #include "sparse-sdf/fn/CheckPureSubmergedLiquidOcean.hpp"
 #include "sparse-sdf/fn/PackColumnContextFluidChannels.hpp"
 #include "spatial-layout/fn/SpatialGridOperations.hpp"
-#include "spatial-layout/fn/TiledLayout2D.hpp"
+#include "spatial-layout/fn/SpatialMdspanViews.hpp"
 #include "spatial-layout/schema/TiledGrid2D.hpp"
 #include "terrain-archetypes/constant/ArchetypeConstants.hpp"
 #include "terrain-archetypes/fn/EvaluateArchetypeThreeDimensionalFast.hpp"
@@ -29,6 +29,7 @@
 #include <cmath>
 #include <glm/geometric.hpp>
 #include <limits>
+#include <utility>
 
 namespace derivean::terrain::meso_evolution {
 namespace {
@@ -115,6 +116,7 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
                                     !relief.planetaryCells->cellElevationsMeters.empty());
     spatialLayout::TiledGrid2D<double> signedElevationsMeters{};
     spatialLayout::initializeTiledGrid2D(signedElevationsMeters, dimension, dimension, 0.0);
+    const auto signedElevationsView = spatialLayout::makeHybridTiledMdspan(signedElevationsMeters);
     std::vector<std::array<double, 3U>> rawMaterialHints(sampleCount, {0.0, 0.0, 0.55});
     std::array<SeedRowAccumulators, dimension> rowAccumulators{};
 
@@ -131,8 +133,6 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
         const std::size_t endRowIndex = firstRowIndex + static_cast<std::size_t>(rowsPerTileBand);
         for (std::size_t rowIndex = firstRowIndex; rowIndex < endRowIndex; ++rowIndex) {
             SeedRowAccumulators rowStats{};
-            const std::uint32_t tiledRowBase = spatialLayout::encodeTiledRowBase2D(static_cast<std::uint32_t>(rowIndex),
-                                                                                   signedElevationsMeters.tileStrideX);
 
             const double southMeters =
                 seedOriginMeters.y + static_cast<double>(rowIndex) * static_cast<double>(liveMesoSeedGridSpacingMeters);
@@ -201,8 +201,7 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
                 }
 
                 const std::size_t cellIndex = rowIndex * static_cast<std::size_t>(dimension) + columnIndex;
-                signedElevationsMeters.cells[spatialLayout::combineTiledRowBaseAndColumn2D(tiledRowBase, columnIndex)] =
-                    solidElevationMeters;
+                signedElevationsView[rowIndex, columnIndex] = solidElevationMeters;
                 output.biasedElevationMeters[cellIndex] = static_cast<float>(std::clamp(
                     solidElevationMeters + static_cast<double>(planetaryMesoElevationBiasMeters), 64.0, 32000.0));
 
@@ -376,28 +375,17 @@ PlanetaryMesoSeedGrid samplePlanetaryMesoSeedGrid(
     double steepCount = 0.0;
     double maximumSlope = 0.0;
     const double inverseDoubleSpacing = 1.0 / (2.0 * static_cast<double>(liveMesoSeedGridSpacingMeters));
-    const std::uint32_t tiledElevationStride = signedElevationsMeters.tileStrideX;
+    const auto readOnlyElevationsView = spatialLayout::makeHybridTiledMdspan(std::as_const(signedElevationsMeters));
     for (std::uint32_t rowIndex = 0U; rowIndex < dimension; ++rowIndex) {
         const std::uint32_t northRow = (rowIndex > 0U) ? (rowIndex - 1U) : 0U;
         const std::uint32_t southRow = (rowIndex + 1U < dimension) ? (rowIndex + 1U) : (dimension - 1U);
-        const std::uint32_t centerTiledRowBase = spatialLayout::encodeTiledRowBase2D(rowIndex, tiledElevationStride);
-        const std::uint32_t northTiledRowBase = spatialLayout::encodeTiledRowBase2D(northRow, tiledElevationStride);
-        const std::uint32_t southTiledRowBase = spatialLayout::encodeTiledRowBase2D(southRow, tiledElevationStride);
         for (std::uint32_t columnIndex = 0U; columnIndex < dimension; ++columnIndex) {
             const std::uint32_t westColumn = (columnIndex > 0U) ? (columnIndex - 1U) : 0U;
             const std::uint32_t eastColumn = (columnIndex + 1U < dimension) ? (columnIndex + 1U) : (dimension - 1U);
-            const double eastElevation =
-                signedElevationsMeters
-                    .cells[spatialLayout::combineTiledRowBaseAndColumn2D(centerTiledRowBase, eastColumn)];
-            const double westElevation =
-                signedElevationsMeters
-                    .cells[spatialLayout::combineTiledRowBaseAndColumn2D(centerTiledRowBase, westColumn)];
-            const double southElevation =
-                signedElevationsMeters
-                    .cells[spatialLayout::combineTiledRowBaseAndColumn2D(southTiledRowBase, columnIndex)];
-            const double northElevation =
-                signedElevationsMeters
-                    .cells[spatialLayout::combineTiledRowBaseAndColumn2D(northTiledRowBase, columnIndex)];
+            const double eastElevation = readOnlyElevationsView[rowIndex, eastColumn];
+            const double westElevation = readOnlyElevationsView[rowIndex, westColumn];
+            const double southElevation = readOnlyElevationsView[southRow, columnIndex];
+            const double northElevation = readOnlyElevationsView[northRow, columnIndex];
             const double gradientEast = (eastElevation - westElevation) * inverseDoubleSpacing;
             const double gradientSouth = (southElevation - northElevation) * inverseDoubleSpacing;
             const double slopeMagnitude = std::hypot(gradientEast, gradientSouth);

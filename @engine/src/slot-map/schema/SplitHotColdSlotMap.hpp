@@ -106,14 +106,7 @@ template <typename HotValueType, typename ColdValueType, typename TagType = HotV
         }
         const std::uint32_t denseIndex = *denseIndexOptional;
         const auto lastDenseIndex = static_cast<std::uint32_t>(coldValues_.size() - 1U);
-        if constexpr (!std::is_nothrow_move_assignable_v<ColdValueType> &&
-                      std::is_nothrow_move_assignable_v<HotValueType>) {
-            if (denseIndex != lastDenseIndex) {
-                coldValues_[denseIndex] = std::move(coldValues_[lastDenseIndex]);
-            }
-            coldValues_.pop_back();
-            return hotStorage_.erase(handle);
-        } else {
+        if constexpr (std::is_nothrow_move_assignable_v<ColdValueType>) {
             if (!hotStorage_.erase(handle)) {
                 return false;
             }
@@ -122,29 +115,35 @@ template <typename HotValueType, typename ColdValueType, typename TagType = HotV
             }
             coldValues_.pop_back();
             return true;
+        } else {
+            // Move cold tail before erasing hot, and pop_back cold ONLY after hotStorage_.erase succeeds, so even
+            // when both HotValueType and ColdValueType have throwing move-assignment, hotStorage_.size() ==
+            // coldValues_.size() always holds.
+            if (denseIndex != lastDenseIndex) {
+                coldValues_[denseIndex] = std::move(coldValues_[lastDenseIndex]);
+            }
+            if (!hotStorage_.erase(handle)) {
+                return false;
+            }
+            coldValues_.pop_back();
+            return true;
         }
     }
 
-    [[nodiscard]] std::optional<ExtractedValues> eraseAndExtract(Handle handle) {
+    [[nodiscard]] std::optional<ExtractedValues> eraseAndExtract(Handle handle) noexcept(
+        std::is_nothrow_move_constructible_v<HotValueType> && std::is_nothrow_move_assignable_v<HotValueType> &&
+        std::is_nothrow_move_constructible_v<ColdValueType> && std::is_nothrow_move_assignable_v<ColdValueType>) {
         const std::optional<std::uint32_t> denseIndexOptional = hotStorage_.denseIndexOf(handle);
         if (!denseIndexOptional.has_value()) {
             return std::nullopt;
         }
         const std::uint32_t denseIndex = *denseIndexOptional;
-        const auto lastDenseIndex = static_cast<std::uint32_t>(coldValues_.size() - 1U);
-        std::optional<HotValueType> extractedHot = hotStorage_.eraseAndExtract(handle);
-        if (!extractedHot.has_value()) {
-            return std::nullopt;
-        }
-        ColdValueType extractedCold = std::move(coldValues_[denseIndex]);
-        if (denseIndex != lastDenseIndex) {
-            coldValues_[denseIndex] = std::move(coldValues_[lastDenseIndex]);
-        }
-        coldValues_.pop_back();
-        return ExtractedValues{
-            .hot = std::move(*extractedHot),
-            .cold = std::move(extractedCold),
-        };
+        // Extract both payloads before shrinking either dense vector so a throwing move-constructor or throwing
+        // swap-and-pop assignment never desynchronizes hotStorage_.size() and coldValues_.size().
+        std::optional<ExtractedValues> extracted(std::in_place, std::move(hotStorage_.values()[denseIndex]),
+                                                 std::move(coldValues_[denseIndex]));
+        static_cast<void>(erase(handle));
+        return extracted;
     }
 
     void clear() noexcept {

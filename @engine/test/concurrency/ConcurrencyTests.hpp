@@ -9,6 +9,7 @@ namespace detail {
 [[nodiscard]] bool checkConcurrencyLayoutAndRingBufferStress();
 [[nodiscard]] bool checkConcurrencyContentionBenchmarks();
 [[nodiscard]] bool checkConcurrencyQualityOfServiceAndAutosave();
+[[nodiscard]] bool checkAsyncAutosaveWorkerConcurrencyContracts();
 
 } // namespace detail
 

@@ -1,3 +1,5 @@
+// Cohesive Efficiency-core MPSC delta autosave worker (284 lines): serializes flush-sequence assignment with FIFO
+// enqueue, handles command/flush exceptions without stalling waiters, and wakes blocked callers on shutdown.
 #include "planet-persistence/service/AsyncPlanetDeltaAutosaveWorker.hpp"
 
 #include "concurrency/fn/WorkloadQualityOfServiceRouting.hpp"
@@ -10,9 +12,9 @@ namespace derivean::engine::planetPersistence {
 
 AsyncPlanetDeltaAutosaveWorker::AsyncPlanetDeltaAutosaveWorker(
     int compressionLevel, std::shared_ptr<const ZstdDictionaryCodec> compressionDictionary,
-    std::size_t commandQueueCapacity)
+    std::size_t commandQueueCapacity, FlushExecutor flushExecutor)
     : commandQueue_(commandQueueCapacity), autosaveService_(compressionLevel, std::move(compressionDictionary)),
-      workerThread_([this]() {
+      flushExecutor_(std::move(flushExecutor)), workerThread_([this]() {
           runWorkerLoop();
       }) {
 }
@@ -53,57 +55,90 @@ bool AsyncPlanetDeltaAutosaveWorker::enqueuePlayerSessionUpdate(PlayerSessionSta
     return submitCommand(sessionState);
 }
 
-std::uint64_t AsyncPlanetDeltaAutosaveWorker::requestFlush(std::filesystem::path deltaPath,
-                                                           FileDurabilityMode durabilityMode) noexcept {
+std::uint64_t AsyncPlanetDeltaAutosaveWorker::submitFlushOrCompact(std::filesystem::path deltaPath,
+                                                                   FileDurabilityMode durabilityMode,
+                                                                   bool compactAllRecords) noexcept {
     if (stopRequested_.load(std::memory_order_acquire)) {
         return 0U;
     }
-    const std::uint64_t sequence = nextFlushSequence_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
-    FlushOrCompactCommand command{
-        .deltaPath = std::move(deltaPath),
-        .durabilityMode = durabilityMode,
-        .flushSequence = sequence,
-        .compactAllRecords = false,
-    };
-    return submitCommand(std::move(command)) ? sequence : 0U;
+    try {
+        // Serialize flush sequence assignment with MPSC enqueue so Flush N always enters the FIFO ring strictly
+        // ahead of Flush N+1, while keeping dirty-chunk and session producers 100% lock-free.
+        const std::lock_guard lock(flushSubmitMutex_);
+        if (stopRequested_.load(std::memory_order_acquire)) {
+            return 0U;
+        }
+        const std::uint64_t sequence = nextFlushSequence_.load(std::memory_order_relaxed) + 1U;
+        FlushOrCompactCommand command{
+            .deltaPath = std::move(deltaPath),
+            .durabilityMode = durabilityMode,
+            .flushSequence = sequence,
+            .compactAllRecords = compactAllRecords,
+        };
+        if (!submitCommand(std::move(command))) {
+            return 0U;
+        }
+        nextFlushSequence_.store(sequence, std::memory_order_release);
+        return sequence;
+    } catch (...) {
+        return 0U;
+    }
+}
+
+std::uint64_t AsyncPlanetDeltaAutosaveWorker::requestFlush(std::filesystem::path deltaPath,
+                                                           FileDurabilityMode durabilityMode) noexcept {
+    return submitFlushOrCompact(std::move(deltaPath), durabilityMode, false);
 }
 
 std::uint64_t AsyncPlanetDeltaAutosaveWorker::requestCompact(std::filesystem::path deltaPath,
                                                              FileDurabilityMode durabilityMode) noexcept {
-    if (stopRequested_.load(std::memory_order_acquire)) {
-        return 0U;
+    return submitFlushOrCompact(std::move(deltaPath), durabilityMode, true);
+}
+
+void AsyncPlanetDeltaAutosaveWorker::completeFlushSequence(std::uint64_t flushSequence) noexcept {
+    const std::uint64_t previousCompleted = completedFlushSequence_.load(std::memory_order_relaxed);
+    if (flushSequence > previousCompleted) {
+        completedFlushSequence_.store(flushSequence, std::memory_order_seq_cst);
     }
-    const std::uint64_t sequence = nextFlushSequence_.fetch_add(1U, std::memory_order_acq_rel) + 1U;
-    FlushOrCompactCommand command{
-        .deltaPath = std::move(deltaPath),
-        .durabilityMode = durabilityMode,
-        .flushSequence = sequence,
-        .compactAllRecords = true,
-    };
-    return submitCommand(std::move(command)) ? sequence : 0U;
+    flushWakeEpoch_.fetch_add(1U, std::memory_order_seq_cst);
+    flushWakeEpoch_.notify_all();
 }
 
 void AsyncPlanetDeltaAutosaveWorker::waitForFlushCompletion(std::uint64_t flushSequence) const noexcept {
     if (flushSequence == 0U) {
         return;
     }
-    std::uint64_t completed = completedFlushSequence_.load(std::memory_order_acquire);
-    while (completed < flushSequence && !stopRequested_.load(std::memory_order_acquire)) {
-        completedFlushSequence_.wait(completed, std::memory_order_acquire);
-        completed = completedFlushSequence_.load(std::memory_order_acquire);
+    for (;;) {
+        // Snapshot the monotonic flush wake epoch with seq_cst before inspecting completion or shutdown state so
+        // ARM64 cannot lose a wakeup from completion, exception handling, or shutdown(false).
+        const std::uint64_t wakeEpochSnapshot = flushWakeEpoch_.load(std::memory_order_seq_cst);
+        const bool abortedPendingOnStop =
+            stopRequested_.load(std::memory_order_seq_cst) && !drainPendingOnStop_.load(std::memory_order_seq_cst);
+        if (completedFlushSequence_.load(std::memory_order_seq_cst) >= flushSequence ||
+            workerExited_.load(std::memory_order_seq_cst) || abortedPendingOnStop) {
+            return;
+        }
+        flushWakeEpoch_.wait(wakeEpochSnapshot, std::memory_order_acquire);
     }
 }
 
 void AsyncPlanetDeltaAutosaveWorker::shutdown(bool drainPendingBeforeExit) noexcept {
-    drainPendingOnStop_.store(drainPendingBeforeExit, std::memory_order_release);
+    if (!drainPendingBeforeExit) {
+        drainPendingOnStop_.store(false, std::memory_order_seq_cst);
+    }
     stopRequested_.store(true, std::memory_order_seq_cst);
     wakeSignal_.fetch_add(1U, std::memory_order_seq_cst);
     wakeSignal_.notify_all();
-    completedFlushSequence_.notify_all();
+    if (!drainPendingBeforeExit) {
+        flushWakeEpoch_.fetch_add(1U, std::memory_order_seq_cst);
+        flushWakeEpoch_.notify_all();
+    }
     if (workerThread_.joinable()) {
         workerThread_.join();
     }
-    completedFlushSequence_.notify_all();
+    workerExited_.store(true, std::memory_order_seq_cst);
+    flushWakeEpoch_.fetch_add(1U, std::memory_order_seq_cst);
+    flushWakeEpoch_.notify_all();
 }
 
 AsyncDeltaAutosaveTelemetry AsyncPlanetDeltaAutosaveWorker::telemetry() const noexcept {
@@ -143,33 +178,62 @@ void AsyncPlanetDeltaAutosaveWorker::executeCommand(CommandPayload& payload) {
         return;
     }
     if (const auto* flushCommand = std::get_if<FlushOrCompactCommand>(&payload)) {
-        auto result =
-            flushCommand->compactAllRecords
-                ? autosaveService_.compactDeltaAutosave(flushCommand->deltaPath, flushCommand->durabilityMode)
-                : autosaveService_.flushDirtyDeltaAutosave(flushCommand->deltaPath, flushCommand->durabilityMode);
-        if (result) {
-            {
-                const std::lock_guard lock(reportMutex_);
-                lastCompletedReport_ = std::move(*result);
-                lastErrorMessage_.clear();
+        struct FlushCompletionGuard final {
+            AsyncPlanetDeltaAutosaveWorker* worker = nullptr;
+            std::uint64_t flushSequence = 0U;
+
+            ~FlushCompletionGuard() noexcept {
+                worker->completeFlushSequence(flushSequence);
             }
-            completedFlushCount_.fetch_add(1U, std::memory_order_release);
-        } else {
-            {
-                const std::lock_guard lock(reportMutex_);
-                lastErrorMessage_ = std::move(result.error());
+        };
+
+        const FlushCompletionGuard completionGuard{this, flushCommand->flushSequence};
+        try {
+            auto result = flushExecutor_ ? flushExecutor_(autosaveService_, flushCommand->deltaPath,
+                                                          flushCommand->durabilityMode, flushCommand->compactAllRecords)
+                                         : (flushCommand->compactAllRecords
+                                                ? autosaveService_.compactDeltaAutosave(flushCommand->deltaPath,
+                                                                                        flushCommand->durabilityMode)
+                                                : autosaveService_.flushDirtyDeltaAutosave(
+                                                      flushCommand->deltaPath, flushCommand->durabilityMode));
+            if (result) {
+                {
+                    const std::lock_guard lock(reportMutex_);
+                    lastCompletedReport_ = std::move(*result);
+                    lastErrorMessage_.clear();
+                }
+                completedFlushCount_.fetch_add(1U, std::memory_order_release);
+            } else {
+                {
+                    const std::lock_guard lock(reportMutex_);
+                    lastErrorMessage_ = std::move(result.error());
+                }
+                failedFlushCount_.fetch_add(1U, std::memory_order_release);
             }
+        } catch (const std::exception& error) {
             failedFlushCount_.fetch_add(1U, std::memory_order_release);
-        }
-        const std::uint64_t previousCompleted = completedFlushSequence_.load(std::memory_order_relaxed);
-        if (flushCommand->flushSequence > previousCompleted) {
-            completedFlushSequence_.store(flushCommand->flushSequence, std::memory_order_release);
-            completedFlushSequence_.notify_all();
+            const std::lock_guard lock(reportMutex_);
+            lastErrorMessage_ = error.what();
+        } catch (...) {
+            failedFlushCount_.fetch_add(1U, std::memory_order_release);
+            const std::lock_guard lock(reportMutex_);
+            lastErrorMessage_ = "Unknown exception during delta autosave flush";
         }
     }
 }
 
 void AsyncPlanetDeltaAutosaveWorker::runWorkerLoop() {
+    struct WorkerExitGuard final {
+        AsyncPlanetDeltaAutosaveWorker* worker = nullptr;
+
+        ~WorkerExitGuard() noexcept {
+            worker->workerExited_.store(true, std::memory_order_seq_cst);
+            worker->flushWakeEpoch_.fetch_add(1U, std::memory_order_seq_cst);
+            worker->flushWakeEpoch_.notify_all();
+        }
+    };
+
+    const WorkerExitGuard exitGuard{this};
     concurrency::applyWorkloadQualityOfService(concurrency::WorkloadQualityOfServiceClass::BackgroundDeltaAutosave);
     const auto activeQuality = concurrency::queryCurrentThreadQualityOfService();
     const bool routedToEfficiency =
@@ -194,9 +258,13 @@ void AsyncPlanetDeltaAutosaveWorker::runWorkerLoop() {
                     const std::lock_guard lock(reportMutex_);
                     lastErrorMessage_ = error.what();
                 }
-                failedFlushCount_.fetch_add(1U, std::memory_order_release);
+                if (!std::holds_alternative<FlushOrCompactCommand>(*command)) {
+                    failedFlushCount_.fetch_add(1U, std::memory_order_release);
+                }
             } catch (...) {
-                failedFlushCount_.fetch_add(1U, std::memory_order_release);
+                if (!std::holds_alternative<FlushOrCompactCommand>(*command)) {
+                    failedFlushCount_.fetch_add(1U, std::memory_order_release);
+                }
             }
             processedCommandCount_.fetch_add(1U, std::memory_order_release);
         }

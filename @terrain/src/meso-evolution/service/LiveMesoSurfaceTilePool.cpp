@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy allocation, idle scratch release, hot/cold split 2x2 world-locked slot scheduling,
-// and CPU 64x64 heightfield queries (945 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state,
+// and CPU 64x64 heightfield queries (942 lines; cohesive single owner for LiveMesoSurfaceTilePool slot state,
 // generation tracking, and queries). GPU compute pass recording and async readback harvesting live in
 // LiveMesoSurfaceTilePoolPasses.cpp.
 #include "meso-evolution/service/LiveMesoSurfaceTilePool.hpp"
@@ -13,7 +13,7 @@
 #include "predictive-streaming/fn/ResolveSurfaceExplorerStreamingMotion.hpp"
 #include "resource/fn/TerrainComputePipelineLoading.hpp"
 #include "spatial-layout/fn/MortonCode2D.hpp"
-#include "spatial-layout/fn/TiledLayout2D.hpp"
+#include "spatial-layout/fn/SpatialMdspanViews.hpp"
 #include "surface-relief/schema/SurfaceTerrainCacheRevision.hpp"
 
 #include <algorithm>
@@ -23,6 +23,7 @@
 #include <cstring>
 #include <format>
 #include <limits>
+#include <span>
 
 namespace derivean::terrain::meso_evolution {
 
@@ -403,6 +404,8 @@ void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(LiveMesoCachedTileSl
     const bool hasSubaerialEvolution = (seedGrid.summary.subaerialAreaFraction > 0.02F);
     const float fallbackMinimumDeltaMeters = hasSubaerialEvolution ? -14.0F : 0.0F;
     const float fallbackMaximumDeltaMeters = hasSubaerialEvolution ? 8.0F : 0.0F;
+    const auto envelopeView = spatialLayout::makeMortonTiledMdspan<spatialLayout::tiledGrid2DTileDimension>(
+        std::span<glm::vec4>(coldSlot.cpuElevationEnvelope64x64), destinationDimension, destinationDimension);
     for (std::uint32_t rowIndex = 0U; rowIndex < destinationDimension; ++rowIndex) {
         const double offsetSouth =
             (static_cast<double>(rowIndex) / static_cast<double>(destinationDimension - 1U) - 0.5) * 2.0 *
@@ -410,9 +413,6 @@ void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(LiveMesoCachedTileSl
         const double seedRow =
             std::clamp((offsetSouth + halfSeedSpan) / seedSpacing, 0.0, static_cast<double>(sourceDimension - 1U));
         const auto sourceRowIndex = static_cast<std::uint32_t>(std::lround(seedRow));
-        const std::uint32_t mortonTileRowBits =
-            static_cast<std::uint32_t>(spatialLayout::morton2DDilatedNibbleTable[rowIndex >> 3U]) << 1U;
-        const std::uint32_t intraTileRowOffset = (rowIndex & 7U) << 3U;
         for (std::uint32_t columnIndex = 0U; columnIndex < destinationDimension; ++columnIndex) {
             const double offsetEast =
                 (static_cast<double>(columnIndex) / static_cast<double>(destinationDimension - 1U) - 0.5) * 2.0 *
@@ -423,10 +423,7 @@ void LiveMesoSurfaceTilePool::seedCpuElevationCacheFromGrid(LiveMesoCachedTileSl
             const float centerMeters =
                 seedGrid.biasedElevationMeters[sourceRowIndex * sourceDimension + sourceColumnIndex] -
                 planetaryMesoElevationBiasMeters;
-            const std::uint32_t mortonTiledIndex =
-                ((mortonTileRowBits | spatialLayout::morton2DDilatedNibbleTable[columnIndex >> 3U]) << 6U) |
-                intraTileRowOffset | (columnIndex & 7U);
-            coldSlot.cpuElevationEnvelope64x64[mortonTiledIndex] =
+            envelopeView[rowIndex, columnIndex] =
                 glm::vec4{fallbackMinimumDeltaMeters, 0.0F, fallbackMaximumDeltaMeters, centerMeters};
         }
     }
@@ -745,11 +742,11 @@ bool LiveMesoSurfaceTilePool::sampleCpuEnvelopeChannel(double chartEastMeters, d
         const std::uint32_t southIndexHigh = std::min(southIndexLow + 1U, liveMesoReadbackDimension - 1U);
         const double eastFraction = continuousEast - static_cast<double>(eastIndexLow);
         const double southFraction = continuousSouth - static_cast<double>(southIndexLow);
+        const auto envelopeView = spatialLayout::makeMortonTiledMdspan<spatialLayout::tiledGrid2DTileDimension>(
+            std::span<const glm::vec4>(coldSlot.cpuElevationEnvelope64x64), liveMesoReadbackDimension,
+            liveMesoReadbackDimension);
         const auto sampleAt = [&](std::uint32_t columnIndex, std::uint32_t rowIndex) noexcept -> double {
-            const std::uint32_t mortonTileIndex =
-                spatialLayout::encodeMorton2DNibble(columnIndex >> 3U, rowIndex >> 3U);
-            const std::uint32_t tiledSlot = (mortonTileIndex << 6U) | ((rowIndex & 7U) << 3U) | (columnIndex & 7U);
-            return static_cast<double>(coldSlot.cpuElevationEnvelope64x64[tiledSlot][channelIndex]);
+            return static_cast<double>(envelopeView[rowIndex, columnIndex][channelIndex]);
         };
         const double northBlend = sampleAt(eastIndexLow, southIndexLow) * (1.0 - eastFraction) +
                                   sampleAt(eastIndexHigh, southIndexLow) * eastFraction;
