@@ -10,9 +10,8 @@ namespace derivean::application {
 namespace {
 
 [[nodiscard]] PlanetControl::Result applyFocusedPlanetaryTarget(
-    PlanetViewportState& viewport, PlanetPresentationState& presentation, const engine::planetRun::Status& status,
-    const core::Vector3Double& targetDirection, double latitudeDegrees, double longitudeDegrees, bool flatMapActive,
-    double aspectRatio, bool zoomCloser) {
+    PlanetViewportState& viewport, const engine::planetRun::Status& status, const core::Vector3Double& targetDirection,
+    double latitudeDegrees, double longitudeDegrees, bool flatMapActive, double aspectRatio, bool zoomCloser) {
     if (!status.snapshot || status.snapshot->surfaceGrid() == nullptr) {
         return std::unexpected("No planet available.");
     }
@@ -46,7 +45,6 @@ namespace {
             viewport.view.zoom = std::max(viewport.view.zoom, 1.8);
         }
     }
-    presentation.prepared.reset();
     return {};
 }
 
@@ -54,9 +52,13 @@ namespace {
 
 PlanetControl::Result PlanetControl::focusPointOfInterest(
     const engine::planetPointOfInterest::PlanetPointOfInterest& pointOfInterest, bool zoomCloser) {
-    return applyFocusedPlanetaryTarget(viewport_, presentation_, read(), pointOfInterest.unitDirection,
-                                       pointOfInterest.latitudeDegrees, pointOfInterest.longitudeDegrees,
-                                       isFlatMapActive(), currentViewportAspectRatio(), zoomCloser);
+    auto focused = applyFocusedPlanetaryTarget(viewport_, read(), pointOfInterest.unitDirection,
+                                               pointOfInterest.latitudeDegrees, pointOfInterest.longitudeDegrees,
+                                               isFlatMapActive(), currentViewportAspectRatio(), zoomCloser);
+    if (focused) {
+        invalidatePreparedFrame();
+    }
+    return focused;
 }
 
 PlanetControl::Result PlanetControl::travelToPointOfInterest(

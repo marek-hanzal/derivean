@@ -1,3 +1,4 @@
+#include "planet/fn/BuildSurfacePlayerMarker.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
@@ -61,10 +62,15 @@ bool PlanetControl::pollAsynchronousSurfaceFlowCatchUp() {
     const double radiusMeters = status.snapshot ? status.snapshot->reference.meanSurfaceRadiusMeters : 0.0;
     attachActiveFlowState(surface, *surfaceFlow_.store, *committed, radiusMeters);
     if (status.snapshot) {
-        applySurfaceExplorerGroundReadings(surface, radiusMeters);
+        applySurfaceExplorerGroundReadings(surface, radiusMeters, status.snapshot.get());
     }
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    if (status.snapshot && surfaceSession_.hasSynchronizedSurfaceState &&
+        surfaceSession_.lastSynchronizedRunIdentity == status.snapshot->runIdentity &&
+        surfaceSession_.lastSynchronizedSnapshotRevision == status.snapshot->revision()) {
+        markSurfaceSynchronizedWithSnapshot(*status.snapshot);
+    }
+    invalidatePreparedFrame();
     return true;
 }
 
@@ -85,7 +91,9 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
     }
     const auto& snapshot = *status.snapshot;
     const double radiusMeters = snapshot.reference.meanSurfaceRadiusMeters;
-    synchronizeSurfaceWithSnapshot(snapshot);
+    if (!isSurfaceSynchronizedWithSnapshot(snapshot)) {
+        synchronizeSurfaceWithSnapshot(snapshot);
+    }
     const auto startClock = simulation::time::advanceSimulationClock(
         snapshot.sample->time.elapsedSeconds.toSimulationClock(), surface.localElapsedSeconds);
 
@@ -150,10 +158,12 @@ PlanetControl::Result PlanetControl::stepSurfaceLiveTime(double deltaSeconds) {
                                collisionStepSeconds, surface.relief.get(), ensureInteractiveWorkQueue());
         surfaceSession_.lastSurfaceCollisionMilliseconds =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - collisionStart).count();
+        surface.playerMarker = buildSurfacePlayerMarker(surface.explorer, radiusMeters);
     }
-    applySurfaceExplorerGroundReadings(surface, radiusMeters);
+    applySurfaceExplorerGroundReadings(surface, radiusMeters, &snapshot);
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    markSurfaceSynchronizedWithSnapshot(snapshot);
+    invalidatePreparedFrame();
     return {};
 }
 

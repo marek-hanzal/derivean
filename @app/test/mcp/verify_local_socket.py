@@ -114,6 +114,20 @@ def verify_discovery(binary):
         with connected(endpoint) as client:
             discover(client)
             assert client.call("game_get_state") == state(True)
+        # Half-closed client (shutdown SHUT_WR immediately after sending request) must still receive its reply.
+        with connected(endpoint) as client:
+            half_close_payload = (
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                            "params": {"protocolVersion": "2025-11-25"}}) + "\n"
+                + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                              "params": {"name": "game_get_state", "arguments": {}}}) + "\n"
+            )
+            client.send_raw(half_close_payload)
+            client.connection.shutdown(socket.SHUT_WR)
+            init_reply = client.receive()
+            state_reply = client.receive()
+            assert init_reply["id"] == 1 and "result" in init_reply, init_reply
+            assert state_reply["id"] == 2 and state_reply["result"]["structuredContent"] == state(True), state_reply
         start = {"method": "tools/call", "params": {"name": "game_call",
                  "arguments": {"instance": endpoint.parent.name, "name": "game_start_planet",
                                "arguments": {**START, "seed": MAXIMUM}}}}

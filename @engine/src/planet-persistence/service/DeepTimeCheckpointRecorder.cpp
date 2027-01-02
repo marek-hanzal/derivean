@@ -4,6 +4,8 @@
 #include "planet-persistence/service/PlanetArchiveWriter.hpp"
 
 #include <algorithm>
+#include <memory>
+#include <system_error>
 #include <utility>
 
 namespace derivean::engine::planetPersistence {
@@ -35,6 +37,21 @@ void DeepTimeCheckpointRecorder::resetForFreshRun(std::uint64_t runIdentity,
     capturedCheckpoints_.clear();
 }
 
+void DeepTimeCheckpointRecorder::ensureFreshRunInitialized(std::uint64_t runIdentity,
+                                                           std::uint64_t checkpointIntervalMegayears) {
+    const std::lock_guard lock(mutex_);
+    if (runIdentity_ == runIdentity) {
+        return;
+    }
+    runIdentity_ = runIdentity;
+    checkpointIntervalMegayears_ = checkpointIntervalMegayears;
+    sourceArchivePath_.reset();
+    sourcePlanetIdentityHash_.fill(0U);
+    loadedCheckpointStep_ = 0U;
+    loadedSnapshotRevision_ = 0U;
+    capturedCheckpoints_.clear();
+}
+
 void DeepTimeCheckpointRecorder::resetForLoadedArchive(std::uint64_t runIdentity,
                                                        const std::filesystem::path& sourceArchivePath,
                                                        const PlanetArchiveHeader& archiveHeader,
@@ -52,7 +69,7 @@ void DeepTimeCheckpointRecorder::resetForLoadedArchive(std::uint64_t runIdentity
 void DeepTimeCheckpointRecorder::onSnapshotCommitted(
     std::uint64_t runIdentity, const planetRun::Configuration& configuration,
     const std::shared_ptr<const planetRun::Snapshot>& previousSnapshot,
-    const std::shared_ptr<const planetRun::Snapshot>& committedSnapshot) {
+    const std::shared_ptr<const planetRun::Snapshot>& committedSnapshot, core::WorkQueue* workQueue) {
     if (!committedSnapshot || !committedSnapshot->sample || !committedSnapshot->sample->columns) {
         return;
     }
@@ -92,7 +109,8 @@ void DeepTimeCheckpointRecorder::onSnapshotCommitted(
 
     std::optional<CapturedPlanetCheckpoint> stepZeroCheckpoint;
     if (capturePreviousStepZero) {
-        if (auto captured = captureCompressedPlanetCheckpoint(configuration, *previousSnapshot, compressionLevel);
+        if (auto captured =
+                captureCompressedPlanetCheckpoint(configuration, *previousSnapshot, compressionLevel, workQueue);
             captured) {
             stepZeroCheckpoint = std::move(*captured);
         }
@@ -100,7 +118,8 @@ void DeepTimeCheckpointRecorder::onSnapshotCommitted(
 
     std::optional<CapturedPlanetCheckpoint> currentCheckpoint;
     if (captureCurrent) {
-        if (auto captured = captureCompressedPlanetCheckpoint(configuration, *committedSnapshot, compressionLevel);
+        if (auto captured =
+                captureCompressedPlanetCheckpoint(configuration, *committedSnapshot, compressionLevel, workQueue);
             captured) {
             currentCheckpoint = std::move(*captured);
         }
@@ -123,6 +142,18 @@ void DeepTimeCheckpointRecorder::onSnapshotCommitted(
     }
 }
 
+RecordedRunCheckpointMetadata DeepTimeCheckpointRecorder::snapshotMetadata() const {
+    const std::lock_guard lock(mutex_);
+    return RecordedRunCheckpointMetadata{
+        .runIdentity = runIdentity_,
+        .checkpointIntervalMegayears = checkpointIntervalMegayears_,
+        .sourceArchivePath = sourceArchivePath_,
+        .sourcePlanetIdentityHash = sourcePlanetIdentityHash_,
+        .loadedCheckpointStep = loadedCheckpointStep_,
+        .loadedSnapshotRevision = loadedSnapshotRevision_,
+    };
+}
+
 RecordedRunCheckpoints DeepTimeCheckpointRecorder::snapshotRecordedState() const {
     const std::lock_guard lock(mutex_);
     return RecordedRunCheckpoints{
@@ -138,7 +169,7 @@ RecordedRunCheckpoints DeepTimeCheckpointRecorder::snapshotRecordedState() const
 
 std::expected<PlanetArchiveSummary, std::string> DeepTimeCheckpointRecorder::writeArchiveWithCurrentSnapshot(
     const std::filesystem::path& destinationArchivePath, const planetRun::Configuration& configuration,
-    const planetRun::Snapshot& currentSnapshot) const {
+    const planetRun::Snapshot& currentSnapshot, core::WorkQueue* workQueue) const {
     if (!currentSnapshot.sample || !currentSnapshot.sample->columns) {
         return std::unexpected("Cannot save planet archive without committed snapshot");
     }
@@ -147,16 +178,19 @@ std::expected<PlanetArchiveSummary, std::string> DeepTimeCheckpointRecorder::wri
     const int compressionLevel = compressionLevel_;
 
     std::vector<CapturedPlanetCheckpoint> orderedCheckpoints;
-    if (recorded.sourceArchivePath.has_value() && std::filesystem::exists(*recorded.sourceArchivePath)) {
+    std::error_code sourceExistsError;
+    if (recorded.sourceArchivePath.has_value() &&
+        std::filesystem::exists(*recorded.sourceArchivePath, sourceExistsError) && !sourceExistsError) {
         if (auto sourceSummary = inspectPlanetArchive(*recorded.sourceArchivePath);
             sourceSummary && sourceSummary->header.planetIdentityHash == recorded.sourcePlanetIdentityHash) {
             for (const auto& entry : sourceSummary->checkpoints) {
                 if (entry.step <= recorded.loadedCheckpointStep) {
-                    auto rawBytes = readRawCompressedCheckpointPayload(*recorded.sourceArchivePath, entry);
+                    auto rawBytes = readRawCompressedCheckpointPayload(*recorded.sourceArchivePath, entry, workQueue);
                     if (!rawBytes) {
                         return std::unexpected(std::move(rawBytes.error()));
                     }
-                    orderedCheckpoints.push_back(CapturedPlanetCheckpoint{entry, std::move(*rawBytes)});
+                    orderedCheckpoints.push_back(CapturedPlanetCheckpoint{
+                        entry, std::make_shared<const std::vector<std::uint8_t>>(std::move(*rawBytes))});
                 }
             }
         }
@@ -171,7 +205,8 @@ std::expected<PlanetArchiveSummary, std::string> DeepTimeCheckpointRecorder::wri
     const std::uint64_t currentStep = currentSnapshot.sample->time.step;
     const std::uint64_t currentRevision = currentSnapshot.revision();
     if (!hasMatchingStepAndRevision(orderedCheckpoints, currentStep, currentRevision)) {
-        auto currentCaptured = captureCompressedPlanetCheckpoint(configuration, currentSnapshot, compressionLevel);
+        auto currentCaptured =
+            captureCompressedPlanetCheckpoint(configuration, currentSnapshot, compressionLevel, workQueue);
         if (!currentCaptured) {
             return std::unexpected(std::move(currentCaptured.error()));
         }

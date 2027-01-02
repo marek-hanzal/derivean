@@ -1,8 +1,9 @@
-// Cohesive RmlUi desktop HUD service header (282 lines): owns RmlUi context/document lifecycle, input routing,
+// Cohesive RmlUi desktop HUD service header (289 lines): owns RmlUi context/document lifecycle, input routing,
 // panel visibility, map overlays, notices, and the F3 performance diagnostics overlay.
 #pragma once
 
 #include "interface-backend/schema/InterfaceResourceFunctions.hpp"
+#include "interface-backend/schema/SurfaceInspectorOverlayCacheState.hpp"
 #include "interface-backend/service/EmbeddedInterfaceFileBackend.hpp"
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
 #include "interface-backend/service/InterfaceSystemBackend.hpp"
@@ -117,6 +118,11 @@ class DiagnosticHud final : public Rml::EventListener {
 
     [[nodiscard]] bool archiveBrowserVisible() const noexcept {
         return archiveBrowser_.visible;
+    }
+
+    [[nodiscard]] bool hasBlockingModalOpen() const noexcept {
+        return panelVisibility_.setupVisible || panelVisibility_.helpVisible || panelVisibility_.homeMenuVisible ||
+               archiveBrowser_.visible;
     }
 
     [[nodiscard]] bool helpVisible(std::optional<std::uint64_t> runIdentity = {}) const noexcept {
@@ -263,6 +269,7 @@ class DiagnosticHud final : public Rml::EventListener {
     HudNoticeBannerState noticeBanner_{};
     DeepTimeProgressEstimateState deepTimeProgressEstimate_{};
     PerformanceOverlayState performanceOverlay_{};
+    render::interfaceBackend::SurfaceInspectorOverlayCacheState surfaceInspectorOverlayCache_{};
 
     SDL_Window* window_ = nullptr;
     PlanetControl* planet_ = nullptr;

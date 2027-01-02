@@ -11,12 +11,69 @@ bool LocalJsonRpcTransport::open() {
 }
 
 void LocalJsonRpcTransport::queueReplyLine(std::string replyLine) {
-    pendingReply_ = std::move(replyLine);
-    if (!pendingReply_.empty() && pendingReply_.back() != '\n') {
+    if (outboundFailed_) {
+        return;
+    }
+    if (sentBytes_ > 0U) {
+        pendingReply_.erase(0U, sentBytes_);
+        sentBytes_ = 0U;
+    }
+    const bool needsNewline = !replyLine.empty() && replyLine.back() != '\n';
+    const std::size_t additionalBytes = replyLine.size() + (needsNewline ? 1U : 0U);
+    if (additionalBytes > maximumOutgoingBytes || pendingReply_.size() > maximumOutgoingBytes - additionalBytes) {
+        outboundFailed_ = true;
+        pendingReply_.clear();
+        sentBytes_ = 0U;
+        stalledSince_.reset();
+        return;
+    }
+    if (pendingReply_.empty()) {
+        pendingReply_ = std::move(replyLine);
+    } else {
+        pendingReply_.append(replyLine);
+    }
+    if (needsNewline) {
         pendingReply_.push_back('\n');
     }
-    sentBytes_ = 0U;
-    stalledSince_.reset();
+    static_cast<void>(flushPendingOutbound());
+}
+
+bool LocalJsonRpcTransport::flushPendingOutbound() noexcept {
+    if (outboundFailed_) {
+        return false;
+    }
+    while (sentBytes_ < pendingReply_.size()) {
+        const std::string_view remainingBytes(pendingReply_.data() + sentBytes_, pendingReply_.size() - sentBytes_);
+        const int writtenBytes = socket_.send(remainingBytes);
+        if (writtenBytes < 0) {
+            outboundFailed_ = true;
+            pendingReply_.clear();
+            sentBytes_ = 0U;
+            stalledSince_.reset();
+            return false;
+        }
+        if (writtenBytes == 0) {
+            const auto nowClock = std::chrono::steady_clock::now();
+            if (!stalledSince_) {
+                stalledSince_ = nowClock;
+            }
+            if (nowClock - *stalledSince_ >= std::chrono::seconds(10)) {
+                outboundFailed_ = true;
+                pendingReply_.clear();
+                sentBytes_ = 0U;
+                stalledSince_.reset();
+                return false;
+            }
+            return true;
+        }
+        stalledSince_.reset();
+        sentBytes_ += static_cast<std::size_t>(writtenBytes);
+    }
+    if (!pendingReply_.empty()) {
+        pendingReply_.clear();
+        sentBytes_ = 0U;
+    }
+    return true;
 }
 
 void LocalJsonRpcTransport::acceptIfDisconnected() noexcept {
@@ -32,36 +89,31 @@ void LocalJsonRpcTransport::disconnectAndReset() noexcept {
     pendingReply_.clear();
     stalledSince_.reset();
     discardingOversizedLine_ = false;
+    readClosed_ = false;
+    outboundFailed_ = false;
 }
 
 LinePollStatus LocalJsonRpcTransport::pollLine(std::string& lineOut, bool& oversizedOut) {
     lineOut.clear();
     oversizedOut = false;
 
+    if (outboundFailed_) {
+        return LinePollStatus::Disconnected;
+    }
     if (!pendingReply_.empty()) {
-        const int writtenBytes = socket_.send(std::string_view(pendingReply_).substr(sentBytes_));
-        if (writtenBytes < 0) {
+        if (!flushPendingOutbound()) {
             return LinePollStatus::Disconnected;
         }
-        if (writtenBytes == 0) {
-            const auto nowClock = std::chrono::steady_clock::now();
-            if (!stalledSince_) {
-                stalledSince_ = nowClock;
-            }
-            return (nowClock - *stalledSince_ < std::chrono::seconds(10)) ? LinePollStatus::Idle
-                                                                          : LinePollStatus::Disconnected;
-        }
-        stalledSince_.reset();
-        sentBytes_ += static_cast<std::size_t>(writtenBytes);
-        if (sentBytes_ < pendingReply_.size()) {
+        if (!pendingReply_.empty()) {
             return LinePollStatus::Idle;
         }
-        sentBytes_ = 0U;
-        pendingReply_.clear();
     }
 
     auto newlinePosition = inputBuffer_.find('\n');
     if (newlinePosition == std::string::npos) {
+        if (readClosed_) {
+            return LinePollStatus::Disconnected;
+        }
         std::array<char, 4096> receiveChunk{};
         const int receivedBytes = socket_.receive(receiveChunk);
         if (receivedBytes == 0) {
@@ -69,7 +121,11 @@ LinePollStatus LocalJsonRpcTransport::pollLine(std::string& lineOut, bool& overs
             socket_.acceptConnection();
             return LinePollStatus::Idle;
         }
-        if (receivedBytes < 0) {
+        if (receivedBytes == -1) {
+            readClosed_ = true;
+            return pendingReply_.empty() ? LinePollStatus::Disconnected : LinePollStatus::Idle;
+        }
+        if (receivedBytes < -1) {
             return LinePollStatus::Disconnected;
         }
         inputBuffer_.append(receiveChunk.data(), static_cast<std::size_t>(receivedBytes));

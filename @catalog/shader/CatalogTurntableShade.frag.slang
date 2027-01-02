@@ -44,12 +44,12 @@ float3 evaluateStudioBackdropRadiance(float3 rayDirectionUnit) {
     const float3 floorBackdropColor = float3(0.055, 0.062, 0.072);
 
     float3 skyRadiance = verticalSine >= 0.0
-        ? lerp(horizonColor, zenithColor, pow(saturate(verticalSine), 0.58))
-        : lerp(horizonColor * 0.65, floorBackdropColor, pow(saturate(-verticalSine), 0.45));
+        ? lerp(horizonColor, zenithColor, pow(max(saturate(verticalSine), 1.0e-5), 0.58))
+        : lerp(horizonColor * 0.65, floorBackdropColor, pow(max(saturate(-verticalSine), 1.0e-5), 0.45));
 
     const float sunCosine = saturate(dot(rayDirectionUnit, frameUniforms.sunDirectionAndElevationSine.xyz));
-    const float broadHalo = pow(sunCosine, 8.0) * 0.16;
-    const float tightSolarGlow = pow(sunCosine, 180.0) * 0.65;
+    const float broadHalo = pow(max(sunCosine, 1.0e-5), 8.0) * 0.16;
+    const float tightSolarGlow = pow(max(sunCosine, 1.0e-5), 180.0) * 0.65;
     skyRadiance += frameUniforms.sunIrradianceOverPiAndWetness.xyz * (broadHalo + tightSolarGlow) *
                    smoothstep(-0.08, 0.10, verticalSine);
     return max(skyRadiance, float3(0.0, 0.0, 0.0));

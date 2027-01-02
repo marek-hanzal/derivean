@@ -63,7 +63,7 @@ nlohmann::json buildSandboxToolDefinitions() {
                      {"vertical", axisNumber},
                      {"accelerated", {{"type", "boolean"}}},
                      {"jump", {{"type", "boolean"}}},
-                     {"durationSeconds", {{"type", "number"}, {"minimum", 0}}},
+                     {"durationSeconds", {{"type", "number"}, {"minimum", 0}, {"maximum", 60}}},
                      {"flying", {{"type", "boolean"}}},
                      {"altitudeMeters", {{"type", "number"}, {"minimum", 0}}},
                      {"cruiseMetersPerSecond",

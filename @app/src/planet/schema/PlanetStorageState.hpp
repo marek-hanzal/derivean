@@ -17,6 +17,7 @@ struct PlanetStorageState {
     std::optional<std::filesystem::path> storageDirectoryOverride{};
     std::optional<PlanetStorageOutcome> lastStorageOutcome{};
     std::vector<engine::planetPersistence::SurfaceEditDeltaRecord> liveSurfaceEditDeltas{};
+    std::uint64_t storageGeneration = 0U;
 };
 
 } // namespace derivean::application

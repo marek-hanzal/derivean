@@ -25,6 +25,13 @@ class CatalogApplication {
   public:
     explicit CatalogApplication(std::chrono::steady_clock::time_point processStartClock);
 
+    ~CatalogApplication() noexcept {
+        shutdownSubsystems();
+    }
+
+    CatalogApplication(const CatalogApplication&) = delete;
+    CatalogApplication& operator=(const CatalogApplication&) = delete;
+
     [[nodiscard]] int runInteractive(const CatalogRuntimeOptions& options);
     [[nodiscard]] int runHeadlessCapture(const CatalogRuntimeOptions& options);
 
@@ -48,7 +55,7 @@ class CatalogApplication {
     void updateToastExpiry();
     [[nodiscard]] bool recordTurntableAndOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
                                                  std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
-                                                 bool hideUserInterface);
+                                                 bool hideUserInterface, bool acquiredSwapchainTexture);
     [[nodiscard]] bool renderToOffscreenFrame(render::device::OffscreenColorTarget& colorTarget,
                                               std::uint32_t widthPixels, std::uint32_t heightPixels,
                                               bool hideUserInterface);

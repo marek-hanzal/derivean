@@ -121,12 +121,12 @@ std::expected<PlanetArchiveCheckpointEntry, std::string> PlanetArchiveWriter::ap
     if (checkpoints_.size() >= maximumArchiveCheckpointCount) {
         return std::unexpected("Planet archive checkpoint count exceeds supported limit");
     }
-    if (capturedCheckpoint.compressedPayload.empty()) {
+    if (!capturedCheckpoint.compressedPayload || capturedCheckpoint.compressedPayload->empty()) {
         return std::unexpected("Cannot append empty compressed checkpoint payload");
     }
 
-    const std::size_t payloadSize = capturedCheckpoint.compressedPayload.size();
-    if (std::fwrite(capturedCheckpoint.compressedPayload.data(), 1U, payloadSize, fileHandle_) != payloadSize) {
+    const std::size_t payloadSize = capturedCheckpoint.compressedPayload->size();
+    if (std::fwrite(capturedCheckpoint.compressedPayload->data(), 1U, payloadSize, fileHandle_) != payloadSize) {
         return std::unexpected("Failed to write compressed checkpoint bytes to planet archive");
     }
 

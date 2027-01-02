@@ -7,6 +7,7 @@
 namespace derivean::application {
 
 PlanetControl::PlanetControl() {
+    static_cast<void>(::derivean::application::ensureInteractiveWorkQueue(surfaceFlow_.workQueue));
     auto recorder = storage_.checkpointRecorder;
     run_.setSnapshotCommittedObserver(
         [recorder = std::move(recorder)](std::uint64_t runIdentity,
@@ -58,7 +59,7 @@ PlanetControl::Result PlanetControl::start(engine::planetRun::Configuration conf
     auto started = run_.start(configuration);
     if (started) {
         const std::uint64_t newRunIdentity = read().runIdentity;
-        storage_.checkpointRecorder->resetForFreshRun(newRunIdentity);
+        storage_.checkpointRecorder->ensureFreshRunInitialized(newRunIdentity);
         storage_.liveSurfaceEditDeltas.clear();
         resetView(newRunIdentity);
     }
@@ -124,6 +125,9 @@ void PlanetControl::resetView(std::uint64_t runIdentity) {
     presentation_.cachedSelectionUsedFullRelief = false;
     presentation_.cachedSelectionHadLiveFlow = false;
     presentation_.cachedSelectionLiveReliefRevision = 0U;
+    presentation_.hasCachedMeanSurfaceTemperature = false;
+    presentation_.hasCachedAtmosphereState = false;
+    presentation_.hasCachedEarthshineState = false;
     presentation_.planetVisible = false;
 }
 

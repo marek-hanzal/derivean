@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <format>
+#include <memory>
 #include <system_error>
 
 namespace derivean::engine::planetPersistence {
@@ -92,7 +93,7 @@ std::expected<CapturedPlanetCheckpoint, std::string> captureCompressedPlanetChec
         .checksum = computeArchiveChecksum(*compressedPayload, workQueue),
         .entryFlags = entryFlags,
     };
-    captured.compressedPayload = std::move(*compressedPayload);
+    captured.compressedPayload = std::make_shared<const std::vector<std::uint8_t>>(std::move(*compressedPayload));
     return captured;
 }
 
@@ -130,10 +131,12 @@ std::expected<PlanetArchiveSummary, std::string> inspectPlanetArchive(const std:
         return std::unexpected("Planet archive header and footer index metadata disagree");
     }
 
+    const std::uint64_t expectedFooterOffsetBytes = fileSizeBytes - planetArchiveFooterByteSize;
     const std::uint64_t indexByteSize =
         static_cast<std::uint64_t>(header->checkpointCount) * planetArchiveCheckpointIndexEntryByteSize;
     if (header->checkpointIndexOffsetBytes < planetArchiveHeaderByteSize ||
-        header->checkpointIndexOffsetBytes + indexByteSize != fileSizeBytes - planetArchiveFooterByteSize) {
+        header->checkpointIndexOffsetBytes > expectedFooterOffsetBytes ||
+        expectedFooterOffsetBytes - header->checkpointIndexOffsetBytes != indexByteSize) {
         return std::unexpected("Planet archive checkpoint index offset does not align with archive footer");
     }
 

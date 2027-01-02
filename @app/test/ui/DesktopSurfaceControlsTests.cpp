@@ -1,6 +1,6 @@
-// Cohesive 3D surface controls and in-game map test (516 lines): Deep Time 3D landing lock + Sandbox unlock,
+// Cohesive 3D surface controls and in-game map test (566 lines): Deep Time 3D landing lock + Sandbox unlock,
 // double-click & button landing, compact HUD altitude and planet-center radial distance telemetry, flight/look
-// controls, Day-Time jump controls, 2:1 map teleport, and Home/Help overlays.
+// controls, Day-Time jump controls, 2:1 map teleport, Archive Browser modal guards, and Home/Help overlays.
 #include "camera/fn/OrbitalGlobeConstants.hpp"
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "sample-time/fn/SampleTimeOperations.hpp"
@@ -8,8 +8,10 @@
 #include "ui/DesktopUiTestHelpers.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <format>
 #include <numbers>
 #include <string>
@@ -22,7 +24,18 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return false;
     }
     DesktopScene scene;
+    const auto isolatedArchiveDirectory =
+        std::filesystem::temp_directory_path() /
+        std::format("derivean_surface_controls_storage_{}",
+                    static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(isolatedArchiveDirectory);
+    scene.planet.setStorageDirectoryOverride(isolatedArchiveDirectory);
     desktop.bindPlanet(scene.planet);
+
+    auto cleanupStorage = [&]() {
+        std::error_code removeError;
+        std::filesystem::remove_all(isolatedArchiveDirectory, removeError);
+    };
 
     engine::planetRun::Configuration configuration{};
     configuration.seed = 42U;
@@ -32,12 +45,14 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     if (!scene.planet.start(configuration) || !waitPlanetReady(scene.planet) ||
         !drawTestFrame(graphics, desktop, scene)) {
         scene.releaseRenderResources();
+        cleanupStorage();
         return false;
     }
 
     auto fail = [&](const char* message) {
         std::fprintf(stderr, "[surface-ui-test] %s\n", message);
         scene.releaseRenderResources();
+        cleanupStorage();
         return false;
     };
 
@@ -367,7 +382,7 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return fail("Flying HUD status bar missing updated altitude or planet-center radial distance.");
     }
 
-    // 6. Ctrl descends; Q/E/C are removed; wheel does not change speed; [/] change speed; right-drag removed.
+    // 6. Ctrl descends; Q/E/C are removed; wheel and [/] adjust cruise speed; right-drag removed.
     sendKeyDown(desktop, SDLK_LCTRL, SDL_KMOD_LCTRL, SDL_SCANCODE_LCTRL);
     const double controlKeyVertical = desktop.consumeSurfaceMotion().vertical;
     sendKeyUp(desktop, SDLK_LCTRL, SDL_SCANCODE_LCTRL);
@@ -379,14 +394,14 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
     sendKeyUp(desktop, SDLK_Q, SDL_SCANCODE_Q);
     sendKeyUp(desktop, SDLK_C, SDL_SCANCODE_C);
     const double speedBefore = scene.planet.surfaceState().cruiseMetersPerSecond;
-    sendMouseWheel(desktop, 320.0f, 180.0f, 4.0f);
+    sendMouseWheel(desktop, 320.0f, 180.0f, 2.0f);
     const double speedAfterWheel = scene.planet.surfaceState().cruiseMetersPerSecond;
     sendKeyDown(desktop, SDLK_RIGHTBRACKET, SDL_KMOD_NONE, SDL_SCANCODE_RIGHTBRACKET);
     sendKeyUp(desktop, SDLK_RIGHTBRACKET, SDL_SCANCODE_RIGHTBRACKET);
     const double speedAfterBracket = scene.planet.surfaceState().cruiseMetersPerSecond;
-    if (controlKeyVertical >= -0.5 || removedVertical != 0.0 || speedAfterWheel != speedBefore ||
-        speedAfterBracket <= speedBefore) {
-        return fail("Ctrl descend, removed Q/E/C/wheel, or [/] flight cruise speed check failed.");
+    if (controlKeyVertical >= -0.5 || removedVertical != 0.0 || speedAfterWheel <= speedBefore ||
+        speedAfterBracket <= speedAfterWheel) {
+        return fail("Ctrl descend, removed Q/E/C, wheel cruise speed, or [/] flight cruise speed check failed.");
     }
 
     // 7. Pointer-locked mouse look turns camera; right-drag look is removed; Double-Space turns flight OFF.
@@ -509,7 +524,42 @@ bool verifySurfaceControlsAndMapInteractions(render::device::GraphicsDevice& gra
         return fail("Second Esc failed to close Home Menu and resume 1st-person cleanly.");
     }
 
+    // 10. Archive Browser modal in 3D surface mode blocks WASD, Tab, I, and surface pointer-look cleanly.
+    if (!scene.planet.savePlanet().has_value() || !drawTestFrame(graphics, desktop, scene)) {
+        return fail("Failed to save archive before Archive Browser modal guard test.");
+    }
+    sendKeyDown(desktop, SDLK_ESCAPE, SDL_KMOD_NONE, SDL_SCANCODE_ESCAPE);
+    const auto loadMenuBounds = readElementBoundsLogical(desktop, "menuLoadPlanet");
+    sendMouseMotion(desktop, loadMenuBounds.left + loadMenuBounds.width * 0.5f,
+                    loadMenuBounds.top + loadMenuBounds.height * 0.5f);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT,
+                    loadMenuBounds.left + loadMenuBounds.width * 0.5f,
+                    loadMenuBounds.top + loadMenuBounds.height * 0.5f);
+    sendMouseButton(desktop, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT,
+                    loadMenuBounds.left + loadMenuBounds.width * 0.5f,
+                    loadMenuBounds.top + loadMenuBounds.height * 0.5f);
+    if (!desktop.archiveBrowserVisible() || !desktop.hasBlockingModalOpen()) {
+        return fail("Clicking #menuLoadPlanet failed to open Archive Browser modal.");
+    }
+    const double yawBeforeModal = scene.planet.surfaceState().explorer.yawRadians;
+    sendKeyDown(desktop, SDLK_W, SDL_KMOD_NONE, SDL_SCANCODE_W);
+    const auto blockedMotion = desktop.consumeSurfaceMotion();
+    sendKeyUp(desktop, SDLK_W, SDL_SCANCODE_W);
+    sendKeyDown(desktop, SDLK_TAB, SDL_KMOD_NONE, SDL_SCANCODE_TAB);
+    sendKeyDown(desktop, SDLK_I, SDL_KMOD_NONE, SDL_SCANCODE_I);
+    sendMouseMotion(desktop, 320.0f, 180.0f, 40.0f, -15.0f);
+    if (blockedMotion.forward != 0.0 || scene.planet.surfaceMapOverlayOpen() ||
+        scene.planet.surfaceInspectorVisible() ||
+        std::abs(scene.planet.surfaceState().explorer.yawRadians - yawBeforeModal) > 1.0e-6) {
+        return fail("Archive Browser modal failed to block 3D WASD, Tab, I, or mouse look.");
+    }
+    sendKeyDown(desktop, SDLK_ESCAPE, SDL_KMOD_NONE, SDL_SCANCODE_ESCAPE);
+    if (desktop.archiveBrowserVisible() || desktop.hasBlockingModalOpen()) {
+        return fail("Esc did not close Archive Browser modal cleanly.");
+    }
+
     scene.releaseRenderResources();
+    cleanupStorage();
     return true;
 }
 

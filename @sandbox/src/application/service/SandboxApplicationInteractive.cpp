@@ -10,9 +10,12 @@
 namespace derivean::sandbox {
 
 int SandboxApplication::runInteractive(const SandboxRuntimeOptions& options) {
-    if (options.enableMcp && !mcpServer_.open()) {
-        std::fprintf(stderr, "[sandbox] Could not open local MCP socket.\n");
-        return 1;
+    if (options.enableMcp) {
+        installTerminationSignalHandlers();
+        if (!mcpServer_.open()) {
+            std::fprintf(stderr, "[sandbox] Could not open local MCP socket.\n");
+            return 1;
+        }
     }
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
@@ -47,7 +50,8 @@ int SandboxApplication::runInteractive(const SandboxRuntimeOptions& options) {
     auto lastStepClock = std::chrono::steady_clock::now();
     auto lastTelemetryClock = lastStepClock;
 
-    while (running) {
+    constexpr SDL_WindowFlags concealedWindowFlags = SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN;
+    while (running && !isTerminationSignalRequested()) {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
             handleInteractiveEvent(event, window.get(), options.hideUserInterface, running);
@@ -56,8 +60,13 @@ int SandboxApplication::runInteractive(const SandboxRuntimeOptions& options) {
             mcpServer_.poll(mcpTools);
         }
         updateToastExpiry();
-        if (!running) {
+        if (!running || isTerminationSignalRequested()) {
             break;
+        }
+        if ((SDL_GetWindowFlags(window.get()) & concealedWindowFlags) != 0U) {
+            SDL_WaitEventTimeout(nullptr, 16);
+            lastStepClock = std::chrono::steady_clock::now();
+            continue;
         }
 
         const auto nowClock = std::chrono::steady_clock::now();

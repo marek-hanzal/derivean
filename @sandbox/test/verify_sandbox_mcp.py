@@ -103,6 +103,8 @@ def verify_sandbox(executable_path, refinements):
 
         tool_definitions = {tool["name"]: tool for tool in client.request("tools/list")["tools"]}
         assert set(tool_definitions) == EXPECTED_TOOLS, tool_definitions
+        duration_schema = tool_definitions["sandbox_move_surface"]["inputSchema"]["properties"]["durationSeconds"]
+        assert (duration_schema["minimum"], duration_schema["maximum"]) == (0, 60), duration_schema
 
         # 1. Boots directly into 3D sandbox surface with no Home/orbital step required.
         initial_state = client.call_tool("sandbox_get_state")
@@ -159,6 +161,14 @@ def verify_sandbox(executable_path, refinements):
             {"forward": 1.0, "durationSeconds": 0.25, "flashlightMode": "pocket"},
         )
         assert moved["surface"]["flashlightMode"] == "pocket", moved
+        client.call_tool("sandbox_move_surface", {"forward": 1.0, "durationSeconds": 60.1}, expect_error=True)
+        client.call_tool("sandbox_move_surface", {"forward": 1.0, "durationSeconds": -1.0}, expect_error=True)
+
+        # Verify setAltitudeMeters takes effect while already flying (#852).
+        high_flight = client.call_tool("sandbox_move_surface", {"flying": True, "altitudeMeters": 25.0})
+        assert high_flight["surface"]["flying"] is True, high_flight
+        higher_flight = client.call_tool("sandbox_move_surface", {"altitudeMeters": 45.0})
+        assert abs(higher_flight["surface"]["altitudeMeters"] - 45.0) < 0.5, higher_flight
 
         second_shot = client.call_tool("sandbox_screenshot", {"hideUserInterface": True})
         second_png = Path(second_shot["path"]).read_bytes()

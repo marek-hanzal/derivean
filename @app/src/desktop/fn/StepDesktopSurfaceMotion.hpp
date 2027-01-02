@@ -22,8 +22,8 @@ namespace derivean::application {
 // Advances 3D surface camera movement and live local time when the player is actively exploring on the ground.
 [[nodiscard]] inline bool stepDesktopSurfaceMotion(DesktopScene& scene, ui::DiagnosticHud& desktop,
                                                    double elapsedSeconds) {
-    if (!scene.planet.surfaceActive() || scene.planet.surfaceMapOverlayOpen() || desktop.setupVisible() ||
-        desktop.helpVisible() || desktop.homeMenuVisible() || elapsedSeconds <= 0.0) {
+    if (!scene.planet.surfaceActive() || scene.planet.surfaceMapOverlayOpen() || desktop.hasBlockingModalOpen() ||
+        elapsedSeconds <= 0.0) {
         return false;
     }
     bool activeMotion = false;

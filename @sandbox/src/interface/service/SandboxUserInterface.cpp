@@ -21,12 +21,14 @@ SandboxUserInterface::~SandboxUserInterface() {
 bool SandboxUserInterface::initialize(const render::device::GraphicsDevice& graphicsDevice,
                                       std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
                                       float displayDensityScale, SandboxInterfaceCallbacks callbacks) {
+    surfaceInspectorOverlayCache_ = {};
     callbacks_ = std::move(callbacks);
     return host_.initialize(graphicsDevice, &fileBackend_, "derivean-sandbox", "sandbox.rml", viewportWidthPixels,
                             viewportHeightPixels, displayDensityScale, this, false);
 }
 
 void SandboxUserInterface::shutdown() noexcept {
+    surfaceInspectorOverlayCache_ = {};
     host_.shutdown();
 }
 
@@ -171,8 +173,8 @@ bool SandboxUserInterface::isPointInsideSurfaceInspector(float logicalCoordinate
 }
 
 void SandboxUserInterface::updateSurfaceInspector(const engine::surfaceInspection::SurfacePointInspectionReport* report,
-                                                  bool visible, const SandboxWorldController& world,
-                                                  bool hideUserInterface) {
+                                                  bool visible, std::uint64_t reportRevision,
+                                                  const SandboxWorldController& world, bool hideUserInterface) {
     Rml::ElementDocument* document = host_.document();
     if (document == nullptr || !world.isInitialized()) {
         return;
@@ -185,8 +187,9 @@ void SandboxUserInterface::updateSurfaceInspector(const engine::surfaceInspectio
     const double aspectRatio =
         stageViewport.h > 0 ? (static_cast<double>(stageViewport.w) / static_cast<double>(stageViewport.h)) : 1.6;
     render::interfaceBackend::updateSurfaceInspectorOverlayDocument(
-        *document, report, visible && !hideUserInterface, world.explorer(), world.planetRadiusMeters(),
-        world.relief().get(), stageWidthLogical, stageHeightLogical, aspectRatio);
+        *document, report, visible && !hideUserInterface, reportRevision, surfaceInspectorOverlayCache_,
+        world.explorer(), world.planetRadiusMeters(), world.relief().get(), stageWidthLogical, stageHeightLogical,
+        aspectRatio);
 }
 
 void SandboxUserInterface::ProcessEvent(Rml::Event& event) {

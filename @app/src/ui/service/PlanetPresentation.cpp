@@ -1,4 +1,4 @@
-// Cohesive desktop planet-presentation sync unit (266 lines): updates 3D surface status bar, timeline, landing
+// Cohesive desktop planet-presentation sync unit (281 lines): updates 3D surface status bar, timeline, landing
 // controls, inspector, and visibility/overlay synchronization from immutable PlanetFrame snapshots.
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
@@ -70,16 +70,24 @@ void DiagnosticHud::updateSurfaceStatus(const PlanetFrame& frame) {
         simulation::sphere::computeGeographicCoordinatesDegrees({direction.x, direction.y, direction.z});
 
     std::string materialSummary = "Vacuum";
-    if (frame.selection && frame.selection->occupied) {
+    if (frame.surface.relief != nullptr &&
+        (frame.surface.surfaceSkinTemperatureKelvin > 0.0 || (frame.selection && frame.selection->occupied))) {
         const double displayedSkinTemperatureKelvin = frame.surface.surfaceSkinTemperatureKelvin > 0.0
                                                           ? frame.surface.surfaceSkinTemperatureKelvin
                                                           : frame.selection->temperatureKelvin;
-        const double displayedSurfaceLiquidFraction = frame.surface.relief != nullptr
-                                                          ? frame.surface.surfaceLiquidMassFraction
-                                                          : frame.selection->liquidMassFraction;
+        const double displayedIronMassFraction = frame.surface.hasSurfaceIronMassFraction
+                                                     ? frame.surface.surfaceIronMassFraction
+                                                     : (frame.selection ? frame.selection->ironMassFraction : 0.0);
         materialSummary =
             std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", displayedSkinTemperatureKelvin,
-                        frame.selection->ironMassFraction * 100.0, displayedSurfaceLiquidFraction * 100.0);
+                        displayedIronMassFraction * 100.0, frame.surface.surfaceLiquidMassFraction * 100.0);
+    } else if (frame.selection && frame.selection->occupied) {
+        const double displayedSkinTemperatureKelvin = frame.surface.surfaceSkinTemperatureKelvin > 0.0
+                                                          ? frame.surface.surfaceSkinTemperatureKelvin
+                                                          : frame.selection->temperatureKelvin;
+        materialSummary =
+            std::format("{:.0f} K · {:.0f}% Fe · {:.0f}% melt", displayedSkinTemperatureKelvin,
+                        frame.selection->ironMassFraction * 100.0, frame.selection->liquidMassFraction * 100.0);
     }
     if (frame.surface.surfaceWaterDepthMeters >= 0.05) {
         materialSummary += std::format(" · {} water", formatDistance(frame.surface.surfaceWaterDepthMeters));
@@ -203,7 +211,11 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         updateLayout();
     }
     if (visibility.interactive) {
-        updateStorageButtons(runChanged);
+        if (runChanged || surfaceChanged || visibility.homeMenuVisible || visibility.setupVisible ||
+            !archiveBrowser_.archiveAvailabilityLoaded ||
+            (planet_ != nullptr && planet_->storageGeneration() != archiveBrowser_.lastObservedStorageGeneration)) {
+            updateStorageButtons(false);
+        }
         if (runChanged && !noticeBanner_.storageNoticeDeadlineNanoseconds.has_value()) {
             clearStorageNotice();
         }
@@ -224,15 +236,18 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         updateFeedback();
     }
 
-    label(document, "inspectorSeed", std::format("Seed {}", status.configuration.seed));
+    const bool inThreeDimensionalSurface = frame.surface.active && !frame.surface.mapOverlayOpen;
+    if (!inThreeDimensionalSurface || !available) {
+        label(document, "inspectorSeed", std::format("Seed {}", status.configuration.seed));
 
-    if (visibility.displayedTarget != status.targetStep) {
-        field(document, "destination").SetValue(std::to_string(status.targetStep));
-        visibility.displayedTarget = status.targetStep;
+        if (visibility.displayedTarget != status.targetStep) {
+            field(document, "destination").SetValue(std::to_string(status.targetStep));
+            visibility.displayedTarget = status.targetStep;
+        }
+        const double monotonicNowSeconds = static_cast<double>(SDL_GetTicksNS()) * 1.0e-9;
+        displayTimeline(document, frame, visibility.interactive, deepTimeProgressEstimate_, monotonicNowSeconds);
+        displaySurfaceLandingControls(document, frame);
     }
-    const double monotonicNowSeconds = static_cast<double>(SDL_GetTicksNS()) * 1.0e-9;
-    displayTimeline(document, frame, visibility.interactive, deepTimeProgressEstimate_, monotonicNowSeconds);
-    displaySurfaceLandingControls(document, frame);
     if (!available) {
         updatePlanetaryClockPill(document, frame, false);
         label(document, "status", phaseLabel(status));
@@ -240,15 +255,14 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
         return;
     }
 
-    const bool inThreeDimensionalSurface = frame.surface.active && !frame.surface.mapOverlayOpen;
     updatePlanetaryClockPill(document, frame, inThreeDimensionalSurface && !visibility.setupVisible);
     updateSurfaceStatus(frame);
     if (inThreeDimensionalSurface) {
         show(document, "legend", false);
     } else {
         displayScale(document, frame);
+        updateMapOverlays(frame);
     }
-    updateMapOverlays(frame);
     const double stageWidthLogical =
         static_cast<double>(frame.viewport.w) / std::max(static_cast<double>(frame.pixelDensity), 1.0e-3);
     const double stageHeightLogical =
@@ -256,8 +270,9 @@ void DiagnosticHud::updatePlanet(const PlanetFrame& frame) {
     render::interfaceBackend::updateSurfaceInspectorOverlayDocument(
         document, frame.surface.surfaceInspectionReport.get(),
         inThreeDimensionalSurface && !visibility.setupVisible && frame.surface.surfaceInspectorVisible,
-        frame.surface.explorer, status.snapshot->reference.meanSurfaceRadiusMeters, frame.surface.relief.get(),
-        stageWidthLogical, stageHeightLogical, frame.aspectRatio);
+        frame.surface.surfaceInspectionReportRevision, surfaceInspectorOverlayCache_, frame.surface.explorer,
+        status.snapshot->reference.meanSurfaceRadiusMeters, frame.surface.relief.get(), stageWidthLogical,
+        stageHeightLogical, frame.aspectRatio);
     if (visibility.inspectorVisible && !inThreeDimensionalSurface) {
         displayInspector(document, frame, visibility.interactive);
     }

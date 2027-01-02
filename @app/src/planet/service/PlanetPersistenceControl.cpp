@@ -1,3 +1,5 @@
+// Cohesive PlanetControl persistence orchestrator (253 lines): handles `.drvplanet` archive and `.drvsession`
+// save/load lifecycle, archive listing, and post-load orbital/surface session restoration.
 #include "planet/service/PlanetControl.hpp"
 
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
@@ -6,15 +8,19 @@
 #include "planet-persistence/fn/SerializePlayerSession.hpp"
 #include "planet-run/constant/PlanetSimulationVersion.hpp"
 #include "planet-storage/fn/ResolvePlanetStoragePaths.hpp"
+#include "planet/fn/RestoreSurfaceExplorerSession.hpp"
 #include "surface-destination/fn/SurfaceDestination.hpp"
 
+#include <algorithm>
 #include <filesystem>
+#include <system_error>
 #include <utility>
 
 namespace derivean::application {
 
 void PlanetControl::setStorageDirectoryOverride(std::optional<std::filesystem::path> directory) {
     storage_.storageDirectoryOverride = std::move(directory);
+    ++storage_.storageGeneration;
 }
 
 std::vector<DiscoveredPlanetArchive> PlanetControl::listSavedPlanetArchives() const {
@@ -41,12 +47,15 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::savePlanetArchiv
         computePlanetIdentityHash(status.configuration, engine::planetRun::planetSimulationVersion, snapshot.version);
     const std::uint64_t currentStep = snapshot.sample->time.step;
     const std::uint64_t currentRevision = snapshot.revision();
-    const RecordedRunCheckpoints recorded = storage_.checkpointRecorder->snapshotRecordedState();
+    const RecordedRunCheckpointMetadata recorded = storage_.checkpointRecorder->snapshotMetadata();
 
+    std::error_code targetExistsError;
+    std::error_code sourceExistsError;
     std::error_code equivalentError;
     const bool matchesLoadedArchiveFile =
-        recorded.sourceArchivePath.has_value() && std::filesystem::exists(resolvedPaths->archivePath) &&
-        std::filesystem::exists(*recorded.sourceArchivePath) &&
+        recorded.sourceArchivePath.has_value() &&
+        std::filesystem::exists(resolvedPaths->archivePath, targetExistsError) && !targetExistsError &&
+        std::filesystem::exists(*recorded.sourceArchivePath, sourceExistsError) && !sourceExistsError &&
         std::filesystem::equivalent(resolvedPaths->archivePath, *recorded.sourceArchivePath, equivalentError) &&
         !equivalentError;
     const bool archiveAlreadyImmutableAtCurrentState =
@@ -62,8 +71,8 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::savePlanetArchiv
         }
         summary = std::move(*inspected);
     } else {
-        auto written = storage_.checkpointRecorder->writeArchiveWithCurrentSnapshot(resolvedPaths->archivePath,
-                                                                                    status.configuration, snapshot);
+        auto written = storage_.checkpointRecorder->writeArchiveWithCurrentSnapshot(
+            resolvedPaths->archivePath, status.configuration, snapshot, ensureInteractiveWorkQueue());
         if (!written) {
             return std::unexpected(std::move(written.error()));
         }
@@ -111,6 +120,7 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::savePlanetArchiv
         .archiveMutated = archiveMutated,
     };
     storage_.lastStorageOutcome = outcome;
+    ++storage_.storageGeneration;
     return outcome;
 }
 
@@ -120,7 +130,8 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::loadPlanetArchiv
     if (!resolvedPaths) {
         return std::unexpected(std::move(resolvedPaths.error()));
     }
-    if (!std::filesystem::exists(resolvedPaths->archivePath)) {
+    std::error_code archiveExistsError;
+    if (!std::filesystem::exists(resolvedPaths->archivePath, archiveExistsError) || archiveExistsError) {
         return std::unexpected("Saved planet archive does not exist.");
     }
 
@@ -132,7 +143,8 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::loadPlanetArchiv
     const std::filesystem::path sessionPath = resolveSessionPathForArchive(
         *resolvedPaths, summary->header.planetIdentityHash, storage_.storageDirectoryOverride);
     std::optional<PlayerSessionState> sessionState;
-    if (std::filesystem::exists(sessionPath)) {
+    std::error_code sessionExistsError;
+    if (std::filesystem::exists(sessionPath, sessionExistsError) && !sessionExistsError) {
         if (auto loadedSession = loadPlayerSession(sessionPath, summary->header.planetIdentityHash); loadedSession) {
             sessionState = std::move(*loadedSession);
         }
@@ -165,20 +177,27 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::loadPlanetArchiv
     if (sessionState.has_value()) {
         storage_.liveSurfaceEditDeltas = sessionState->liveSurfaceEditDeltas;
         viewport_.view = sessionState->orbitalView;
+        if (viewport_.view.selection.has_value() &&
+            (!updatedStatus.snapshot || updatedStatus.snapshot->columns() == nullptr ||
+             viewport_.view.selection->columnIndex >= updatedStatus.snapshot->columns()->columnCount())) {
+            viewport_.view.selection.reset();
+        }
         viewport_.inspectorVisible = sessionState->inspectorVisible;
         invalidatePreparedFrame();
 
         if (sessionState->surfaceActive && isSurfaceLandingUnlocked() && updatedStatus.snapshot) {
             const double radiusMeters = updatedStatus.snapshot->reference.meanSurfaceRadiusMeters;
-            const auto direction =
-                engine::surfaceExplorer::surfaceExplorerDirection(sessionState->surfaceExplorer, radiusMeters);
+            const auto& savedExplorer = sessionState->surfaceExplorer;
+            const auto direction = engine::surfaceExplorer::surfaceExplorerDirection(savedExplorer, radiusMeters);
             const core::Vector3Double targetDirection{direction.x, direction.y, direction.z};
-            if (auto entered = enterLocalSurface(targetDirection, sessionState->surfaceExplorer.flying,
-                                                 std::max(0.0, sessionState->surfaceExplorer.altitudeMeters),
-                                                 sessionState->surfaceExplorer.yawRadians,
-                                                 sessionState->surfaceExplorer.pitchRadians,
-                                                 sessionState->surfaceLocalElapsedSeconds);
+            if (auto entered = enterLocalSurface(targetDirection, savedExplorer.flying,
+                                                 std::max(0.0, savedExplorer.altitudeMeters), savedExplorer.yawRadians,
+                                                 savedExplorer.pitchRadians, sessionState->surfaceLocalElapsedSeconds);
                 entered) {
+                applyRestoredSurfaceExplorerState(surfaceSession_, savedExplorer, *updatedStatus.snapshot);
+                markSurfaceSynchronizedWithSnapshot(*updatedStatus.snapshot);
+                invalidatePreparedFrame();
+
                 const auto cruiseStatus = setSurfaceCruiseSpeed(sessionState->surfaceCruiseMetersPerSecond);
                 const auto liveTimeStatus = setSurfaceLiveTimePlaying(sessionState->surfaceLiveTimePlaying);
                 static_cast<void>(cruiseStatus.has_value() && liveTimeStatus.has_value());
@@ -203,6 +222,7 @@ std::expected<PlanetStorageOutcome, std::string> PlanetControl::loadPlanetArchiv
         .archiveMutated = false,
     };
     storage_.lastStorageOutcome = outcome;
+    ++storage_.storageGeneration;
     return outcome;
 }
 

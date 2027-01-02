@@ -35,8 +35,13 @@ PlanetControl::Result PlanetControl::turnSurface(double deltaYawRadians, double 
         surface.playerMarker =
             buildSurfacePlayerMarker(surface.explorer, status.snapshot->reference.meanSurfaceRadiusMeters);
     }
+    const std::uint64_t previousRevision = surfaceSession_.surfaceRevision;
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    if (surfaceSession_.hasSynchronizedSurfaceState &&
+        surfaceSession_.lastSynchronizedSurfaceRevision == previousRevision) {
+        surfaceSession_.lastSynchronizedSurfaceRevision = surfaceSession_.surfaceRevision;
+    }
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -55,8 +60,13 @@ PlanetControl::Result PlanetControl::setSurfaceOrientation(double yawRadians, do
         surface.playerMarker =
             buildSurfacePlayerMarker(surface.explorer, status.snapshot->reference.meanSurfaceRadiusMeters);
     }
+    const std::uint64_t previousRevision = surfaceSession_.surfaceRevision;
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    if (surfaceSession_.hasSynchronizedSurfaceState &&
+        surfaceSession_.lastSynchronizedSurfaceRevision == previousRevision) {
+        surfaceSession_.lastSynchronizedSurfaceRevision = surfaceSession_.surfaceRevision;
+    }
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -71,7 +81,7 @@ PlanetControl::Result PlanetControl::setSurfaceFlying(bool flying) {
             surfaceSession_.pendingInitialVolumetricSettle = false;
         }
         surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-        presentation_.prepared.reset();
+        invalidatePreparedFrame();
     }
     return {};
 }
@@ -87,7 +97,7 @@ PlanetControl::Result PlanetControl::adjustSurfaceCruiseSpeed(double wheelNotche
     }
     surface.cruiseMetersPerSecond = adjustSurfaceFlightSpeed(surface.cruiseMetersPerSecond, wheelNotches);
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -102,7 +112,7 @@ PlanetControl::Result PlanetControl::setSurfaceCruiseSpeed(double speedMetersPer
     }
     surface.cruiseMetersPerSecond = speedMetersPerSecond;
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -113,7 +123,7 @@ PlanetControl::Result PlanetControl::setSurfaceFlashlightMode(render::world::Sur
     }
     surface.flashlightMode = mode;
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -129,7 +139,7 @@ PlanetControl::Result PlanetControl::setSurfaceLiveTimePlaying(bool playing) {
     if (surface.liveTimePlaying != playing) {
         surface.liveTimePlaying = playing;
         surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-        presentation_.prepared.reset();
+        invalidatePreparedFrame();
     }
     return {};
 }
@@ -146,7 +156,7 @@ PlanetControl::Result PlanetControl::setSurfaceTemporalAntialiasingEnabled(bool 
     if (surface.temporalAntialiasingEnabled != enabled) {
         surface.temporalAntialiasingEnabled = enabled;
         surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-        presentation_.prepared.reset();
+        invalidatePreparedFrame();
     }
     return {};
 }
@@ -199,7 +209,7 @@ PlanetControl::Result PlanetControl::stepSurfaceMotion(const SurfaceMotion& moti
     if (viewport_.inspectorVisible) {
         refreshSurfaceSelection(snapshot);
     }
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 

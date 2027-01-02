@@ -1,4 +1,4 @@
-// Cohesive sandbox SDL input handler (253 lines): owns pointer lock, keyboard hotkeys, Surface Inspector
+// Cohesive sandbox SDL input handler (275 lines): owns pointer lock, keyboard hotkeys, Surface Inspector
 // click-to-pick routing, mouse wheel cruise scaling, and camera look deltas for SandboxApplication.
 #include "application/service/SandboxApplication.hpp"
 
@@ -86,20 +86,24 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
         return;
     }
 
-    if (key >= SDLK_1 && key <= SDLK_9) {
+    const bool hasCommandModifiers = (keyEvent.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL)) != 0U;
+
+    if (!hasCommandModifiers && key >= SDLK_1 && key <= SDLK_9) {
         const auto sceneIndex = static_cast<std::size_t>(key - SDLK_1);
         if (sceneIndex < sandboxSceneCount && world_.selectScene(sceneIndex)) {
             surfaceInspectorVisible_ = false;
             surfaceInspectionReport_.reset();
+            ++surfaceInspectionReportRevision_;
             synchronizeInterface();
             showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
         }
         return;
     }
-    if (key == SDLK_0 && sandboxSceneCount >= 10U) {
+    if (!hasCommandModifiers && key == SDLK_0 && sandboxSceneCount >= 10U) {
         if (world_.selectScene(9U)) {
             surfaceInspectorVisible_ = false;
             surfaceInspectionReport_.reset();
+            ++surfaceInspectionReportRevision_;
             synchronizeInterface();
             showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
         }
@@ -108,38 +112,50 @@ void SandboxApplication::handleInteractiveKeyDown(const SDL_KeyboardEvent& keyEv
 
     switch (key) {
     case SDLK_I:
-        toggleSurfaceInspector(window);
+        if (!hasCommandModifiers) {
+            toggleSurfaceInspector(window);
+        }
         break;
     case SDLK_TAB:
-        if (!hideUserInterface && userInterfaceInitialized_) {
+        if (!hasCommandModifiers && !hideUserInterface && userInterfaceInitialized_) {
             userInterface_.setDrawerVisible(!userInterface_.drawerVisible());
         }
         break;
     case SDLK_F:
-        reportWorldOutcome(world_.cycleFlashlightMode());
-        synchronizeInterface();
+        if (!hasCommandModifiers) {
+            reportWorldOutcome(world_.cycleFlashlightMode());
+            synchronizeInterface();
+        }
         break;
     case SDLK_P:
-        reportWorldOutcome(world_.toggleLiveTime());
-        synchronizeInterface();
+        if (!hasCommandModifiers) {
+            reportWorldOutcome(world_.toggleLiveTime());
+            synchronizeInterface();
+        }
         break;
     case SDLK_R:
-        reportWorldOutcome(world_.resetActiveScenePose());
-        synchronizeInterface();
+        if (!hasCommandModifiers) {
+            reportWorldOutcome(world_.resetActiveScenePose());
+            synchronizeInterface();
+        }
         break;
     case SDLK_T:
-        reportWorldOutcome(world_.advanceSolarTimeSeconds(3600.0));
-        synchronizeInterface();
+        if (!hasCommandModifiers) {
+            reportWorldOutcome(world_.advanceSolarTimeSeconds(3600.0));
+            synchronizeInterface();
+        }
         break;
     case SDLK_F4:
-        if ((keyEvent.mod & (SDL_KMOD_GUI | SDL_KMOD_ALT | SDL_KMOD_CTRL)) == 0U) {
+        if (!hasCommandModifiers) {
             reportWorldOutcome(world_.toggleClayGeometryMode());
             synchronizeInterface();
             showToast(world_.clayGeometryMode() ? "Clay mode: On" : "Clay mode: Off");
         }
         break;
     case SDLK_F12:
-        triggerInteractiveScreenshot(hideUserInterface);
+        if (!hasCommandModifiers) {
+            triggerInteractiveScreenshot(hideUserInterface);
+        }
         break;
     case SDLK_LEFTBRACKET:
         reportWorldOutcome(world_.adjustCruiseSpeed(-1.0));
@@ -172,9 +188,15 @@ void SandboxApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
         runningInOut = false;
         return;
     }
-    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+    if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST || event.type == SDL_EVENT_WINDOW_MINIMIZED ||
+        event.type == SDL_EVENT_WINDOW_HIDDEN) {
         releasePointerLock(window);
         heldScancodes_.reset();
+        pendingSurfaceJump_ = false;
+        if (drawerCapturedPointer_ && userInterfaceInitialized_) {
+            userInterface_.processMouseButton(0, false);
+        }
+        drawerCapturedPointer_ = false;
         return;
     }
     if (event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED || event.type == SDL_EVENT_WINDOW_RESIZED ||

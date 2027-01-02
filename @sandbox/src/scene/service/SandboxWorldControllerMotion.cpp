@@ -68,11 +68,18 @@ SandboxWorldController::Result SandboxWorldController::setAltitudeMeters(double 
     if (!std::isfinite(altitudeMeters) || altitudeMeters < 0.0) {
         return std::unexpected("Altitude must be finite and nonnegative.");
     }
-    explorer_.altitudeMeters = std::min(altitudeMeters, engine::surfaceExplorer::maximumSurfaceAltitudeMeters);
-    if (altitudeMeters > 0.0 && !explorer_.flying) {
+    const double clampedAltitudeMeters =
+        std::min(altitudeMeters, engine::surfaceExplorer::maximumSurfaceAltitudeMeters);
+    explorer_.hasAbsoluteFlightElevation = false;
+    explorer_.synchronizedFlightAltitudeMeters = 0.0;
+    explorer_.altitudeMeters = clampedAltitudeMeters;
+    if (clampedAltitudeMeters > 0.0 && !explorer_.flying) {
         engine::surfaceExplorer::toggleSurfaceFlight(explorer_);
-        explorer_.altitudeMeters = std::min(altitudeMeters, engine::surfaceExplorer::maximumSurfaceAltitudeMeters);
+        explorer_.hasAbsoluteFlightElevation = false;
+        explorer_.synchronizedFlightAltitudeMeters = 0.0;
+        explorer_.altitudeMeters = clampedAltitudeMeters;
     }
+    refreshGroundReadings();
     return {};
 }
 

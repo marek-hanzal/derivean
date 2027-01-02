@@ -93,6 +93,8 @@ void DiagnosticHud::updateLayout() {
     if (!inThreeDimensionalSurface || visibility.setupVisible || !visibility.surfaceInspectorVisible) {
         show(document, "surfaceInspectorOverlay", false);
         show(document, "surfaceInspectionPinLayer", false);
+        surfaceInspectorOverlayCache_.lastOverlayVisible = false;
+        surfaceInspectorOverlayCache_.lastPinVisible = false;
     }
     element(document, "guide").SetClass("setupDetails", visibility.setupVisible);
     element(document, "guide").SetClass("fullHeight", hideChromeForSurface);
@@ -138,7 +140,7 @@ void DiagnosticHud::showSetup(bool visible) {
         panelVisibility_.homeMenuVisible = false;
         if (planet_) {
             openForm(*document_, planet_->read().configuration, panelVisibility_.displayedRun != 0U);
-            updateStorageButtons(true);
+            updateStorageButtons(false);
         }
     }
     label(*document_, "playError", "");
@@ -152,7 +154,7 @@ void DiagnosticHud::showHomeMenu(bool visible) {
         archiveBrowser_.visible = false;
         panelVisibility_.helpVisible = false;
         if (planet_) {
-            updateStorageButtons(true);
+            updateStorageButtons(false);
         }
     }
     cancelPointerInteractions(true);

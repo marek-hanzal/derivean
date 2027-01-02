@@ -61,7 +61,6 @@ inline void releaseCatalogPrismaticColumnTargets(SDL_GPUDevice* gpuDevice,
     }
 
     if (targets.visibilityPayloadTexture != nullptr || targets.visibilityDepthTexture != nullptr) {
-        SDL_WaitForGPUIdle(gpuDevice);
         if (targets.visibilityPayloadTexture != nullptr) {
             SDL_ReleaseGPUTexture(gpuDevice, targets.visibilityPayloadTexture);
             targets.visibilityPayloadTexture = nullptr;

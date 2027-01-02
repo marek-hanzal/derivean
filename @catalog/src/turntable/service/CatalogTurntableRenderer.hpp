@@ -89,14 +89,21 @@ class CatalogTurntableRenderer {
     bool pendingPrismaticStaticIndexUpload_ = false;
     bool prismaticColumnsBuilt_ = false;
     std::uint32_t builtPrismaticMaterialKey_ = 0xFFFFFFFFU;
+    bool pendingPrismaticColumnsBuildCommit_ = false;
+    std::uint32_t pendingBuiltPrismaticMaterialKey_ = 0xFFFFFFFFU;
 
     render::proceduralPbrCache::ProceduralPbrTextureCache proceduralPbrTextureCache_{};
 
     terrain::sparseSdf::GpuColumnStratigraphyRecord uploadedStratigraphy_{};
+    terrain::sparseSdf::GpuColumnStratigraphyRecord pendingUploadedStratigraphy_{};
     bool stratigraphyUploaded_ = false;
+    bool pendingStratigraphyUpload_ = false;
     std::uint32_t bakedSpecimenKind_ = 0xFFFFFFFFU;
     std::uint32_t bakedMaterialOverride_ = 0xFFFFFFFFU;
     bool bakedVolumeValid_ = false;
+    bool pendingBakedVolumeCommit_ = false;
+    std::uint32_t pendingBakedSpecimenKind_ = 0xFFFFFFFFU;
+    std::uint32_t pendingBakedMaterialOverride_ = 0xFFFFFFFFU;
     bool lastFrameBakedSpecimenVolume_ = false;
 };
 

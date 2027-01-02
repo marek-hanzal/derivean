@@ -17,7 +17,7 @@ struct DesktopScene {
     }
 
     ~DesktopScene() {
-        planet.setLiveMesoInspectionSamplerProvider({});
+        releaseRenderResources();
     }
 
     DesktopScene(const DesktopScene&) = delete;

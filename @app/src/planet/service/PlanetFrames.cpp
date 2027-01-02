@@ -1,4 +1,4 @@
-// Cohesive PlanetControl frame-assembly unit (255 lines): synchronizes viewport, map-cache, sky, surface, and
+// Cohesive PlanetControl frame-assembly unit (293 lines): synchronizes viewport, map-cache, sky, surface, and
 // selection state into one immutable PlanetFrame snapshot.
 #include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/fn/PlanetMapCacheOperations.hpp"
@@ -137,7 +137,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     frame->surfaceLanding = surfaceLanding;
 
     if (hasCommittedSnapshot) {
-        if (surfaceSession_.surface.active) {
+        const std::uint64_t snapshotRevision = status.snapshot->revision();
+        if (surfaceSession_.surface.active && !isSurfaceSynchronizedWithSnapshot(*status.snapshot)) {
             synchronizeSurfaceWithSnapshot(*status.snapshot);
         }
         frame->surfaceMap = mapCache_.surfaceMap;
@@ -149,19 +150,53 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->surface.surfaceRevision = surfaceSession_.surfaceRevision;
         frame->surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
         frame->surface.activeTerrainTileCount = surfaceSession_.renderStatistics.visibleChunkCount;
-        const double balanceMeanSurfaceTemperatureKelvin = status.snapshot->balance.meanSurfaceTemperatureKelvin;
-        const double meanSurfaceTemperatureKelvin =
-            (std::isfinite(balanceMeanSurfaceTemperatureKelvin) && balanceMeanSurfaceTemperatureKelvin > 0.0)
-                ? balanceMeanSurfaceTemperatureKelvin
-                : sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get());
+        double meanSurfaceTemperatureKelvin = 288.0;
+        if (presentation_.hasCachedMeanSurfaceTemperature &&
+            presentation_.cachedMeanSurfaceTemperatureRunIdentity == status.runIdentity &&
+            presentation_.cachedMeanSurfaceTemperatureSnapshotRevision == snapshotRevision) {
+            meanSurfaceTemperatureKelvin = presentation_.cachedMeanSurfaceTemperatureKelvin;
+        } else {
+            const double balanceMeanSurfaceTemperatureKelvin = status.snapshot->balance.meanSurfaceTemperatureKelvin;
+            meanSurfaceTemperatureKelvin =
+                (std::isfinite(balanceMeanSurfaceTemperatureKelvin) && balanceMeanSurfaceTemperatureKelvin > 0.0)
+                    ? balanceMeanSurfaceTemperatureKelvin
+                    : sampleSnapshotMeanSurfaceTemperatureKelvin(status.snapshot.get());
+            presentation_.cachedMeanSurfaceTemperatureRunIdentity = status.runIdentity;
+            presentation_.cachedMeanSurfaceTemperatureSnapshotRevision = snapshotRevision;
+            presentation_.cachedMeanSurfaceTemperatureKelvin = meanSurfaceTemperatureKelvin;
+            presentation_.hasCachedMeanSurfaceTemperature = true;
+        }
         if (surfaceSession_.surface.active) {
-            frame->surfaceAtmosphericRendering = render::world::extractPlanetAtmosphericRenderingState(
-                *status.snapshot->columns(), meanSurfaceTemperatureKelvin);
+            if (!presentation_.hasCachedAtmosphereState ||
+                presentation_.cachedAtmosphereRunIdentity != status.runIdentity ||
+                presentation_.cachedAtmosphereSnapshotRevision != snapshotRevision) {
+                presentation_.cachedAtmosphereState = render::world::extractPlanetAtmosphericRenderingState(
+                    *status.snapshot->columns(), meanSurfaceTemperatureKelvin);
+                presentation_.cachedAtmosphereRunIdentity = status.runIdentity;
+                presentation_.cachedAtmosphereSnapshotRevision = snapshotRevision;
+                presentation_.hasCachedAtmosphereState = true;
+            }
+            frame->surfaceAtmosphericRendering = presentation_.cachedAtmosphereState;
         }
         const std::uint64_t astronomySeed =
             status.snapshot->planetSeed != 0U ? status.snapshot->planetSeed : status.configuration.seed;
-        const auto earthshineState =
-            render::world::extractPlanetEarthshineState(mapCache_.surfaceMap.get(), meanSurfaceTemperatureKelvin);
+        const bool hasSurfaceMap = mapCache_.surfaceMap != nullptr;
+        if (!presentation_.hasCachedEarthshineState ||
+            presentation_.cachedEarthshineRunIdentity != status.runIdentity ||
+            presentation_.cachedEarthshineSnapshotRevision != snapshotRevision ||
+            presentation_.cachedEarthshineHasSurfaceMap != hasSurfaceMap ||
+            (hasSurfaceMap && (presentation_.cachedEarthshineMapRevision != mapCache_.mapRevision ||
+                               presentation_.cachedEarthshineMapPublicationSerial != mapCache_.mapPublicationSerial))) {
+            presentation_.cachedEarthshineState =
+                render::world::extractPlanetEarthshineState(mapCache_.surfaceMap.get(), meanSurfaceTemperatureKelvin);
+            presentation_.cachedEarthshineRunIdentity = status.runIdentity;
+            presentation_.cachedEarthshineSnapshotRevision = snapshotRevision;
+            presentation_.cachedEarthshineHasSurfaceMap = hasSurfaceMap;
+            presentation_.cachedEarthshineMapRevision = hasSurfaceMap ? mapCache_.mapRevision : 0U;
+            presentation_.cachedEarthshineMapPublicationSerial = hasSurfaceMap ? mapCache_.mapPublicationSerial : 0U;
+            presentation_.hasCachedEarthshineState = true;
+        }
+        const auto& earthshineState = presentation_.cachedEarthshineState;
         const auto skyObservation = engine::surfaceSession::evaluatePlanetSkyObservation(
             status.snapshot->sample->time, viewport_.view, surfaceSession_.surface.active,
             surfaceSession_.surface.mapOverlayOpen, surfaceSession_.surface.localElapsedSeconds,
@@ -170,7 +205,9 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
         frame->spaceSky = render::world::buildPlanetSpaceSkyLayout(
             skyObservation.sky, skyObservation.moonObservation, skyObservation.solarEclipse,
             skyObservation.lunarEclipse, status.snapshot->reference.meanSurfaceRadiusMeters, earthshineState);
-        if (viewport_.view.selection) {
+        const bool inThreeDimensionalSurface =
+            surfaceSession_.surface.active && !surfaceSession_.surface.mapOverlayOpen;
+        if (viewport_.view.selection && !inThreeDimensionalSurface) {
             // Never run a synchronous full-process-relief build on the main UI thread while Deep-Time is stepping
             // or while an asynchronous full-relief upgrade is already in flight on the background map worker.
             const bool surfaceMapPinsExactFullRelief =
@@ -224,8 +261,9 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                 presentation_.cachedSelectionHadLiveFlow = activeLiveReliefHasFlow;
                 presentation_.cachedSelectionLiveReliefRevision = activeLiveReliefRevision;
             }
-        } else if (presentation_.cachedSelectionSnapshot || presentation_.cachedSelection ||
-                   presentation_.cachedSelectionReading) {
+        } else if (!viewport_.view.selection &&
+                   (presentation_.cachedSelectionSnapshot || presentation_.cachedSelection ||
+                    presentation_.cachedSelectionReading)) {
             retireOffMainThread(std::move(presentation_.cachedSelectionSnapshot));
             presentation_.cachedSelection.reset();
             presentation_.cachedSelectionReading.reset();

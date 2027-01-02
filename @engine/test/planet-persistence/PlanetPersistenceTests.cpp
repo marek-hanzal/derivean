@@ -1,4 +1,4 @@
-// Cohesive planet-persistence engine test suite (443 lines): verifies parallel CRC-32 parity, archive round-trip and
+// Cohesive planet-persistence engine test suite (510 lines): verifies parallel CRC-32 parity, archive round-trip and
 // corruption rejection, bitwise continuation parity, separate player-session immutability, and L6 load latency (<50
 // ms).
 #include "planet-persistence/PlanetPersistenceTests.hpp"
@@ -11,6 +11,7 @@
 #include "planet-persistence/fn/PlanetArchiveIo.hpp"
 #include "planet-persistence/fn/SerializePlanetArchiveHeader.hpp"
 #include "planet-persistence/fn/SerializePlayerSession.hpp"
+#include "planet-persistence/service/DeepTimeCheckpointRecorder.hpp"
 #include "planet-persistence/service/PlanetArchiveWriter.hpp"
 #include "planet-run/fn/RunControllerTransitions.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
@@ -23,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -180,6 +182,32 @@ struct ScopedTemporaryDirectory final {
     }
     if (!expectRejectedMutation("truncated", [](std::vector<std::uint8_t>& bytes) {
             bytes.resize(bytes.size() / 2U);
+        })) {
+        return false;
+    }
+    if (!expectRejectedMutation("index_offset_wraparound", [&](std::vector<std::uint8_t>& bytes) {
+            const std::uint64_t expectedFooterOffset =
+                static_cast<std::uint64_t>(bytes.size()) - planetArchiveFooterByteSize;
+            const std::uint32_t forgedCheckpointCount =
+                static_cast<std::uint32_t>(expectedFooterOffset / planetArchiveCheckpointIndexEntryByteSize) + 2U;
+            const std::uint64_t forgedIndexByteSize =
+                static_cast<std::uint64_t>(forgedCheckpointCount) * planetArchiveCheckpointIndexEntryByteSize;
+            const std::uint64_t wrappingOffset =
+                (std::numeric_limits<std::uint64_t>::max() - (forgedIndexByteSize - expectedFooterOffset)) + 1U;
+            PlanetArchiveHeader header = summary.header;
+            header.checkpointCount = forgedCheckpointCount;
+            header.checkpointIndexOffsetBytes = wrappingOffset;
+            const auto encodedHeader = encodePlanetArchiveHeader(header);
+            std::memcpy(bytes.data(), encodedHeader.data(), encodedHeader.size());
+
+            auto decodedFooter = decodeAndValidatePlanetArchiveFooter(
+                std::span<const std::uint8_t>(bytes).last(planetArchiveFooterByteSize));
+            if (decodedFooter) {
+                decodedFooter->checkpointCount = forgedCheckpointCount;
+                decodedFooter->checkpointIndexOffsetBytes = wrappingOffset;
+                const auto encodedFooter = encodePlanetArchiveFooter(*decodedFooter);
+                std::memcpy(bytes.data() + expectedFooterOffset, encodedFooter.data(), encodedFooter.size());
+            }
         })) {
         return false;
     }
@@ -355,6 +383,45 @@ struct ScopedTemporaryDirectory final {
     wrongHash[0] ^= 0x01U;
     if (loadPlayerSession(sessionPath, wrongHash).has_value()) {
         std::fprintf(stderr, "[planet-persistence-test] Failed to reject mismatched planetIdentityHash session.\n");
+        return false;
+    }
+
+    auto expectRejectedSession = [&](const char* label, auto&& mutateSession) -> bool {
+        PlayerSessionState badSession = session;
+        mutateSession(badSession);
+        const std::filesystem::path badSessionPath = directory / std::format("bad_session_{}.drvsession", label);
+        if (!savePlayerSession(badSessionPath, badSession)) {
+            return false;
+        }
+        if (loadPlayerSession(badSessionPath, badSession.planetIdentityHash).has_value()) {
+            std::fprintf(stderr, "[planet-persistence-test] Failed to reject malformed player session '%s'.\n", label);
+            return false;
+        }
+        return true;
+    };
+    if (!expectRejectedSession("bad_layer_enum",
+                               [](PlayerSessionState& target) {
+                                   target.orbitalView.layer = static_cast<planetView::Layer>(99U);
+                               }) ||
+        !expectRejectedSession("bad_vector_overlay_enum",
+                               [](PlayerSessionState& target) {
+                                   target.orbitalView.vectorOverlay = static_cast<planetView::VectorOverlayMode>(99U);
+                               }) ||
+        !expectRejectedSession("nan_zoom",
+                               [](PlayerSessionState& target) {
+                                   target.orbitalView.zoom = std::numeric_limits<double>::quiet_NaN();
+                               }) ||
+        !expectRejectedSession("negative_altitude",
+                               [](PlayerSessionState& target) {
+                                   target.surfaceExplorer.altitudeMeters = -10.0;
+                               }) ||
+        !expectRejectedSession("degenerate_basis",
+                               [](PlayerSessionState& target) {
+                                   target.surfaceExplorer.up = glm::dvec3{0.0, 0.0, 0.0};
+                               }) ||
+        !expectRejectedSession("excessive_cruise_speed", [](PlayerSessionState& target) {
+            target.surfaceCruiseMetersPerSecond = 5000.0;
+        })) {
         return false;
     }
 

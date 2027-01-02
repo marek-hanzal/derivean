@@ -1,5 +1,5 @@
-// Cohesive 3D surface input router (285 lines): owns pointer lock, mouse look, aim-teleport, Surface Inspector
-// click-to-pick and clipboard actions, and surface keyboard movement controls for DiagnosticHud.
+// Cohesive 3D surface input router (295 lines): owns pointer lock, mouse look, wheel cruise speed, aim-teleport,
+// Surface Inspector click-to-pick and clipboard actions, and surface keyboard movement controls for DiagnosticHud.
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "interface-backend/fn/SurfaceInspectorOverlayUi.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -15,8 +15,7 @@ namespace derivean::application::ui {
 
 void DiagnosticHud::acquireSurfacePointerLock(bool allowWithInspector) noexcept {
     if (!panelVisibility_.interactive || !panelVisibility_.surfaceModeActive ||
-        panelVisibility_.surfaceMapOverlayOpen || panelVisibility_.setupVisible || panelVisibility_.helpVisible ||
-        panelVisibility_.homeMenuVisible || panelVisibility_.surfaceInspectorVisible ||
+        panelVisibility_.surfaceMapOverlayOpen || hasBlockingModalOpen() || panelVisibility_.surfaceInspectorVisible ||
         (!allowWithInspector && inspectorVisible()) || pointerInput_.surfaceLookCaptured || window_ == nullptr) {
         return;
     }
@@ -41,8 +40,7 @@ void DiagnosticHud::releaseSurfacePointerLock() noexcept {
 engine::surfaceExplorer::SurfaceMotion DiagnosticHud::consumeSurfaceMotion() noexcept {
     const bool jump = std::exchange(pointerInput_.pendingSurfaceJump, false);
     if (!panelVisibility_.interactive || !context_ || !panelVisibility_.surfaceModeActive ||
-        panelVisibility_.surfaceMapOverlayOpen || panelVisibility_.setupVisible || panelVisibility_.helpVisible ||
-        panelVisibility_.homeMenuVisible || input::editing(*context_)) {
+        panelVisibility_.surfaceMapOverlayOpen || hasBlockingModalOpen() || input::editing(*context_)) {
         return {};
     }
     const auto held = [&](SDL_Scancode code) noexcept {
@@ -65,12 +63,24 @@ engine::surfaceExplorer::SurfaceMotion DiagnosticHud::consumeSurfaceMotion() noe
 void DiagnosticHud::handleSurfacePointer(const SDL_Event& event) {
     constexpr double radiansPerMouseUnit = 0.0025;
     if (event.type == SDL_EVENT_MOUSE_WHEEL) {
-        if (!pointerInput_.surfaceLookCaptured) {
-            const float amount = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
-            movePointer(event.wheel.mouse_x, event.wheel.mouse_y);
-            if (!isPointerOverPlanetCanvas(event.wheel.mouse_x, event.wheel.mouse_y)) {
-                context_->ProcessMouseWheel(-amount, 0);
+        const float amount = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -event.wheel.y : event.wheel.y;
+        if (pointerInput_.surfaceLookCaptured) {
+            if (planet_ != nullptr && amount != 0.0f) {
+                if (const auto adjusted = planet_->adjustSurfaceCruiseSpeed(static_cast<double>(amount)); !adjusted) {
+                    setFeedback(adjusted.error());
+                }
             }
+            return;
+        }
+        movePointer(event.wheel.mouse_x, event.wheel.mouse_y);
+        if (isPointerOverPlanetCanvas(event.wheel.mouse_x, event.wheel.mouse_y)) {
+            if (planet_ != nullptr && amount != 0.0f) {
+                if (const auto adjusted = planet_->adjustSurfaceCruiseSpeed(static_cast<double>(amount)); !adjusted) {
+                    setFeedback(adjusted.error());
+                }
+            }
+        } else {
+            context_->ProcessMouseWheel(-amount, 0);
         }
         return;
     }

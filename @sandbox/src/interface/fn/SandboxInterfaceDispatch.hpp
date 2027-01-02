@@ -7,6 +7,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/StringUtilities.h>
 #include <string_view>
 
 namespace derivean::sandbox::detail {
@@ -17,14 +18,21 @@ inline constexpr std::string_view lightingButtonPrefix = "lighting_";
 inline void assignElementText(Rml::ElementDocument& document, const std::string& elementIdentifier,
                               const std::string& text) {
     if (Rml::Element* element = document.GetElementById(elementIdentifier); element != nullptr) {
-        element->SetInnerRML(text);
+        const auto* previousRawText = element->GetAttribute("last-raw-text");
+        if (previousRawText != nullptr && previousRawText->GetReference<Rml::String>() == text) {
+            return;
+        }
+        element->SetAttribute("last-raw-text", text);
+        element->SetInnerRML(Rml::StringUtilities::EncodeRml(text));
     }
 }
 
 inline void assignElementClass(Rml::ElementDocument& document, const std::string& elementIdentifier,
                                const std::string& className, bool enabled) {
     if (Rml::Element* element = document.GetElementById(elementIdentifier); element != nullptr) {
-        element->SetClass(className, enabled);
+        if (element->IsClassSet(className) != enabled) {
+            element->SetClass(className, enabled);
+        }
     }
 }
 

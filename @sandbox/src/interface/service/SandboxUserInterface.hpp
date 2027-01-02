@@ -1,6 +1,7 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
+#include "interface-backend/schema/SurfaceInspectorOverlayCacheState.hpp"
 #include "interface-backend/service/EmbeddedInterfaceFileBackend.hpp"
 #include "interface-backend/service/RmlInterfaceHost.hpp"
 #include "interface/schema/SandboxInterfaceCallbacks.hpp"
@@ -42,7 +43,8 @@ class SandboxUserInterface final : public Rml::EventListener {
                                   const SandboxRenderStatistics& renderStatistics);
     void updateToast(const SandboxToastState& toastState);
     void updateSurfaceInspector(const engine::surfaceInspection::SurfacePointInspectionReport* report, bool visible,
-                                const SandboxWorldController& world, bool hideUserInterface);
+                                std::uint64_t reportRevision, const SandboxWorldController& world,
+                                bool hideUserInterface);
 
     [[nodiscard]] SDL_Rect computeSurfaceViewportPixels(std::uint32_t targetWidthPixels,
                                                         std::uint32_t targetHeightPixels,
@@ -94,6 +96,7 @@ class SandboxUserInterface final : public Rml::EventListener {
 
     render::interfaceBackend::EmbeddedInterfaceFileBackend fileBackend_;
     render::interfaceBackend::RmlInterfaceHost host_{};
+    render::interfaceBackend::SurfaceInspectorOverlayCacheState surfaceInspectorOverlayCache_{};
     bool drawerVisible_ = true;
     SandboxInterfaceCallbacks callbacks_{};
 };

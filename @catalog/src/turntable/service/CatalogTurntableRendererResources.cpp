@@ -44,7 +44,6 @@ bool CatalogTurntableRenderer::ensureGeometrySampleBufferCapacity(std::uint32_t 
         return true;
     }
     if (geometrySampleBuffer_ != nullptr) {
-        SDL_WaitForGPUIdle(gpuDevice_);
         SDL_ReleaseGPUBuffer(gpuDevice_, geometrySampleBuffer_);
         geometrySampleBuffer_ = nullptr;
         geometrySampleCapacityPixels_ = 0U;
@@ -104,8 +103,8 @@ bool CatalogTurntableRenderer::uploadStratigraphyIfNeeded(
         .buffer = stratigraphyBuffer_, .offset = 0U, .size = static_cast<Uint32>(sizeof(stratigraphy))};
     SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &destinationRegion, true);
     SDL_EndGPUCopyPass(copyPass);
-    uploadedStratigraphy_ = stratigraphy;
-    stratigraphyUploaded_ = true;
+    pendingUploadedStratigraphy_ = stratigraphy;
+    pendingStratigraphyUpload_ = true;
     return true;
 }
 

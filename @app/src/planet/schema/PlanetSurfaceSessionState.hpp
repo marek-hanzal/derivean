@@ -34,6 +34,10 @@ struct PlanetSurfaceSessionState {
     std::unique_ptr<engine::surfaceExplorer::SurfacePlayerCollision> surfaceCollision;
     std::uint64_t surfaceRevision = 0U;
     std::uint64_t surfaceLandingGeneration = 0U;
+    std::uint64_t lastSynchronizedRunIdentity = 0U;
+    std::uint64_t lastSynchronizedSnapshotRevision = 0U;
+    std::uint64_t lastSynchronizedSurfaceRevision = 0U;
+    bool hasSynchronizedSurfaceState = false;
     SurfaceRenderStatistics renderStatistics{};
     double lastSurfaceCollisionMilliseconds = 0.0;
     bool motionSteppedSinceLiveStep = false;

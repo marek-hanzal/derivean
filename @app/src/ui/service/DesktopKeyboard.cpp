@@ -1,4 +1,4 @@
-// Cohesive desktop keyboard input router (263 lines): handles global overlays (Esc, Tab, F1, F3, F4, F5/F9, I),
+// Cohesive desktop keyboard input router (260 lines): handles global overlays (Esc, Tab, F1, F3, F4, F5/F9, I),
 // form field entry, 3D surface delegation, and orbital/flat-map navigation shortcuts.
 #include "input/keyboard/fn/DesktopKeys.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -64,8 +64,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         if (event.repeat) {
             return;
         }
-        if (!inField && !panelVisibility_.setupVisible && !panelVisibility_.helpVisible &&
-            !panelVisibility_.homeMenuVisible && panelVisibility_.globeAvailable) {
+        if (!inField && !hasBlockingModalOpen() && panelVisibility_.globeAvailable) {
             releaseSurfacePointerLock();
             activate("flatMap");
         } else {
@@ -130,8 +129,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         return;
     }
-    if (key == SDLK_I && !panelVisibility_.homeMenuVisible && !panelVisibility_.setupVisible &&
-        panelVisibility_.globeAvailable) {
+    if (key == SDLK_I && !hasBlockingModalOpen() && panelVisibility_.globeAvailable) {
         if (!event.repeat) {
             if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {
                 toggleSurfaceInspector();
@@ -141,8 +139,7 @@ void DiagnosticHud::handleKeyboard(const SDL_KeyboardEvent& event) {
         }
         return;
     }
-    if (panelVisibility_.setupVisible || panelVisibility_.helpVisible || panelVisibility_.homeMenuVisible ||
-        archiveBrowser_.visible || !planet_) {
+    if (hasBlockingModalOpen() || !planet_) {
         return;
     }
     if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen) {

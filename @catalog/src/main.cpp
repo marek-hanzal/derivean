@@ -1,17 +1,21 @@
+// Cohesive derivean-catalog CLI entry point (256 lines): prints usage, validates all runtime flags and numeric
+// overrides, and dispatches headless capture or interactive lookdev execution.
 #include "application/schema/CatalogRuntimeOptions.hpp"
 #include "application/service/CatalogApplication.hpp"
+#include "device/fn/ParseCommandLineNumber.hpp"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <exception>
 #include <string>
 #include <string_view>
 
 namespace {
+
+constexpr const char* catalogLogPrefix = "[catalog]";
 
 void printCatalogUsage() {
     std::fprintf(
@@ -123,32 +127,84 @@ void printCatalogUsage() {
                 return false;
             }
         } else if (argument == "--width" && index + 1 < argumentCount) {
-            optionsOut.viewportWidthPixels =
-                static_cast<std::uint32_t>(std::max(320L, std::strtol(argumentValues[++index], nullptr, 10)));
+            if (!derivean::render::device::parseClampedViewportDimension(
+                    argumentValues[++index], catalogLogPrefix, "--width", 320L, optionsOut.viewportWidthPixels)) {
+                return false;
+            }
         } else if (argument == "--height" && index + 1 < argumentCount) {
-            optionsOut.viewportHeightPixels =
-                static_cast<std::uint32_t>(std::max(240L, std::strtol(argumentValues[++index], nullptr, 10)));
+            if (!derivean::render::device::parseClampedViewportDimension(
+                    argumentValues[++index], catalogLogPrefix, "--height", 240L, optionsOut.viewportHeightPixels)) {
+                return false;
+            }
         } else if (argument == "--frames" && index + 1 < argumentCount) {
-            optionsOut.benchmarkFramesPerSpecimen =
-                static_cast<std::uint32_t>(std::max(1L, std::strtol(argumentValues[++index], nullptr, 10)));
+            long parsedFrames = 0;
+            if (!derivean::render::device::parseStrictSignedLong(argumentValues[++index], catalogLogPrefix, "--frames",
+                                                                 parsedFrames)) {
+                return false;
+            }
+            optionsOut.benchmarkFramesPerSpecimen = static_cast<std::uint32_t>(std::max(1L, parsedFrames));
         } else if (argument == "--camera-distance" && index + 1 < argumentCount) {
-            optionsOut.cameraDistanceOverrideMeters = std::strtof(argumentValues[++index], nullptr);
+            float parsedValue = 0.0f;
+            if (!derivean::render::device::parseStrictFiniteFloat(argumentValues[++index], catalogLogPrefix,
+                                                                  "--camera-distance", parsedValue)) {
+                return false;
+            }
+            optionsOut.cameraDistanceOverrideMeters = parsedValue;
         } else if (argument == "--camera-azimuth" && index + 1 < argumentCount) {
-            optionsOut.cameraAzimuthOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+            float parsedValue = 0.0f;
+            if (!derivean::render::device::parseStrictFiniteFloat(argumentValues[++index], catalogLogPrefix,
+                                                                  "--camera-azimuth", parsedValue)) {
+                return false;
+            }
+            optionsOut.cameraAzimuthOverrideDegrees = parsedValue;
         } else if (argument == "--camera-elevation" && index + 1 < argumentCount) {
-            optionsOut.cameraElevationOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+            float parsedValue = 0.0f;
+            if (!derivean::render::device::parseStrictFiniteFloat(argumentValues[++index], catalogLogPrefix,
+                                                                  "--camera-elevation", parsedValue)) {
+                return false;
+            }
+            optionsOut.cameraElevationOverrideDegrees = parsedValue;
         } else if (argument == "--camera-target-x" && index + 1 < argumentCount) {
-            optionsOut.cameraTargetXOverrideMeters = std::strtof(argumentValues[++index], nullptr);
+            float parsedValue = 0.0f;
+            if (!derivean::render::device::parseStrictFiniteFloat(argumentValues[++index], catalogLogPrefix,
+                                                                  "--camera-target-x", parsedValue)) {
+                return false;
+            }
+            optionsOut.cameraTargetXOverrideMeters = parsedValue;
         } else if (argument == "--camera-target-y" && index + 1 < argumentCount) {
-            optionsOut.cameraTargetHeightOverrideMeters = std::strtof(argumentValues[++index], nullptr);
+            float parsedValue = 0.0f;
+            if (!derivean::render::device::parseStrictFiniteFloat(argumentValues[++index], catalogLogPrefix,
+                                                                  "--camera-target-y", parsedValue)) {
+                return false;
+            }
+            optionsOut.cameraTargetHeightOverrideMeters = parsedValue;
         } else if (argument == "--camera-target-z" && index + 1 < argumentCount) {
-            optionsOut.cameraTargetZOverrideMeters = std::strtof(argumentValues[++index], nullptr);
+            float parsedValue = 0.0f;
+            if (!derivean::render::device::parseStrictFiniteFloat(argumentValues[++index], catalogLogPrefix,
+                                                                  "--camera-target-z", parsedValue)) {
+                return false;
+            }
+            optionsOut.cameraTargetZOverrideMeters = parsedValue;
         } else if (argument == "--sun-azimuth" && index + 1 < argumentCount) {
-            optionsOut.sunAzimuthOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+            float parsedValue = 0.0f;
+            if (!derivean::render::device::parseStrictFiniteFloat(argumentValues[++index], catalogLogPrefix,
+                                                                  "--sun-azimuth", parsedValue)) {
+                return false;
+            }
+            optionsOut.sunAzimuthOverrideDegrees = parsedValue;
         } else if (argument == "--sun-elevation" && index + 1 < argumentCount) {
-            optionsOut.sunElevationOverrideDegrees = std::strtof(argumentValues[++index], nullptr);
+            float parsedValue = 0.0f;
+            if (!derivean::render::device::parseStrictFiniteFloat(argumentValues[++index], catalogLogPrefix,
+                                                                  "--sun-elevation", parsedValue)) {
+                return false;
+            }
+            optionsOut.sunElevationOverrideDegrees = parsedValue;
         } else if (argument == "--matter-class" && index + 1 < argumentCount) {
-            const long parsedClass = std::strtol(argumentValues[++index], nullptr, 10);
+            long parsedClass = 0;
+            if (!derivean::render::device::parseStrictSignedLong(argumentValues[++index], catalogLogPrefix,
+                                                                 "--matter-class", parsedClass)) {
+                return false;
+            }
             optionsOut.matterClassOverride = static_cast<std::uint32_t>(std::clamp(parsedClass, 0L, 27L));
         } else {
             std::fprintf(stderr, "[catalog] Unknown or incomplete argument: %s\n", argumentValues[index]);

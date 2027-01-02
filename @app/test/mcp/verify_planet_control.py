@@ -318,6 +318,8 @@ def verify_surface_landing_unlock_contract(client, previous_run):
     assert closed_overlay["overlayVisible"] is False, closed_overlay
     moved = client.call("game_move_surface", {"forward": 1.0, "durationSeconds": 0.5})
     assert moved["surface"]["active"] is True, moved["surface"]
+    client.call("game_move_surface", {"forward": 1.0, "durationSeconds": 60.1}, expect_error=True)
+    client.call("game_move_surface", {"forward": 1.0, "durationSeconds": -1.0}, expect_error=True)
     # Grounded walkers straddling a 1-voxel (0.25 m) stair edge sit up to maximumWalkingStepHeightMeters (0.375 m) above center support.
     assert moved["surface"]["altitudeMeters"] <= 0.375 + 1.0e-6, moved["surface"]
     flat = client.call("game_move_surface", {"flatMap": True})
@@ -383,6 +385,8 @@ def verify_precision(binary):
             "runIdentity", "revision", "numerator", "denominator"}
         cruise_speed = schemas["game_move_surface"]["properties"]["cruiseMetersPerSecond"]
         assert (cruise_speed["type"], cruise_speed["minimum"], cruise_speed["maximum"]) == ("number", 4, 120)
+        duration_seconds = schemas["game_move_surface"]["properties"]["durationSeconds"]
+        assert (duration_seconds["type"], duration_seconds["minimum"], duration_seconds["maximum"]) == ("number", 0, 60)
         view_properties = schemas["game_set_view"]["properties"]
         assert view_properties["showContours"]["type"] == "boolean"
         assert view_properties["performanceOverlayVisible"]["type"] == "boolean"

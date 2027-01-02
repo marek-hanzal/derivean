@@ -20,6 +20,7 @@ enum class LinePollStatus {
 class LocalJsonRpcTransport {
   public:
     static constexpr std::size_t maximumLineBytes = 32U * 1024U;
+    static constexpr std::size_t maximumOutgoingBytes = 4U * 1024U * 1024U;
 
     [[nodiscard]] bool open();
 
@@ -43,12 +44,16 @@ class LocalJsonRpcTransport {
     void disconnectAndReset() noexcept;
 
   private:
+    [[nodiscard]] bool flushPendingOutbound() noexcept;
+
     LocalSocketServer socket_;
     std::size_t sentBytes_ = 0U;
     std::string inputBuffer_;
     std::string pendingReply_;
     std::optional<std::chrono::steady_clock::time_point> stalledSince_;
     bool discardingOversizedLine_ = false;
+    bool readClosed_ = false;
+    bool outboundFailed_ = false;
 };
 
 } // namespace derivean::render::localSocket

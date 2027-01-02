@@ -43,12 +43,19 @@ class SandboxApplication final {
     [[nodiscard]] bool initializeGraphicsAndSubsystems(SDL_Window* window, std::uint32_t viewportWidthPixels,
                                                        std::uint32_t viewportHeightPixels, float displayDensityScale,
                                                        bool hideUserInterface);
+    [[nodiscard]] bool initializeUserInterface(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
+                                               float displayDensityScale);
+    void resolveActiveTargetPixelDimensions(std::uint32_t& widthPixelsOut,
+                                            std::uint32_t& heightPixelsOut) const noexcept;
     void shutdownGraphicsAndSubsystems() noexcept;
+    static void installTerminationSignalHandlers() noexcept;
+    [[nodiscard]] static bool isTerminationSignalRequested() noexcept;
 
     [[nodiscard]] bool recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
                                                        std::uint32_t widthPixels, std::uint32_t heightPixels,
                                                        bool hideUserInterface, bool allowProgressiveStreaming);
-    [[nodiscard]] bool submitCommandBufferAndFinalize(SDL_GPUCommandBuffer* commandBuffer, bool drawSucceeded);
+    [[nodiscard]] bool submitCommandBufferAndFinalize(SDL_GPUCommandBuffer* commandBuffer, bool drawSucceeded,
+                                                      bool acquiredSwapchainTexture);
     [[nodiscard]] bool renderFrameToTexture(SDL_GPUTexture* colorTarget, std::uint32_t widthPixels,
                                             std::uint32_t heightPixels, bool hideUserInterface,
                                             bool allowProgressiveStreaming);
@@ -95,6 +102,7 @@ class SandboxApplication final {
     bool drawerCapturedPointer_ = false;
     bool surfaceInspectorVisible_ = false;
     std::optional<engine::surfaceInspection::SurfacePointInspectionReport> surfaceInspectionReport_{};
+    std::uint64_t surfaceInspectionReportRevision_ = 0U;
     bool pendingSurfaceJump_ = false;
     std::uint64_t lastSpacePressNanoseconds_ = 0U;
     std::bitset<SDL_SCANCODE_COUNT> heldScancodes_{};

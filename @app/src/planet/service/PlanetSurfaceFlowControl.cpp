@@ -128,9 +128,9 @@ void PlanetControl::refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapsh
                                 &snapshot);
                             committed) {
                             attachActiveFlowState(surface, *surfaceFlow_.store, *committed, radiusMeters);
-                            applySurfaceExplorerGroundReadings(surface, radiusMeters);
+                            applySurfaceExplorerGroundReadings(surface, radiusMeters, &snapshot);
                             surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-                            presentation_.prepared.reset();
+                            invalidatePreparedFrame();
                             promotedReadyPrefetch = true;
                         }
                     } else {

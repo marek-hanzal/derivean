@@ -1,5 +1,7 @@
 #pragma once
 
+#include "planet-columns/fn/ColumnCrustProperties.hpp"
+#include "planet-run/schema/Snapshot.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-flow-patch/constant/SurfaceFlowPatchSettings.hpp"
@@ -18,7 +20,7 @@ namespace derivean::engine::surfaceSession {
 // sea-ice cover directly beneath the 3D surface explorer.
 [[nodiscard]] inline SurfaceExplorerGroundReadings sampleSurfaceExplorerGroundReadings(
     const surfaceExplorer::SurfaceRelief* relief, const surfaceExplorer::SurfaceExplorer& explorer,
-    double planetRadiusMeters) noexcept {
+    double planetRadiusMeters, const planetRun::Snapshot* snapshot = nullptr) noexcept {
     SurfaceExplorerGroundReadings readings{};
     if (relief == nullptr) {
         return readings;
@@ -35,6 +37,17 @@ namespace derivean::engine::surfaceSession {
         (std::isfinite(surfaceSample.surfaceTemperatureKelvin) && surfaceSample.surfaceTemperatureKelvin > 0.0f)
             ? static_cast<double>(surfaceSample.surfaceTemperatureKelvin)
             : 0.0;
+    if (snapshot != nullptr) {
+        if (const auto* columns = snapshot->columns();
+            columns != nullptr && surfaceSample.nearestColumnIndex < columns->columnCount()) {
+            const auto bulkCrust =
+                simulation::planetColumns::computeColumnCrustBulkProperties(*columns, surfaceSample.nearestColumnIndex);
+            if (std::isfinite(bulkCrust.ironMassFraction)) {
+                readings.surfaceIronMassFraction = std::clamp(bulkCrust.ironMassFraction, 0.0, 1.0);
+                readings.hasSurfaceIronMassFraction = true;
+            }
+        }
+    }
     readings.surfaceLiquidMassFraction =
         std::isfinite(surfaceSample.liquidMassFraction)
             ? std::clamp(static_cast<double>(surfaceSample.liquidMassFraction), 0.0, 1.0)

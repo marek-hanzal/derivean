@@ -31,12 +31,16 @@ nlohmann::json SandboxApplication::captureMcpScreenshot(bool hideUserInterface) 
         }
     }
 
-    const std::uint32_t targetWidth =
-        activeWindow_ != nullptr ? userInterface_.viewportWidthPixels() : activeOptions_.viewportWidthPixels;
-    const std::uint32_t targetHeight =
-        activeWindow_ != nullptr ? userInterface_.viewportHeightPixels() : activeOptions_.viewportHeightPixels;
-    const std::uint32_t widthPixels = std::max(targetWidth, 1U);
-    const std::uint32_t heightPixels = std::max(targetHeight, 1U);
+    std::uint32_t widthPixels = 1U;
+    std::uint32_t heightPixels = 1U;
+    resolveActiveTargetPixelDimensions(widthPixels, heightPixels);
+    if (!hideUserInterface && !userInterfaceInitialized_) {
+        const float displayDensityScale =
+            activeWindow_ != nullptr ? std::max(SDL_GetWindowPixelDensity(activeWindow_), 1.0f) : 1.0f;
+        if (!initializeUserInterface(widthPixels, heightPixels, displayDensityScale)) {
+            return nullptr;
+        }
+    }
 
     SDL_GPUTexture* colorTarget = offscreenTarget_.prepare(
         graphicsDevice_.deviceHandle(), graphicsDevice_.swapchainFormat(), widthPixels, heightPixels);

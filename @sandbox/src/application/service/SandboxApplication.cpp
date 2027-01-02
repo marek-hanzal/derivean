@@ -1,3 +1,5 @@
+// Cohesive SandboxApplication lifecycle and subsystem orchestration (272 lines): owns signal registration,
+// GPU/window/UI/renderer initialization, top-level run dispatch, and deterministic teardown.
 #include "application/service/SandboxApplication.hpp"
 
 #include <atomic>
@@ -55,23 +57,40 @@ int SandboxApplication::run(const SandboxRuntimeOptions& options) {
     return runInteractive(options);
 }
 
-bool SandboxApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std::uint32_t viewportWidthPixels,
-                                                         std::uint32_t viewportHeightPixels, float displayDensityScale,
-                                                         bool hideUserInterface) {
-    if (graphicsInitialized_) {
+void SandboxApplication::installTerminationSignalHandlers() noexcept {
+    installSignalHandlers();
+}
+
+bool SandboxApplication::isTerminationSignalRequested() noexcept {
+    return sandboxStopRequested.load(std::memory_order_relaxed);
+}
+
+void SandboxApplication::resolveActiveTargetPixelDimensions(std::uint32_t& widthPixelsOut,
+                                                            std::uint32_t& heightPixelsOut) const noexcept {
+    if (activeWindow_ != nullptr) {
+        int windowWidthPixels = 0;
+        int windowHeightPixels = 0;
+        if (SDL_GetWindowSizeInPixels(activeWindow_, &windowWidthPixels, &windowHeightPixels) &&
+            windowWidthPixels > 0 && windowHeightPixels > 0) {
+            widthPixelsOut = static_cast<std::uint32_t>(windowWidthPixels);
+            heightPixelsOut = static_cast<std::uint32_t>(windowHeightPixels);
+            return;
+        }
+    }
+    if (userInterfaceInitialized_) {
+        widthPixelsOut = std::max(userInterface_.viewportWidthPixels(), 1U);
+        heightPixelsOut = std::max(userInterface_.viewportHeightPixels(), 1U);
+        return;
+    }
+    widthPixelsOut = std::max(activeOptions_.viewportWidthPixels, 1U);
+    heightPixelsOut = std::max(activeOptions_.viewportHeightPixels, 1U);
+}
+
+bool SandboxApplication::initializeUserInterface(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels,
+                                                 float displayDensityScale) {
+    if (userInterfaceInitialized_) {
         return true;
     }
-    if (!graphicsDevice_.initialize(window)) {
-        std::fprintf(stderr, "[sandbox] GraphicsDevice initialization failed: %s\n", SDL_GetError());
-        return false;
-    }
-    surfaceRenderer_.setSharedWorkQueue(world_.sharedWorkQueue());
-    if (!skyTextures_.initialize(graphicsDevice_) || !surfaceRenderer_.initialize(graphicsDevice_)) {
-        std::fprintf(stderr, "[sandbox] Surface renderer initialization failed: %s\n", SDL_GetError());
-        shutdownGraphicsAndSubsystems();
-        return false;
-    }
-
     SandboxInterfaceCallbacks callbacks{};
     callbacks.onSelectScene = [this](std::size_t sceneIndex) {
         if (auto outcome = world_.selectScene(sceneIndex); !outcome) {
@@ -79,6 +98,7 @@ bool SandboxApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
         } else {
             surfaceInspectorVisible_ = false;
             surfaceInspectionReport_.reset();
+            ++surfaceInspectionReportRevision_;
             synchronizeInterface();
             showToast("Teleported to " + std::string(world_.activeSceneDescriptor().displayName));
         }
@@ -129,15 +149,36 @@ bool SandboxApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std
         copySurfaceInspectionReport();
     };
 
-    if (!hideUserInterface) {
-        if (!userInterface_.initialize(graphicsDevice_, viewportWidthPixels, viewportHeightPixels, displayDensityScale,
-                                       std::move(callbacks))) {
-            std::fprintf(stderr, "[sandbox] RmlUi initialization failed.\n");
-            shutdownGraphicsAndSubsystems();
-            return false;
-        }
-        userInterfaceInitialized_ = true;
-        synchronizeInterface();
+    if (!userInterface_.initialize(graphicsDevice_, viewportWidthPixels, viewportHeightPixels, displayDensityScale,
+                                   std::move(callbacks))) {
+        std::fprintf(stderr, "[sandbox] RmlUi initialization failed.\n");
+        return false;
+    }
+    userInterfaceInitialized_ = true;
+    synchronizeInterface();
+    return true;
+}
+
+bool SandboxApplication::initializeGraphicsAndSubsystems(SDL_Window* window, std::uint32_t viewportWidthPixels,
+                                                         std::uint32_t viewportHeightPixels, float displayDensityScale,
+                                                         bool hideUserInterface) {
+    if (graphicsInitialized_) {
+        return true;
+    }
+    if (!graphicsDevice_.initialize(window)) {
+        std::fprintf(stderr, "[sandbox] GraphicsDevice initialization failed: %s\n", SDL_GetError());
+        return false;
+    }
+    surfaceRenderer_.setSharedWorkQueue(world_.sharedWorkQueue());
+    if (!skyTextures_.initialize(graphicsDevice_) || !surfaceRenderer_.initialize(graphicsDevice_)) {
+        std::fprintf(stderr, "[sandbox] Surface renderer initialization failed: %s\n", SDL_GetError());
+        shutdownGraphicsAndSubsystems();
+        return false;
+    }
+    if (!hideUserInterface &&
+        !initializeUserInterface(viewportWidthPixels, viewportHeightPixels, displayDensityScale)) {
+        shutdownGraphicsAndSubsystems();
+        return false;
     }
 
     graphicsInitialized_ = true;
@@ -198,7 +239,8 @@ void SandboxApplication::synchronizeInterface() {
     if (userInterfaceInitialized_) {
         userInterface_.synchronizeWorldState(world_);
         userInterface_.updateSurfaceInspector(surfaceInspectionReport_ ? &*surfaceInspectionReport_ : nullptr,
-                                              surfaceInspectorVisible_, world_, activeOptions_.hideUserInterface);
+                                              surfaceInspectorVisible_, surfaceInspectionReportRevision_, world_,
+                                              activeOptions_.hideUserInterface);
     }
 }
 

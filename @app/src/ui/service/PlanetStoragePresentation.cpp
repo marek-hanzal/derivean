@@ -1,4 +1,4 @@
-// Cohesive HUD archive browser and storage status presentation (271 lines): owns storage button availability,
+// Cohesive HUD archive browser and storage status presentation (285 lines): owns storage button availability,
 // archive/checkpoint picker list rendering, and quick-save/load action dispatch on DiagnosticHud.
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
 #include "planet/service/PlanetControl.hpp"
@@ -77,9 +77,15 @@ void DiagnosticHud::updateStorageButtons(bool refreshDirectoryListing) {
     if (planet_ == nullptr) {
         archiveBrowser_.hasSavedArchives = false;
         archiveBrowser_.archiveAvailabilityLoaded = false;
-    } else if (refreshDirectoryListing || !archiveBrowser_.archiveAvailabilityLoaded) {
-        archiveBrowser_.hasSavedArchives = !planet_->listSavedPlanetArchives().empty();
-        archiveBrowser_.archiveAvailabilityLoaded = true;
+        archiveBrowser_.lastObservedStorageGeneration = 0U;
+    } else {
+        const std::uint64_t currentGeneration = planet_->storageGeneration();
+        const bool generationChanged = currentGeneration != archiveBrowser_.lastObservedStorageGeneration;
+        if (refreshDirectoryListing || !archiveBrowser_.archiveAvailabilityLoaded || generationChanged) {
+            archiveBrowser_.hasSavedArchives = !planet_->listSavedPlanetArchives().empty();
+            archiveBrowser_.archiveAvailabilityLoaded = true;
+            archiveBrowser_.lastObservedStorageGeneration = currentGeneration;
+        }
     }
     element(*document_, "menuSavePlanet").SetClass("inactive", !hasCommittedSnapshot);
     element(*document_, "loadPlanet").SetClass("inactive", !archiveBrowser_.hasSavedArchives);
@@ -91,6 +97,11 @@ void DiagnosticHud::openArchiveBrowser() {
         return;
     }
     archiveBrowser_.archives = planet_->listSavedPlanetArchives();
+    archiveBrowser_.hasSavedArchives = !archiveBrowser_.archives.empty();
+    archiveBrowser_.archiveAvailabilityLoaded = true;
+    archiveBrowser_.lastObservedStorageGeneration = planet_->storageGeneration();
+    element(*document_, "loadPlanet").SetClass("inactive", !archiveBrowser_.hasSavedArchives);
+    element(*document_, "menuLoadPlanet").SetClass("inactive", !archiveBrowser_.hasSavedArchives);
     archiveBrowser_.selectedArchiveIndex = 0U;
     archiveBrowser_.selectedCheckpointStep.reset();
     if (!archiveBrowser_.archives.empty() && !archiveBrowser_.archives[0].summary.checkpoints.empty()) {
@@ -189,7 +200,10 @@ bool DiagnosticHud::handleStorageAction(const std::string& action) {
                                           static_cast<unsigned long long>(saved->checkpointCount), megabytes),
                               false);
             panelVisibility_.homeMenuVisible = false;
-            updateStorageButtons(true);
+            archiveBrowser_.hasSavedArchives = true;
+            archiveBrowser_.archiveAvailabilityLoaded = true;
+            archiveBrowser_.lastObservedStorageGeneration = planet_->storageGeneration();
+            updateStorageButtons(false);
             updateLayout();
         }
         return true;

@@ -96,6 +96,13 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
         return std::unexpected("Specify at least one surface motion or state parameter.");
     }
 
+    constexpr double maximumSurfaceMotionDurationSeconds = 60.0;
+    const double durationSeconds = arguments.value("durationSeconds", 0.0);
+    if (!std::isfinite(durationSeconds) || durationSeconds < 0.0 ||
+        durationSeconds > maximumSurfaceMotionDurationSeconds) {
+        return std::unexpected("durationSeconds must be finite and in [0, 60].");
+    }
+
     auto teleport =
         parseOptionalDirection(arguments, "teleportDirection", "teleportLatitudeDegrees", "teleportLongitudeDegrees");
     if (!teleport) {
@@ -163,7 +170,6 @@ PlanetControl::Result handleMoveSurfaceMcp(PlanetControl& planet, const nlohmann
         }
     }
 
-    const double durationSeconds = arguments.value("durationSeconds", 0.0);
     if (durationSeconds > 0.0) {
         engine::surfaceExplorer::SurfaceMotion motion{};
         motion.forward = arguments.value("forward", 0.0);

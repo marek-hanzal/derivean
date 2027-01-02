@@ -1,3 +1,5 @@
+// Cohesive `.drvsession` player-session binary encoder/decoder (253 lines): serializes and validates orbital view,
+// surface explorer kinematics, flashlight, and live edit deltas against the planet archive identity hash.
 #include "planet-persistence/fn/SerializePlayerSession.hpp"
 
 #include "planet-persistence/constant/PlanetArchiveConstants.hpp"
@@ -5,6 +7,7 @@
 #include "planet-persistence/fn/AtomicFileOperations.hpp"
 #include "planet-persistence/fn/BinaryArchiveBuffer.hpp"
 #include "planet-persistence/fn/BinaryArchiveVisitors.hpp"
+#include "planet-persistence/fn/ValidatePlayerSessionState.hpp"
 
 #include <cstring>
 #include <format>
@@ -167,6 +170,12 @@ std::expected<PlayerSessionState, std::string> loadPlayerSession(
     if (auto status = reader.readBoolean(hasSelection); !status) {
         return std::unexpected(std::move(status.error()));
     }
+    if (encodedLayer > static_cast<std::uint32_t>(planetView::Layer::biogenicCarbonate)) {
+        return std::unexpected("Unknown orbital layer in player session");
+    }
+    if (encodedVectorOverlay > static_cast<std::uint32_t>(planetView::VectorOverlayMode::MantleVelocity)) {
+        return std::unexpected("Unknown vector overlay mode in player session");
+    }
     session.orbitalView.layer = static_cast<planetView::Layer>(encodedLayer);
     session.orbitalView.vectorOverlay = static_cast<planetView::VectorOverlayMode>(encodedVectorOverlay);
     if (hasSelection) {
@@ -234,6 +243,9 @@ std::expected<PlayerSessionState, std::string> loadPlayerSession(
     }
     if (reader.remainingBytes() != 0U) {
         return std::unexpected("Unexpected trailing bytes in player session file");
+    }
+    if (auto validSession = validatePlayerSessionState(session); !validSession) {
+        return std::unexpected(std::move(validSession.error()));
     }
     return session;
 }

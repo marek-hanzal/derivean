@@ -52,7 +52,17 @@ bool shouldRetryLater() {
 }
 #endif
 
-int normalizeTransferCount(int transferredBytes) {
+int normalizeReceiveCount(int transferredBytes) {
+    if (transferredBytes > 0) {
+        return transferredBytes;
+    }
+    if (transferredBytes == 0) {
+        return -1;
+    }
+    return shouldRetryLater() ? 0 : -2;
+}
+
+int normalizeSendCount(int transferredBytes) {
     if (transferredBytes < 0 && shouldRetryLater()) {
         return 0;
     }
@@ -145,14 +155,14 @@ void LocalSocketServer::acceptConnection() noexcept {
 }
 
 int LocalSocketServer::receive(std::span<char> destinationBytes) const noexcept {
-    return normalizeTransferCount(
+    return normalizeReceiveCount(
         static_cast<int>(recv(clientHandle_, destinationBytes.data(), static_cast<int>(destinationBytes.size()), 0)));
 }
 
 int LocalSocketServer::send(std::string_view sourceBytes) const noexcept {
     // Limit a large response to bounded writes per wake.
     const auto writeCount = static_cast<int>(std::min<std::size_t>(sourceBytes.size(), 256U * 1024U));
-    return normalizeTransferCount(static_cast<int>(::send(clientHandle_, sourceBytes.data(), writeCount, 0)));
+    return normalizeSendCount(static_cast<int>(::send(clientHandle_, sourceBytes.data(), writeCount, 0)));
 }
 
 } // namespace derivean::render::localSocket

@@ -87,17 +87,22 @@ bool SandboxApplication::recordSurfaceAndOverlayCommands(SDL_GPUCommandBuffer* c
 
     if (!hideUserInterface && userInterfaceInitialized_) {
         if (surfaceInspectorVisible_ && surfaceInspectionReport_.has_value()) {
-            userInterface_.updateSurfaceInspector(&*surfaceInspectionReport_, true, world_, hideUserInterface);
+            userInterface_.updateSurfaceInspector(&*surfaceInspectionReport_, true, surfaceInspectionReportRevision_,
+                                                  world_, hideUserInterface);
         }
         return userInterface_.renderOverlay(commandBuffer, colorTarget);
     }
     return true;
 }
 
-bool SandboxApplication::submitCommandBufferAndFinalize(SDL_GPUCommandBuffer* commandBuffer, bool drawSucceeded) {
+bool SandboxApplication::submitCommandBufferAndFinalize(SDL_GPUCommandBuffer* commandBuffer, bool drawSucceeded,
+                                                        bool acquiredSwapchainTexture) {
     bool submitted = false;
     if (drawSucceeded) {
         submitted = SDL_SubmitGPUCommandBuffer(commandBuffer);
+    } else if (acquiredSwapchainTexture) {
+        // SDL3 forbids canceling a command buffer once a swapchain texture has been acquired on it.
+        static_cast<void>(SDL_SubmitGPUCommandBuffer(commandBuffer));
     } else {
         SDL_CancelGPUCommandBuffer(commandBuffer);
     }
@@ -124,7 +129,7 @@ bool SandboxApplication::renderFrameToTexture(SDL_GPUTexture* colorTarget, std::
     }
     const bool drawSucceeded = recordSurfaceAndOverlayCommands(commandBuffer, colorTarget, widthPixels, heightPixels,
                                                                hideUserInterface, allowProgressiveStreaming);
-    return submitCommandBufferAndFinalize(commandBuffer, drawSucceeded);
+    return submitCommandBufferAndFinalize(commandBuffer, drawSucceeded, false);
 }
 
 bool SandboxApplication::renderToSwapchain(SDL_Window* window, bool hideUserInterface) {
@@ -157,12 +162,13 @@ bool SandboxApplication::renderToSwapchain(SDL_Window* window, bool hideUserInte
 
     const bool drawSucceeded = recordSurfaceAndOverlayCommands(commandBuffer, swapchainTexture, swapchainWidth,
                                                                swapchainHeight, hideUserInterface, true);
-    return submitCommandBufferAndFinalize(commandBuffer, drawSucceeded);
+    return submitCommandBufferAndFinalize(commandBuffer, drawSucceeded, true);
 }
 
 void SandboxApplication::triggerInteractiveScreenshot(bool hideUserInterface) {
-    const std::uint32_t widthPixels = std::max(userInterface_.viewportWidthPixels(), 1U);
-    const std::uint32_t heightPixels = std::max(userInterface_.viewportHeightPixels(), 1U);
+    std::uint32_t widthPixels = 1U;
+    std::uint32_t heightPixels = 1U;
+    resolveActiveTargetPixelDimensions(widthPixels, heightPixels);
     SDL_GPUTexture* colorTarget = offscreenTarget_.prepare(
         graphicsDevice_.deviceHandle(), graphicsDevice_.swapchainFormat(), widthPixels, heightPixels);
     if (colorTarget == nullptr ||

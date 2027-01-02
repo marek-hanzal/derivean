@@ -15,7 +15,20 @@
 #include <string>
 #include <vector>
 
+namespace derivean::core {
+class WorkQueue;
+} // namespace derivean::core
+
 namespace derivean::engine::planetPersistence {
+
+struct RecordedRunCheckpointMetadata {
+    std::uint64_t runIdentity = 0U;
+    std::uint64_t checkpointIntervalMegayears = defaultCheckpointIntervalMegayears;
+    std::optional<std::filesystem::path> sourceArchivePath{};
+    std::array<std::uint8_t, 32> sourcePlanetIdentityHash{};
+    std::uint64_t loadedCheckpointStep = 0U;
+    std::uint64_t loadedSnapshotRevision = 0U;
+};
 
 struct RecordedRunCheckpoints {
     std::uint64_t runIdentity = 0U;
@@ -37,6 +50,8 @@ class DeepTimeCheckpointRecorder final {
 
     void resetForFreshRun(std::uint64_t runIdentity,
                           std::uint64_t checkpointIntervalMegayears = defaultCheckpointIntervalMegayears);
+    void ensureFreshRunInitialized(std::uint64_t runIdentity,
+                                   std::uint64_t checkpointIntervalMegayears = defaultCheckpointIntervalMegayears);
 
     void resetForLoadedArchive(std::uint64_t runIdentity, const std::filesystem::path& sourceArchivePath,
                                const PlanetArchiveHeader& archiveHeader,
@@ -44,15 +59,17 @@ class DeepTimeCheckpointRecorder final {
 
     void onSnapshotCommitted(std::uint64_t runIdentity, const planetRun::Configuration& configuration,
                              const std::shared_ptr<const planetRun::Snapshot>& previousSnapshot,
-                             const std::shared_ptr<const planetRun::Snapshot>& committedSnapshot);
+                             const std::shared_ptr<const planetRun::Snapshot>& committedSnapshot,
+                             core::WorkQueue* workQueue = nullptr);
 
+    [[nodiscard]] RecordedRunCheckpointMetadata snapshotMetadata() const;
     [[nodiscard]] RecordedRunCheckpoints snapshotRecordedState() const;
 
     // Writes all recorded checkpoints plus the current committed snapshot into one immutable `.drvplanet` archive.
     // Deduplicates checkpoints by (step, revision) and copies pre-loaded checkpoints without recompression.
     [[nodiscard]] std::expected<PlanetArchiveSummary, std::string> writeArchiveWithCurrentSnapshot(
         const std::filesystem::path& destinationArchivePath, const planetRun::Configuration& configuration,
-        const planetRun::Snapshot& currentSnapshot) const;
+        const planetRun::Snapshot& currentSnapshot, core::WorkQueue* workQueue = nullptr) const;
 
   private:
     mutable std::mutex mutex_{};

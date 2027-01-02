@@ -36,14 +36,13 @@ std::expected<engine::surfaceInspection::SurfacePointInspectionReport, std::stri
         }
     }
 
-    const std::uint32_t widthPixels =
-        userInterfaceInitialized_ ? userInterface_.viewportWidthPixels() : activeOptions_.viewportWidthPixels;
-    const std::uint32_t heightPixels =
-        userInterfaceInitialized_ ? userInterface_.viewportHeightPixels() : activeOptions_.viewportHeightPixels;
+    std::uint32_t widthPixels = 1U;
+    std::uint32_t heightPixels = 1U;
+    resolveActiveTargetPixelDimensions(widthPixels, heightPixels);
     const SDL_Rect stageViewport =
         userInterfaceInitialized_
             ? userInterface_.computeSurfaceViewportPixels(widthPixels, heightPixels, activeOptions_.hideUserInterface)
-            : SDL_Rect{0, 0, static_cast<int>(std::max(widthPixels, 1U)), static_cast<int>(std::max(heightPixels, 1U))};
+            : SDL_Rect{0, 0, static_cast<int>(widthPixels), static_cast<int>(heightPixels)};
     const double aspectRatio =
         stageViewport.h > 0 ? (static_cast<double>(stageViewport.w) / static_cast<double>(stageViewport.h)) : 1.6;
 
@@ -74,10 +73,12 @@ std::expected<engine::surfaceInspection::SurfacePointInspectionReport, std::stri
         if (*showOverlay) {
             surfaceInspectionReport_ = report;
             surfaceInspectorVisible_ = true;
+            ++surfaceInspectionReportRevision_;
             releasePointerLock(activeWindow_);
         } else {
             surfaceInspectorVisible_ = false;
             surfaceInspectionReport_.reset();
+            ++surfaceInspectionReportRevision_;
         }
         synchronizeInterface();
     }
@@ -120,6 +121,7 @@ void SandboxApplication::closeSurfaceInspector() {
     }
     surfaceInspectorVisible_ = false;
     surfaceInspectionReport_.reset();
+    ++surfaceInspectionReportRevision_;
     synchronizeInterface();
 }
 
@@ -138,18 +140,21 @@ void SandboxApplication::copySurfaceInspectionReport() {
 
 void SandboxApplication::inspectSurfaceAtLogicalPoint(float logicalCoordinateX, float logicalCoordinateY,
                                                       bool hideUserInterface) {
-    const std::uint32_t widthPixels =
-        userInterfaceInitialized_ ? userInterface_.viewportWidthPixels() : activeOptions_.viewportWidthPixels;
-    const std::uint32_t heightPixels =
-        userInterfaceInitialized_ ? userInterface_.viewportHeightPixels() : activeOptions_.viewportHeightPixels;
+    std::uint32_t widthPixels = 1U;
+    std::uint32_t heightPixels = 1U;
+    resolveActiveTargetPixelDimensions(widthPixels, heightPixels);
     const SDL_Rect stageViewport =
         userInterfaceInitialized_
             ? userInterface_.computeSurfaceViewportPixels(widthPixels, heightPixels, hideUserInterface)
-            : SDL_Rect{0, 0, static_cast<int>(std::max(widthPixels, 1U)), static_cast<int>(std::max(heightPixels, 1U))};
+            : SDL_Rect{0, 0, static_cast<int>(widthPixels), static_cast<int>(heightPixels)};
     if (stageViewport.w <= 0 || stageViewport.h <= 0) {
         return;
     }
-    const double density = userInterfaceInitialized_ ? static_cast<double>(userInterface_.displayDensityScale()) : 1.0;
+    const double density =
+        userInterfaceInitialized_
+            ? static_cast<double>(userInterface_.displayDensityScale())
+            : (activeWindow_ != nullptr ? static_cast<double>(std::max(SDL_GetWindowPixelDensity(activeWindow_), 1.0f))
+                                        : 1.0);
     const double pixelX = static_cast<double>(logicalCoordinateX) * density;
     const double pixelY = static_cast<double>(logicalCoordinateY) * density;
     const double normalizedX =

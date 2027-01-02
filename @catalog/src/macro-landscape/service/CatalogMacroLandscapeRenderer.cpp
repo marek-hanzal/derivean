@@ -1,6 +1,6 @@
 // Cohesive CatalogMacroLandscapeRenderer GPU resource ownership, shared @render MesoSurfaceEvolutionPipeline bake
 // handoff, zero-hole adaptive quadtree subdivision with stationary-camera dirty caching, and single-command Reverse-Z
-// indirect terrain + standing-water rasterization (420 lines).
+// indirect terrain + standing-water rasterization (481 lines).
 #include "macro-landscape/service/CatalogMacroLandscapeRenderer.hpp"
 
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
@@ -176,7 +176,6 @@ bool CatalogMacroLandscapeRenderer::ensureDepthTargetCapacity(std::uint32_t targ
         return true;
     }
     if (depthTargetTexture_ != nullptr) {
-        SDL_WaitForGPUIdle(gpuDevice_);
         SDL_ReleaseGPUTexture(gpuDevice_, depthTargetTexture_);
         depthTargetTexture_ = nullptr;
     }

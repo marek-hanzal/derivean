@@ -1,3 +1,5 @@
+// Cohesive CatalogApplication interactive event loop (263 lines): handles SDL window/input events, viewport
+// resize, keyboard shortcuts, and sidebar UI action dispatch for turntable and macro-landscape specimens.
 #include "application/service/CatalogApplication.hpp"
 
 #include "device/fn/WindowViewportMetrics.hpp"
@@ -92,13 +94,22 @@ void CatalogApplication::handleInteractiveEvent(const SDL_Event& event, SDL_Wind
             const float pixelDensity = std::max(SDL_GetWindowPixelDensity(window), 1.0f);
             const float deltaHorizontalPixels = deltaLogicalX * pixelDensity;
             const float deltaVerticalPixels = deltaLogicalY * pixelDensity;
-            const SDL_Rect stageRectangle = userInterface_.computeTurntableViewportPixels(hideUserInterface);
-            if (activeDragMode_ == DragMode::Orbit) {
-                orbitCatalogCamera(cameraState_, deltaHorizontalPixels, deltaVerticalPixels,
-                                   static_cast<float>(stageRectangle.h));
+            float stageHeightPixels = 900.0f;
+            if (!hideUserInterface) {
+                const SDL_Rect stageRectangle = userInterface_.computeTurntableViewportPixels(false);
+                stageHeightPixels = static_cast<float>(std::max(stageRectangle.h, 1));
             } else {
-                panCatalogCamera(cameraState_, deltaHorizontalPixels, deltaVerticalPixels,
-                                 static_cast<float>(stageRectangle.h));
+                int windowWidthPixels = 0;
+                int windowHeightPixels = 0;
+                if (SDL_GetWindowSizeInPixels(window, &windowWidthPixels, &windowHeightPixels) &&
+                    windowHeightPixels > 0) {
+                    stageHeightPixels = static_cast<float>(windowHeightPixels);
+                }
+            }
+            if (activeDragMode_ == DragMode::Orbit) {
+                orbitCatalogCamera(cameraState_, deltaHorizontalPixels, deltaVerticalPixels, stageHeightPixels);
+            } else {
+                panCatalogCamera(cameraState_, deltaHorizontalPixels, deltaVerticalPixels, stageHeightPixels);
             }
         } else if (!hideUserInterface && userInterface_.sidebarVisible()) {
             userInterface_.processPointerMotion(logicalX, logicalY);
@@ -172,9 +183,13 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
     lightingState_.clayGeometryMode = options.clayGeometryMode;
     referenceGridEnabled_ = options.referenceGridEnabledOverride.value_or(true);
     if (options.singleSpecimenIdentifier) {
-        if (const auto requested = findCatalogSpecimenByIdentifier(*options.singleSpecimenIdentifier); requested) {
-            selectSpecimen(*requested);
+        const auto requested = findCatalogSpecimenByIdentifier(*options.singleSpecimenIdentifier);
+        if (!requested) {
+            std::fprintf(stderr, "[catalog] Unknown --specimen identifier: %s\n",
+                         options.singleSpecimenIdentifier->c_str());
+            return 1;
         }
+        selectSpecimen(*requested);
     }
     applyRuntimeCameraAndLightingOverrides(options);
 
@@ -190,6 +205,7 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
     auto lastTelemetryUpdate = std::chrono::steady_clock::now();
     auto lastFrameClock = lastTelemetryUpdate;
 
+    constexpr SDL_WindowFlags concealedWindowFlags = SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN;
     while (running) {
         SDL_Event event{};
         while (SDL_PollEvent(&event)) {
@@ -198,6 +214,11 @@ int CatalogApplication::runInteractive(const CatalogRuntimeOptions& options) {
         updateToastExpiry();
         if (!running) {
             break;
+        }
+        if ((SDL_GetWindowFlags(window.get()) & concealedWindowFlags) != 0U) {
+            SDL_WaitEventTimeout(nullptr, 16);
+            lastFrameClock = std::chrono::steady_clock::now();
+            continue;
         }
         const auto frameStart = std::chrono::steady_clock::now();
         const float deltaSeconds =

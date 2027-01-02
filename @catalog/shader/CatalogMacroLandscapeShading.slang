@@ -143,7 +143,7 @@ float3 shadeMacroSurfaceDisplayColor(CatalogMacroLandscapeUniforms uniforms, flo
         (linearAlbedo * normalDotSun + float3(specularFactor, specularFactor, specularFactor) * atmosphericPi);
 
     const float upwardFactor = saturate(geometricNormalUnit.y);
-    const float3 skyHemisphereIrradiance = lerp(skyHorizonColor, skyZenithColor, pow(upwardFactor, 0.65));
+    const float3 skyHemisphereIrradiance = lerp(skyHorizonColor, skyZenithColor, pow(max(upwardFactor, 1.0e-5), 0.65));
     const float hemisphereBlend = 0.5 + 0.5 * geometricNormalUnit.y;
     const float3 indirectIrradiance = lerp(groundBounceColor * 0.85, skyHemisphereIrradiance * 0.90, hemisphereBlend);
     const float3 indirectRadiance = linearAlbedo * indirectIrradiance * combinedAmbientOcclusion;

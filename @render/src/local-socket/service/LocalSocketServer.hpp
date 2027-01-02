@@ -27,7 +27,8 @@ class LocalSocketServer {
 
     void acceptConnection() noexcept;
     void disconnect() noexcept;
-    // Negative means disconnected, zero means would block.
+    // Receive: positive bytes read, 0 would block, -1 peer closed write half (EOF), -2 socket error.
+    // Send: positive bytes written, 0 would block, negative disconnected/error.
     [[nodiscard]] int receive(std::span<char> destinationBytes) const noexcept;
     [[nodiscard]] int send(std::string_view sourceBytes) const noexcept;
 

@@ -32,6 +32,8 @@ struct PlanetSurfaceFrame {
     double cruiseMetersPerSecond = engine::surfaceExplorer::flightMetersPerSecond;
     double groundElevationMeters = 0.0;
     double surfaceSkinTemperatureKelvin = 0.0;
+    double surfaceIronMassFraction = 0.0;
+    bool hasSurfaceIronMassFraction = false;
     double surfaceLiquidMassFraction = 0.0;
     double surfaceWaterDepthMeters = 0.0;
     double surfaceSeaIceFraction = 0.0;
@@ -54,6 +56,7 @@ struct PlanetSurfaceFrame {
     std::optional<engine::surfaceBolides::ActiveInboundBolideWarning> activeInboundBolide{};
     std::optional<engine::seismicMechanics::ActiveFaultForecast> nearestActiveFault{};
     bool surfaceInspectorVisible = false;
+    std::uint64_t surfaceInspectionReportRevision = 0U;
     std::shared_ptr<const engine::surfaceInspection::SurfacePointInspectionReport> surfaceInspectionReport;
 };
 

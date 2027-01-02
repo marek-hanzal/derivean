@@ -23,7 +23,7 @@ PlanetControl::Result PlanetControl::stepSurfaceDayTimeJumpPreset(int deltaSteps
     if (nextIndex != surface.dayTimeJumpPresetIndex) {
         surface.dayTimeJumpPresetIndex = nextIndex;
         surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-        presentation_.prepared.reset();
+        invalidatePreparedFrame();
     }
     return {};
 }
@@ -59,7 +59,7 @@ PlanetControl::Result PlanetControl::finalizePendingDayTimeJump(const engine::pl
     synchronizeSurfaceWithSnapshot(snapshot);
     refreshSurfaceSelection(snapshot);
     surface.surfaceRevision = ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 

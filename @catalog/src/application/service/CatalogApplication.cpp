@@ -1,3 +1,5 @@
+// Cohesive CatalogApplication lifecycle and specimen/lighting state owner (255 lines): manages GPU/UI/renderer
+// initialization, shutdown, specimen switching, and single-frame turntable/macro-landscape command submission.
 #include "application/service/CatalogApplication.hpp"
 
 #include "macro-landscape/fn/CatalogMacroLandscapeMath.hpp"
@@ -96,7 +98,6 @@ void CatalogApplication::selectSpecimen(CatalogSpecimenKind kind) {
     const CatalogSpecimenDescriptor& descriptor = lookupCatalogSpecimen(activeSpecimen_);
     cameraState_ = frameCameraForSpecimen(descriptor);
     if (descriptor.isMacroLandscape) {
-        lightingState_.clayGeometryMode = true;
         lightingState_.sunAzimuthDegrees = 58.0f;
         lightingState_.sunElevationDegrees = 19.0f;
         lightingState_.activePreset = CatalogLightingPreset::Custom;
@@ -160,7 +161,7 @@ void CatalogApplication::updateToastExpiry() {
 
 bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTarget,
                                                    std::uint32_t targetWidthPixels, std::uint32_t targetHeightPixels,
-                                                   bool hideUserInterface) {
+                                                   bool hideUserInterface, bool acquiredSwapchainTexture) {
     if (!hideUserInterface && (targetWidthPixels != userInterface_.viewportWidthPixels() ||
                                targetHeightPixels != userInterface_.viewportHeightPixels())) {
         userInterface_.resizeViewport(targetWidthPixels, targetHeightPixels, userInterface_.displayDensityScale());
@@ -198,8 +199,13 @@ bool CatalogApplication::recordTurntableAndOverlay(SDL_GPUCommandBuffer* command
     if (recorded && !hideUserInterface) {
         recorded = userInterface_.renderOverlay(commandBuffer, colorTarget);
     }
-    const bool submitted = recorded && SDL_SubmitGPUCommandBuffer(commandBuffer);
-    if (!recorded) {
+    bool submitted = false;
+    if (recorded) {
+        submitted = SDL_SubmitGPUCommandBuffer(commandBuffer);
+    } else if (acquiredSwapchainTexture) {
+        // SDL3 forbids canceling a command buffer once a swapchain texture has been acquired on it.
+        static_cast<void>(SDL_SubmitGPUCommandBuffer(commandBuffer));
+    } else {
         SDL_CancelGPUCommandBuffer(commandBuffer);
     }
     turntableRenderer_.finishFrameSubmission(submitted);
@@ -218,7 +224,7 @@ bool CatalogApplication::renderToOffscreenFrame(render::device::OffscreenColorTa
         colorTarget.prepare(device, graphicsDevice_.swapchainFormat(), widthPixels, heightPixels);
     SDL_GPUCommandBuffer* commandBuffer = targetTexture != nullptr ? SDL_AcquireGPUCommandBuffer(device) : nullptr;
     return commandBuffer != nullptr &&
-           recordTurntableAndOverlay(commandBuffer, targetTexture, widthPixels, heightPixels, hideUserInterface);
+           recordTurntableAndOverlay(commandBuffer, targetTexture, widthPixels, heightPixels, hideUserInterface, false);
 }
 
 bool CatalogApplication::renderToSwapchain(SDL_Window* window, bool hideUserInterface) {
@@ -230,10 +236,12 @@ bool CatalogApplication::renderToSwapchain(SDL_Window* window, bool hideUserInte
     Uint32 swapchainWidth = 0U;
     Uint32 swapchainHeight = 0U;
     if (!SDL_WaitAndAcquireGPUSwapchainTexture(commandBuffer, window, &swapchainTexture, &swapchainWidth,
-                                               &swapchainHeight) ||
-        swapchainTexture == nullptr || swapchainWidth == 0U || swapchainHeight == 0U) {
+                                               &swapchainHeight)) {
         SDL_CancelGPUCommandBuffer(commandBuffer);
-        return true;
+        return false;
+    }
+    if (swapchainTexture == nullptr || swapchainWidth == 0U || swapchainHeight == 0U) {
+        return SDL_SubmitGPUCommandBuffer(commandBuffer);
     }
     if (!hideUserInterface && (swapchainWidth != userInterface_.viewportWidthPixels() ||
                                swapchainHeight != userInterface_.viewportHeightPixels())) {
@@ -241,7 +249,7 @@ bool CatalogApplication::renderToSwapchain(SDL_Window* window, bool hideUserInte
         userInterface_.resizeViewport(swapchainWidth, swapchainHeight, pixelDensity);
     }
     return recordTurntableAndOverlay(commandBuffer, swapchainTexture, swapchainWidth, swapchainHeight,
-                                     hideUserInterface);
+                                     hideUserInterface, true);
 }
 
 } // namespace derivean::catalog

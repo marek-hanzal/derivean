@@ -1,4 +1,4 @@
-// Cohesive CatalogTurntableRenderer lifecycle and hybrid frame dispatch (306 lines): owns SDL_GPU pipelines,
+// Cohesive CatalogTurntableRenderer lifecycle and hybrid frame dispatch (329 lines): owns SDL_GPU pipelines,
 // the 192^3 baked specimen volume, hybrid sharp prismatic column meshlet resources, ProceduralPbrTextureCache,
 // and the unified deferred PBR/Clay shading pass.
 
@@ -122,11 +122,14 @@ void CatalogTurntableRenderer::shutdown() noexcept {
     }
     geometrySampleCapacityPixels_ = 0U;
     stratigraphyUploaded_ = false;
+    pendingStratigraphyUpload_ = false;
     bakedVolumeValid_ = false;
+    pendingBakedVolumeCommit_ = false;
     lastFrameBakedSpecimenVolume_ = false;
     prismaticStaticIndexUploaded_ = false;
     pendingPrismaticStaticIndexUpload_ = false;
     prismaticColumnsBuilt_ = false;
+    pendingPrismaticColumnsBuildCommit_ = false;
     nearestClampSampler_ = nullptr;
     linearClampSampler_ = nullptr;
     gpuDevice_ = nullptr;
@@ -134,10 +137,28 @@ void CatalogTurntableRenderer::shutdown() noexcept {
 
 void CatalogTurntableRenderer::finishFrameSubmission(bool wasSubmitted) noexcept {
     proceduralPbrTextureCache_.finishSubmission(wasSubmitted);
-    if (wasSubmitted && pendingPrismaticStaticIndexUpload_) {
-        prismaticStaticIndexUploaded_ = true;
+    if (wasSubmitted) {
+        if (pendingStratigraphyUpload_) {
+            uploadedStratigraphy_ = pendingUploadedStratigraphy_;
+            stratigraphyUploaded_ = true;
+        }
+        if (pendingBakedVolumeCommit_) {
+            bakedSpecimenKind_ = pendingBakedSpecimenKind_;
+            bakedMaterialOverride_ = pendingBakedMaterialOverride_;
+            bakedVolumeValid_ = true;
+        }
+        if (pendingPrismaticStaticIndexUpload_) {
+            prismaticStaticIndexUploaded_ = true;
+        }
+        if (pendingPrismaticColumnsBuildCommit_) {
+            builtPrismaticMaterialKey_ = pendingBuiltPrismaticMaterialKey_;
+            prismaticColumnsBuilt_ = true;
+        }
     }
+    pendingStratigraphyUpload_ = false;
+    pendingBakedVolumeCommit_ = false;
     pendingPrismaticStaticIndexUpload_ = false;
+    pendingPrismaticColumnsBuildCommit_ = false;
 }
 
 bool CatalogTurntableRenderer::bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* commandBuffer,
@@ -153,9 +174,6 @@ bool CatalogTurntableRenderer::bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* 
         return false;
     }
     if (volumeMode == volumeModePrismaticColumns) {
-        bakedSpecimenKind_ = kind;
-        bakedMaterialOverride_ = materialKey;
-        bakedVolumeValid_ = true;
         return true;
     }
     if (bakedVolumeValid_ && bakedSpecimenKind_ == kind && bakedMaterialOverride_ == materialKey) {
@@ -175,9 +193,9 @@ bool CatalogTurntableRenderer::bakeSpecimenVolumeIfNeeded(SDL_GPUCommandBuffer* 
                            specimenVolumeSliceGroups);
     SDL_EndGPUComputePass(bakePass);
 
-    bakedSpecimenKind_ = kind;
-    bakedMaterialOverride_ = materialKey;
-    bakedVolumeValid_ = true;
+    pendingBakedSpecimenKind_ = kind;
+    pendingBakedMaterialOverride_ = materialKey;
+    pendingBakedVolumeCommit_ = true;
     lastFrameBakedSpecimenVolume_ = true;
     return true;
 }
@@ -187,6 +205,11 @@ bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, 
                                            const CatalogSpecimenGeologicalUniforms& geologicalUniforms,
                                            const terrain::sparseSdf::GpuColumnStratigraphyRecord& stratigraphyRecord,
                                            SDL_Rect turntableViewportRectangle) {
+    pendingStratigraphyUpload_ = false;
+    pendingBakedVolumeCommit_ = false;
+    pendingPrismaticStaticIndexUpload_ = false;
+    pendingPrismaticColumnsBuildCommit_ = false;
+    lastFrameBakedSpecimenVolume_ = false;
     if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr ||
         raymarchPipeline_ == nullptr || shadePipeline_ == nullptr || turntableViewportRectangle.w <= 0 ||
         turntableViewportRectangle.h <= 0) {
@@ -235,8 +258,8 @@ bool CatalogTurntableRenderer::recordFrame(SDL_GPUCommandBuffer* commandBuffer, 
                                                        prismaticUniforms)) {
                 return false;
             }
-            prismaticColumnsBuilt_ = true;
-            builtPrismaticMaterialKey_ = materialKey;
+            pendingBuiltPrismaticMaterialKey_ = materialKey;
+            pendingPrismaticColumnsBuildCommit_ = true;
         }
         if (!recordCatalogPrismaticColumnRasterAndResolvePasses(
                 commandBuffer, nearestClampSampler_, prismaticShadowPipeline_, prismaticVisibilityPipeline_,

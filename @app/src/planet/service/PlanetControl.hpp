@@ -1,4 +1,4 @@
-// Cohesive application-layer PlanetControl facade (308 lines): owns PlanetRun plus viewport, map-cache, surface,
+// Cohesive application-layer PlanetControl facade (314 lines): owns PlanetRun plus viewport, map-cache, surface,
 // flow, hazard, storage, and presentation states behind one synchronized command boundary.
 #pragma once
 
@@ -65,6 +65,10 @@ class PlanetControl final {
         const PlanetStorageTarget& target = {});
     [[nodiscard]] std::vector<DiscoveredPlanetArchive> listSavedPlanetArchives() const;
     void setStorageDirectoryOverride(std::optional<std::filesystem::path> directory);
+
+    [[nodiscard]] std::uint64_t storageGeneration() const noexcept {
+        return storage_.storageGeneration;
+    }
 
     [[nodiscard]] engine::planetView::View view() const;
     void showInspector(bool visible);
@@ -278,6 +282,8 @@ class PlanetControl final {
     [[nodiscard]] bool pollAsynchronousSurfaceFlowCatchUp();
     [[nodiscard]] core::WorkQueue* ensureInteractiveWorkQueue();
     void refreshLocalSurfaceFlowPatch(const engine::planetRun::Snapshot& snapshot, bool forceReinitialize);
+    [[nodiscard]] bool isSurfaceSynchronizedWithSnapshot(const engine::planetRun::Snapshot& snapshot) const noexcept;
+    void markSurfaceSynchronizedWithSnapshot(const engine::planetRun::Snapshot& snapshot) noexcept;
     void synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot, bool refreshFlowPatch = true);
     void refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot);
     [[nodiscard]] engine::surfaceBolides::ExactBolideTimestamp computeEffectiveBolideTimestamp(

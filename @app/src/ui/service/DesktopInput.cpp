@@ -14,8 +14,7 @@ void DiagnosticHud::handlePointer(const SDL_Event& event) {
     if (!panelVisibility_.interactive || !context_ || !document_) {
         return;
     }
-    if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen &&
-        !panelVisibility_.setupVisible && !panelVisibility_.helpVisible && !panelVisibility_.homeMenuVisible) {
+    if (panelVisibility_.surfaceModeActive && !panelVisibility_.surfaceMapOverlayOpen && !hasBlockingModalOpen()) {
         handleSurfacePointer(event);
         return;
     }

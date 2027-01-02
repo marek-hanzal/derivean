@@ -108,7 +108,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         skyVisibilityAccumulator += sliceVisibility;
     }
 
-    const float geometricSkyVisibility = pow(saturate(skyVisibilityAccumulator * (1.0 / 6.0)), 1.15);
+    const float geometricSkyVisibility = pow(max(saturate(skyVisibilityAccumulator * (1.0 / 6.0)), 1.0e-5), 1.15);
     const float channelDarkening = 1.0 - masks.z * 0.14;
     const float combinedMacroOcclusion = clamp(geometricSkyVisibility * channelDarkening, 0.24, 1.0);
     macroNormalOcclusionTexture.Store(threadIdentifier.xy,

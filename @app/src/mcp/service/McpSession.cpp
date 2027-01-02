@@ -34,10 +34,13 @@ void McpSession::poll(const McpTools& tools) {
 }
 
 bool McpSession::serve(const McpTools& tools) {
-    if (!reply.is_null()) {
+    const auto tryQueuePendingReply = [&]() -> bool {
+        if (reply.is_null()) {
+            return true;
+        }
         const auto finished = archive.finish();
         if (!finished) {
-            return true;
+            return false;
         }
         if (!*finished) {
             reply["result"] = {
@@ -46,6 +49,11 @@ bool McpSession::serve(const McpTools& tools) {
         }
         transport.queueReplyLine(reply.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
         reply = nullptr;
+        return true;
+    };
+
+    if (!tryQueuePendingReply()) {
+        return true;
     }
 
     std::string line;
@@ -58,6 +66,7 @@ bool McpSession::serve(const McpTools& tools) {
         return true;
     }
     reply = handleMcpRequest(oversized ? std::string_view{} : std::string_view{line}, tools, initialized);
+    static_cast<void>(tryQueuePendingReply());
     return true;
 }
 

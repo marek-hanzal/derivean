@@ -175,7 +175,7 @@ json definitions() {
          {"vertical", unitAxis},
          {"accelerated", boolean},
          {"jump", boolean},
-         {"durationSeconds", {{"type", "number"}, {"minimum", 0}}},
+         {"durationSeconds", {{"type", "number"}, {"minimum", 0}, {"maximum", 60}}},
          {"flying", boolean},
          {"cruiseMetersPerSecond",
           {{"type", "number"},

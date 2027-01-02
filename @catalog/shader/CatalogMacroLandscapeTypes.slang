@@ -192,12 +192,12 @@ float3 evaluateMacroSkyBackdropRadiance(CatalogMacroLandscapeUniforms uniforms, 
         clayModeEnabled ? float3(0.14, 0.16, 0.19) : (uniforms.groundBounceIrradianceAndTargetPixels.xyz * 0.65);
 
     float3 skyRadiance = verticalSine >= 0.0
-        ? lerp(horizonColor, zenithColor, pow(saturate(verticalSine), 0.54))
-        : lerp(horizonColor * 0.72, lowerBackdropColor, pow(saturate(-verticalSine), 0.44));
+        ? lerp(horizonColor, zenithColor, pow(max(saturate(verticalSine), 1.0e-5), 0.54))
+        : lerp(horizonColor * 0.72, lowerBackdropColor, pow(max(saturate(-verticalSine), 1.0e-5), 0.44));
 
     const float sunCosine = saturate(dot(rayDirectionUnit, uniforms.sunDirectionAndElevationSine.xyz));
-    const float broadHalo = pow(sunCosine, 12.0) * (clayModeEnabled ? 0.08 : 0.14);
-    const float solarDiscGlow = pow(sunCosine, 240.0) * (clayModeEnabled ? 0.35 : 0.75);
+    const float broadHalo = pow(max(sunCosine, 1.0e-5), 12.0) * (clayModeEnabled ? 0.08 : 0.14);
+    const float solarDiscGlow = pow(max(sunCosine, 1.0e-5), 240.0) * (clayModeEnabled ? 0.35 : 0.75);
     const float3 sunTint = clayModeEnabled ? float3(1.0, 0.97, 0.92) : uniforms.sunIrradianceOverPiAndWetness.xyz;
     skyRadiance += sunTint * (broadHalo + solarDiscGlow) * smoothstep(-0.06, 0.08, verticalSine);
     return max(skyRadiance, float3(0.0, 0.0, 0.0));

@@ -1,4 +1,5 @@
 #include "application/service/SandboxApplication.hpp"
+#include "device/fn/ParseCommandLineNumber.hpp"
 #include "planet-run/constant/InitialPointCount.hpp"
 #include "scene/schema/SandboxRuntimeOptions.hpp"
 
@@ -7,12 +8,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <exception>
 #include <string>
 #include <string_view>
 
 namespace {
+
+constexpr const char* sandboxLogPrefix = "[sandbox]";
 
 void printSandboxUsage() {
     std::fprintf(stdout, "Usage: derivean-sandbox [options]\n"
@@ -44,18 +46,31 @@ void printSandboxUsage() {
         } else if (argument == "--scene" && index + 1 < argumentCount) {
             optionsOut.initialSceneIdentifier = std::string(argumentValues[++index]);
         } else if (argument == "--seed" && index + 1 < argumentCount) {
-            optionsOut.seed = std::strtoull(argumentValues[++index], nullptr, 10);
+            std::uint64_t parsedSeed = 0U;
+            if (!derivean::render::device::parseStrictUnsignedInteger64(argumentValues[++index], sandboxLogPrefix,
+                                                                        "--seed", parsedSeed)) {
+                return false;
+            }
+            optionsOut.seed = parsedSeed;
         } else if (argument == "--refinements" && index + 1 < argumentCount) {
-            const long parsedLevel = std::strtol(argumentValues[++index], nullptr, 10);
+            long parsedLevel = 0;
+            if (!derivean::render::device::parseStrictSignedLong(argumentValues[++index], sandboxLogPrefix,
+                                                                 "--refinements", parsedLevel)) {
+                return false;
+            }
             const auto minimumLevel = static_cast<long>(derivean::engine::planetRun::minimumSubdivisionLevel());
             const auto maximumLevel = static_cast<long>(derivean::engine::planetRun::maximumSubdivisionLevel());
             optionsOut.surfaceRefinements = static_cast<unsigned>(std::clamp(parsedLevel, minimumLevel, maximumLevel));
         } else if (argument == "--width" && index + 1 < argumentCount) {
-            optionsOut.viewportWidthPixels =
-                static_cast<std::uint32_t>(std::max(320L, std::strtol(argumentValues[++index], nullptr, 10)));
+            if (!derivean::render::device::parseClampedViewportDimension(
+                    argumentValues[++index], sandboxLogPrefix, "--width", 320L, optionsOut.viewportWidthPixels)) {
+                return false;
+            }
         } else if (argument == "--height" && index + 1 < argumentCount) {
-            optionsOut.viewportHeightPixels =
-                static_cast<std::uint32_t>(std::max(240L, std::strtol(argumentValues[++index], nullptr, 10)));
+            if (!derivean::render::device::parseClampedViewportDimension(
+                    argumentValues[++index], sandboxLogPrefix, "--height", 240L, optionsOut.viewportHeightPixels)) {
+                return false;
+            }
         } else {
             std::fprintf(stderr, "[sandbox] Unknown or incomplete argument: %s\n", argumentValues[index]);
             return false;

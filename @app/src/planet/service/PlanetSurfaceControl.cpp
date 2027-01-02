@@ -51,6 +51,7 @@ void PlanetControl::resetSurfaceState() {
     surfaceSession_.lastHorizontalSpeedMetersPerSecond = 0.0;
     surfaceSession_.hasHorizontalMotionTimestamp = false;
     surfaceSession_.pendingInitialVolumetricSettle = false;
+    surfaceSession_.hasSynchronizedSurfaceState = false;
     ++surfaceSession_.surfaceLandingGeneration;
     surfaceSession_.surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     ++surfaceSession_.surfaceRevision;
@@ -131,7 +132,7 @@ PlanetControl::Result PlanetControl::enterLocalSurface(std::optional<core::Vecto
     ++surfaceSession_.surfaceRevision;
     synchronizeSurfaceWithSnapshot(snapshot, false);
     refreshSurfaceSelection(snapshot);
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -163,7 +164,7 @@ PlanetControl::Result PlanetControl::leaveLocalSurface() {
     surface.surfaceInspectorVisible = false;
     surface.surfaceInspectionReport.reset();
     ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -197,7 +198,7 @@ PlanetControl::Result PlanetControl::setSurfaceMapOverlay(bool open) {
         surface.flatMap = false;
     }
     ++surfaceSession_.surfaceRevision;
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 

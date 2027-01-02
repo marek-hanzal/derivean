@@ -29,6 +29,20 @@ using namespace engine::surfaceExplorer;
 
 } // namespace
 
+bool PlanetControl::isSurfaceSynchronizedWithSnapshot(const engine::planetRun::Snapshot& snapshot) const noexcept {
+    return surfaceSession_.hasSynchronizedSurfaceState &&
+           surfaceSession_.lastSynchronizedRunIdentity == snapshot.runIdentity &&
+           surfaceSession_.lastSynchronizedSnapshotRevision == snapshot.revision() &&
+           surfaceSession_.lastSynchronizedSurfaceRevision == surfaceSession_.surfaceRevision;
+}
+
+void PlanetControl::markSurfaceSynchronizedWithSnapshot(const engine::planetRun::Snapshot& snapshot) noexcept {
+    surfaceSession_.lastSynchronizedRunIdentity = snapshot.runIdentity;
+    surfaceSession_.lastSynchronizedSnapshotRevision = snapshot.revision();
+    surfaceSession_.lastSynchronizedSurfaceRevision = surfaceSession_.surfaceRevision;
+    surfaceSession_.hasSynchronizedSurfaceState = true;
+}
+
 void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snapshot& snapshot, bool refreshFlowPatch) {
     auto& surface = surfaceSession_.surface;
     if (!surface.active) {
@@ -59,7 +73,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
     }
     synchronizeLiveBolideState(snapshot);
     synchronizeLiveSeismicState(snapshot);
-    applySurfaceExplorerGroundReadings(surface, radiusMeters);
+    applySurfaceExplorerGroundReadings(surface, radiusMeters, &snapshot);
     surface.playerMarker = buildSurfacePlayerMarker(surface.explorer, radiusMeters);
     const auto direction = surfaceExplorerDirection(surface.explorer, radiusMeters);
     const double playerRadius = radiusMeters + surface.groundElevationMeters + surface.explorer.altitudeMeters;
@@ -67,6 +81,7 @@ void PlanetControl::synchronizeSurfaceWithSnapshot(const engine::planetRun::Snap
         snapshot, {direction.x * playerRadius, direction.y * playerRadius, direction.z * playerRadius});
     surface.surfaceLandingGeneration = surfaceSession_.surfaceLandingGeneration;
     surface.surfaceRevision = surfaceSession_.surfaceRevision;
+    markSurfaceSynchronizedWithSnapshot(snapshot);
 }
 
 void PlanetControl::refreshSurfaceSelection(const engine::planetRun::Snapshot& snapshot) {
@@ -122,7 +137,7 @@ PlanetControl::Result PlanetControl::teleportSurface(core::Vector3Double unitDir
     ++surfaceSession_.surfaceRevision;
     synchronizeSurfaceWithSnapshot(*status.snapshot, false);
     refreshSurfaceSelection(*status.snapshot);
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 
@@ -159,7 +174,7 @@ PlanetControl::Result PlanetControl::teleportSurfaceAim() {
     ++surfaceSession_.surfaceRevision;
     synchronizeSurfaceWithSnapshot(snapshot);
     refreshSurfaceSelection(snapshot);
-    presentation_.prepared.reset();
+    invalidatePreparedFrame();
     return {};
 }
 

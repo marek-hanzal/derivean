@@ -31,6 +31,7 @@ void stopDesktop(int) {
 } // namespace
 
 int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
+    stopRequested.store(false, std::memory_order_relaxed);
     if (connection) {
         std::signal(SIGINT, stopDesktop);
         std::signal(SIGTERM, stopDesktop);
@@ -51,11 +52,11 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
         return 1;
     }
 
+    std::optional<render::device::GraphicsDevice> graphics;
     DesktopScene scene;
     scene.planet.showInspector(inspect);
     scene.planet.resizeViewport(viewport->pixelWidth, viewport->pixelHeight,
                                 input::computeWindowPixelDensity(*viewport));
-    std::optional<render::device::GraphicsDevice> graphics;
     std::optional<ui::DiagnosticHud> desktop;
     PresentedFrame frame;
 

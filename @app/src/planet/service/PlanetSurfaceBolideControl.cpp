@@ -115,9 +115,9 @@ void PlanetControl::refreshSurfaceDynamicBolidePresentation(const engine::planet
     const auto surfaceView = readSurfaceExplorerView(surface.explorer, radiusMeters, surface.relief.get());
     const glm::dvec3 observerWorld =
         surfaceDirectionToWorld(surface.explorer, surfaceView.eyeMeters + glm::dvec3{0.0, radiusMeters, 0.0});
-    auto instances = std::make_shared<std::vector<DynamicSurfaceVoxelInstance>>();
+    std::vector<DynamicSurfaceVoxelInstance> instances;
     if (liveHazards_.liveBolideSystem) {
-        collectDynamicSurfaceVoxelInstances(*liveHazards_.liveBolideSystem, observerWorld, *instances);
+        collectDynamicSurfaceVoxelInstances(*liveHazards_.liveBolideSystem, observerWorld, instances);
         const glm::dvec3 observerDirectionUnit = surfaceGroundDirection(surface.explorer, radiusMeters);
         surface.activeInboundBolide =
             findNearbyInboundBolideWarning(*liveHazards_.liveBolideSystem, observerDirectionUnit);
@@ -126,11 +126,14 @@ void PlanetControl::refreshSurfaceDynamicBolidePresentation(const engine::planet
     }
     if (liveHazards_.liveSeismicSystem) {
         const auto& seismicSystem = *liveHazards_.liveSeismicSystem;
-        engine::seismicMechanics::appendRockfallDynamicVoxelInstances(seismicSystem, *instances);
-        auto plumes = std::make_shared<std::vector<engine::seismicMechanics::VolumetricPlumeInstance>>();
-        engine::seismicMechanics::collectActiveVolumetricPlumeInstances(seismicSystem, *plumes);
-        surface.activeVolumetricPlumeCount = plumes->size();
-        surface.volumetricPlumes = plumes->empty() ? nullptr : std::move(plumes);
+        engine::seismicMechanics::appendRockfallDynamicVoxelInstances(seismicSystem, instances);
+        std::vector<engine::seismicMechanics::VolumetricPlumeInstance> plumes;
+        engine::seismicMechanics::collectActiveVolumetricPlumeInstances(seismicSystem, plumes);
+        surface.activeVolumetricPlumeCount = plumes.size();
+        surface.volumetricPlumes =
+            plumes.empty() ? nullptr
+                           : std::make_shared<const std::vector<engine::seismicMechanics::VolumetricPlumeInstance>>(
+                                 std::move(plumes));
         surface.seismicPeakGroundAccelerationMetersPerSecondSquared =
             seismicSystem.latestObserverGroundMotion.peakGroundAccelerationMetersPerSecondSquared;
         surface.latestSeismicMagnitude = seismicSystem.latestStrongestMagnitude;
@@ -145,7 +148,9 @@ void PlanetControl::refreshSurfaceDynamicBolidePresentation(const engine::planet
         surface.activeFissureCount = 0U;
         surface.activeRockfallBoulderCount = 0U;
     }
-    surface.dynamicVoxels = instances->empty() ? nullptr : std::move(instances);
+    surface.dynamicVoxels =
+        instances.empty() ? nullptr
+                          : std::make_shared<const std::vector<DynamicSurfaceVoxelInstance>>(std::move(instances));
 }
 
 } // namespace derivean::application

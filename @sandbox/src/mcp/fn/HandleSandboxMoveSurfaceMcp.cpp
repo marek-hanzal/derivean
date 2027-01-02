@@ -42,6 +42,15 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         return makeSandboxToolError("Specify at least one parameter for sandbox_move_surface.");
     }
 
+    constexpr double maximumSandboxMotionDurationSeconds = 60.0;
+    const auto durationSeconds = readSandboxFiniteNumber(arguments, "durationSeconds", errorMessage);
+    if (!errorMessage.empty()) {
+        return makeSandboxToolError(errorMessage);
+    }
+    if (durationSeconds && (*durationSeconds < 0.0 || *durationSeconds > maximumSandboxMotionDurationSeconds)) {
+        return makeSandboxToolError("durationSeconds must be in [0, 60].");
+    }
+
     const bool hasLatitude = arguments.contains("teleportLatitudeDegrees");
     const bool hasLongitude = arguments.contains("teleportLongitudeDegrees");
     if (hasLatitude != hasLongitude) {
@@ -173,10 +182,6 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         tools.setSidebarVisible(*sidebarVisible);
     }
 
-    const auto durationSeconds = readSandboxFiniteNumber(arguments, "durationSeconds", errorMessage);
-    if (!errorMessage.empty()) {
-        return makeSandboxToolError(errorMessage);
-    }
     if (durationSeconds && *durationSeconds > 0.0) {
         const auto forward = readSandboxFiniteNumber(arguments, "forward", errorMessage);
         const auto lateral = readSandboxFiniteNumber(arguments, "lateral", errorMessage);

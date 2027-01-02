@@ -35,8 +35,7 @@ void DiagnosticHud::movePointer(float horizontal, float vertical) {
 }
 
 bool DiagnosticHud::isPointerOverPlanetCanvas(float horizontal, float vertical) const noexcept {
-    return panelVisibility_.globeAvailable && !panelVisibility_.setupVisible && !panelVisibility_.helpVisible &&
-           !panelVisibility_.homeMenuVisible &&
+    return panelVisibility_.globeAvailable && !hasBlockingModalOpen() &&
            isPointInViewport(planetViewport(), horizontal, vertical, displayDensityScale_) &&
            !isOverInteractiveControl(context_->GetHoverElement());
 }

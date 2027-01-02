@@ -34,11 +34,14 @@ namespace derivean::application {
            snapshot->revision() == store.sourceMatterRevision;
 }
 
-inline void applySurfaceExplorerGroundReadings(PlanetSurfaceFrame& surface, double planetRadiusMeters) noexcept {
+inline void applySurfaceExplorerGroundReadings(PlanetSurfaceFrame& surface, double planetRadiusMeters,
+                                               const engine::planetRun::Snapshot* snapshot = nullptr) noexcept {
     const auto readings = engine::surfaceSession::sampleSurfaceExplorerGroundReadings(
-        surface.relief.get(), surface.explorer, planetRadiusMeters);
+        surface.relief.get(), surface.explorer, planetRadiusMeters, snapshot);
     surface.groundElevationMeters = readings.groundElevationMeters;
     surface.surfaceSkinTemperatureKelvin = readings.surfaceSkinTemperatureKelvin;
+    surface.surfaceIronMassFraction = readings.surfaceIronMassFraction;
+    surface.hasSurfaceIronMassFraction = readings.hasSurfaceIronMassFraction;
     surface.surfaceLiquidMassFraction = readings.surfaceLiquidMassFraction;
     surface.surfaceWaterDepthMeters = readings.surfaceWaterDepthMeters;
     surface.surfaceSeaIceFraction = readings.surfaceSeaIceFraction;

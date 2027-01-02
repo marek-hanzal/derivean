@@ -54,9 +54,11 @@ buildBaseSurfaceInspectionQuery(const PlanetControl& planet, const PlanetSurface
             surfaceSession.surface.surfaceInspectionReport =
                 std::make_shared<const engine::surfaceInspection::SurfacePointInspectionReport>(report);
             surfaceSession.surface.surfaceInspectorVisible = true;
+            ++surfaceSession.surface.surfaceInspectionReportRevision;
         } else {
             surfaceSession.surface.surfaceInspectorVisible = false;
             surfaceSession.surface.surfaceInspectionReport.reset();
+            ++surfaceSession.surface.surfaceInspectionReportRevision;
         }
         ++surfaceSession.surfaceRevision;
     }
@@ -127,6 +129,7 @@ void PlanetControl::setSurfaceInspectorVisible(bool visible) {
     if (!visible) {
         surfaceSession_.surface.surfaceInspectionReport.reset();
     }
+    ++surfaceSession_.surface.surfaceInspectionReportRevision;
     ++surfaceSession_.surfaceRevision;
     invalidatePreparedFrame();
 }
