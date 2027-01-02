@@ -1,21 +1,21 @@
-// Cohesive Fullscreen Deferred Surface Shading Body (288 lines; shared across Clay, FastFroxel, and FullAnalytical
-// PSOs to keep lighting, exposure, and aerial perspective bit-consistent across visibility channels).
-// Evaluates Sparse Virtual Terrain Texturing (1 fetch/atlas on cache hit) with seamless analytic PBR fallback,
-// Virtual Shadow Maps + clipmap/SDF/contact shadows, Visibility Bitmask AO & 1-bounce micro-bounce, bent-normal sky
-// ambient, clipmap bounce, and froxel aerial
-// perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth.
+// Cohesive Deferred Surface Shading Body (514 lines): single shared fragment entry point across Fullscreen
+// Clay/FastFroxel/Full and 32x32 TBDR SIMD-classified tile-binned FastVirtualTerrain/FastDrySingle/FastDryDual/
+// FastWetSingle/FastDryTriplanar/General/Clay PSOs, stacking Sparse Virtual Terrain Texturing (#732), Virtual Shadow
+// Maps, Visibility Bitmask AO & 1-bounce micro-bounce (#810), native fp16 wave math & octahedral normals (#820), and
+// uniform-control-flow wave tile classification (#707) with exact bit-consistent radiance and reversed-Z export.
 #pragma once
 
 #include "contact-shadows/ContactShadowsCommon.slang"
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
 #include "virtual-terrain-texturing/VirtualTerrainTexturingShared.slang"
-#ifdef DERIVEAN_DEFERRED_CLAY_ONLY
+#if defined(DERIVEAN_DEFERRED_CLAY_ONLY) || defined(DERIVEAN_DEFERRED_TILE_VIRTUAL_TERRAIN_ONLY)
 #include "planet-surface/SurfaceDielectricShading.slang"
 #else
 #include "visibility-buffer/DeferredSurfaceChannelShading.slang"
 #endif
 #include "visibility-buffer/DeferredSurfaceLightingSetup.slang"
+#include "visibility-buffer/WaveTileClassificationCommon.slang"
 
 #ifdef DERIVEAN_DXIL
 ConstantBuffer<PlanetSurfaceUniforms> uniforms : register(b0, space3);
@@ -58,9 +58,97 @@ ByteAddressBuffer virtualTerrainPageTableBuffer : register(t21, space2);
 [[vk::binding(14, 2)]] Sampler2D<half4> virtualTerrainNormalDetailAtlasTexture : register(t14, space2) : register(s14, space2);
 [[vk::binding(15, 2)]] Texture3D<uint> sparseSdfIndirectionClipmap : register(t15, space2);
 
-#ifndef DERIVEAN_DEFERRED_CLAY_ONLY
+#if defined(DERIVEAN_DEFERRED_TILE_VIRTUAL_TERRAIN_ONLY)
+#include "virtual-terrain-texturing/SampleVirtualTerrainTexture.slang"
+
+// Ultra-low-VGPR primary-resident Sparse Virtual Terrain path (guaranteed full blendWeight == 1.0, primary page
+// resident, and eyeDistanceMeters >= 60 m -> zero fallback loop, zero micro-glint, zero PBR/weathering).
+float3 evaluateDeferredVirtualTerrainOnlyRadiance(
+    ResolvedSurfaceSample sample, float3 materialCoordinatesMeters, float3 surfaceNormalUnit, float3 radialUpUnit,
+    float3 viewDirectionUnit, DeferredSurfaceLightingContext lighting
+) {
+    const float4 atlasMetrics = loadVirtualTerrainAtlasMetricsAndActiveFlag(virtualTerrainStateBuffer);
+    const float4 observerChartAndRange = loadVirtualTerrainObserverChartAndRange(virtualTerrainStateBuffer);
+    const float2 horizontalAndVerticalFootprint = unpackHalf2Words(sample.word1.x);
+    const float normalUpAbs = max(abs(dot(surfaceNormalUnit, radialUpUnit)), 0.18);
+    const float normalHorizontalAbs = max(sqrt(max(1.0 - normalUpAbs * normalUpAbs, 0.0)), 0.18);
+    const float isotropicFootprintMeters = clamp(
+        horizontalAndVerticalFootprint.x < 63.5
+            ? (horizontalAndVerticalFootprint.x * normalUpAbs)
+            : (horizontalAndVerticalFootprint.y * normalHorizontalAbs),
+        1.0e-3, 64.0);
+    int2 primaryGlobalPage = int2(0, 0);
+    float coarseCrossFadeWeight = 0.0;
+    const int optimalLevel = max(
+        resolveVirtualTerrainClipmapLevelFromBuffer(
+            virtualTerrainStateBuffer, observerChartAndRange, materialCoordinatesMeters.xz, isotropicFootprintMeters,
+            primaryGlobalPage, coarseCrossFadeWeight),
+        0);
+    const float levelZeroTexelMeters = max(observerChartAndRange.z, 1.0e-4);
+    const float2 inverseAtlasExtentTexels = atlasMetrics.xy;
+    const uint primarySlotIndex = computeVirtualTerrainSlotIndex(uint(optimalLevel), primaryGlobalPage);
+    const uint primaryEntry = loadVirtualTerrainPageTableEntry(virtualTerrainPageTableBuffer, primarySlotIndex);
+    const float inversePageMeters = computeVirtualTerrainLevelInversePageMeters(levelZeroTexelMeters, optimalLevel);
+    const float2 localNormalized = materialCoordinatesMeters.xz * inversePageMeters - float2(primaryGlobalPage);
+    const float2 atlasCoordinate = computeVirtualTerrainPhysicalAtlasCoordinate(
+        primaryEntry & virtualTerrainPhysicalPageIndexMask, localNormalized, inverseAtlasExtentTexels);
+    half4 packedAlbedoRoughness = virtualTerrainAlbedoRoughnessAtlasTexture.SampleLevel(atlasCoordinate, 0.0);
+    half4 packedNormalDetail = virtualTerrainNormalDetailAtlasTexture.SampleLevel(atlasCoordinate, 0.0);
+    if (coarseCrossFadeWeight > 0.01 && optimalLevel + 1 < int(virtualTerrainClipmapLevelCount)) {
+        half4 coarseAlbedoRoughness = half4(0.0h, 0.0h, 0.0h, 0.0h);
+        half4 coarseNormalDetail = half4(0.5h, 0.5h, 1.0h, 0.0h);
+        if (trySampleVirtualTerrainAtlasLevel(virtualTerrainStateBuffer, virtualTerrainPageTableBuffer,
+                                              virtualTerrainAlbedoRoughnessAtlasTexture,
+                                              virtualTerrainNormalDetailAtlasTexture, levelZeroTexelMeters,
+                                              inverseAtlasExtentTexels, optimalLevel + 1, materialCoordinatesMeters.xz,
+                                              coarseAlbedoRoughness, coarseNormalDetail)) {
+            const half crossFadeHalf = half(saturate(coarseCrossFadeWeight));
+            packedAlbedoRoughness = lerp(packedAlbedoRoughness, coarseAlbedoRoughness, crossFadeHalf);
+            packedNormalDetail = lerp(packedNormalDetail, coarseNormalDetail, crossFadeHalf);
+        }
+    }
+
+    const VolumetricMatterShadingResult virtualTerrainResult = finalizeVirtualTerrainMaterialFromPackedSamples(
+        packedAlbedoRoughness, packedNormalDetail, proceduralPbrCacheUniforms, sample, materialCoordinatesMeters,
+        surfaceNormalUnit, radialUpUnit, viewDirectionUnit, lighting.sunDirectionUnit, 64.0, isotropicFootprintMeters,
+        uniforms.surfaceGrid, false);
+    const float bakedVolumetricOcclusion = float((sample.word0.y >> 24u) & 0xFFu) * (1.0 / 255.0);
+    const float combinedIndirectOcclusion = saturate(
+        virtualTerrainResult.cavityAmbientOcclusion * min(saturate(bakedVolumetricOcclusion), lighting.ambientOcclusion));
+    return evaluateDielectricSolidSurfaceRadiance(
+        virtualTerrainResult.albedoRgb, virtualTerrainResult.perturbedNormalUnit, surfaceNormalUnit, viewDirectionUnit,
+        virtualTerrainResult.resolvedOpticalChannels, virtualTerrainResult.unresolvedNormalVariance, 0.0,
+        lighting.diffuseSkyAndBounceIrradiance, lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi,
+        lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi, lighting.flashlightSample,
+        virtualTerrainResult.cavityAmbientOcclusion, combinedIndirectOcclusion,
+        virtualTerrainResult.directHeightMicroShadow, true, virtualTerrainResult.vegetationVelvetWeight,
+        virtualTerrainResult.metallic, lighting.screenSpaceMicroBounceIrradiance);
+}
+#elif !defined(DERIVEAN_DEFERRED_CLAY_ONLY)
+// Fast horizontal PBR Bins 1..3 are guaranteed 100% SVT-miss by ClassifyDeferredShadingTiles.comp, while
+// FastDryTriplanar (Bin 4), General (Bin 5), and Fullscreen PSOs keep SVT active for seamless steep/mixed blending.
+#if !defined(DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE) || defined(DERIVEAN_DEFERRED_TILE_FULL_TRIPLANAR)
 #define DERIVEAN_DEFERRED_VIRTUAL_TERRAIN_TEXTURING 1
+#endif
 #include "visibility-buffer/DeferredTerrainMatterShading.slang"
+
+float3 evaluateDeferredTerrainRadianceFromSurfaceState(
+    DeferredTerrainSurfaceState surfaceState, float3 surfaceNormalUnit, float3 viewDirectionUnit,
+    DeferredSurfaceLightingContext lighting
+) {
+    const float combinedIndirectOcclusion = saturate(
+        surfaceState.matterShading.cavityAmbientOcclusion *
+        min(saturate(surfaceState.bakedVolumetricOcclusion), lighting.ambientOcclusion));
+    return evaluateDielectricSolidSurfaceRadiance(
+        surfaceState.matterShading.albedoRgb, surfaceState.matterShading.perturbedNormalUnit, surfaceNormalUnit,
+        viewDirectionUnit, surfaceState.matterShading.resolvedOpticalChannels,
+        surfaceState.matterShading.unresolvedNormalVariance, surfaceState.matterShading.snowCrystalSparkle,
+        lighting.diffuseSkyAndBounceIrradiance, lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi,
+        lighting.moonDirectionUnit, lighting.directMoonIrradianceOverPi, lighting.flashlightSample,
+        surfaceState.matterShading.cavityAmbientOcclusion, combinedIndirectOcclusion,
+        surfaceState.matterShading.directHeightMicroShadow, true, surfaceState.matterShading.vegetationVelvetWeight,
+        surfaceState.matterShading.metallic, lighting.screenSpaceMicroBounceIrradiance);
+}
 #endif
 
 struct DeferredFullscreenFragmentInput {
@@ -68,6 +156,9 @@ struct DeferredFullscreenFragmentInput {
     float3 eyeRelativeRay : TEXCOORD0;
     nointerpolation float2 nearAndFarPlanesMeters : TEXCOORD1;
     nointerpolation uint2 targetDimensions : TEXCOORD2;
+#ifdef DERIVEAN_DEFERRED_TILE_QUAD_INPUT
+    nointerpolation uint packedTileMetadata : TEXCOORD3;
+#endif
 };
 
 struct DeferredSurfaceShadingOutput {
@@ -91,6 +182,20 @@ ResolvedSurfaceSample loadDeferredResolvedSurfaceSample(uint pixelLinearIndex) {
 #endif
 }
 
+uint loadDeferredResolvedSurfaceWord(uint pixelLinearIndex, uint wordIndex) {
+#ifdef DERIVEAN_DXIL
+    return resolvedSurfaceBuffer.Load(pixelLinearIndex * 32u + wordIndex * 4u);
+#else
+    if (wordIndex == 0u) {
+        return resolvedSurfaceBuffer[pixelLinearIndex].word0.x;
+    }
+    if (wordIndex == 3u) {
+        return resolvedSurfaceBuffer[pixelLinearIndex].word0.w;
+    }
+    return resolvedSurfaceBuffer[pixelLinearIndex].word1.z;
+#endif
+}
+
 uint loadDeferredSparseSdfGridFlags() {
 #ifdef DERIVEAN_DXIL
     // Byte offset of SparseSdfGridUniforms.clipmapDimensionsAndCounts.w = 6*16 + 9*16 + 12 = 252.
@@ -100,15 +205,106 @@ uint loadDeferredSparseSdfGridFlags() {
 #endif
 }
 
+#ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
+half3 composeDeferredFastFroxelAtmosphereHalf(
+    float3 reflectedRadiance, float3 emissionRadiance, float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters,
+    float eyeDistanceMeters, float surfaceRadiusMeters, float planetRadiusMeters, float3 radialUpUnit,
+    float2 screenPositionPixels, float atmospherePressureScale
+) {
+    const half3 maximumSafeHalf = half3(
+        half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance));
+    half3 surfaceRadianceHalf = min(
+        clampLinearRadianceToSafeHalf3(reflectedRadiance) + clampLinearRadianceToSafeHalf3(emissionRadiance),
+        maximumSafeHalf);
+    if (atmospherePressureScale <= 0.0 || eyeDistanceMeters <= 1.0e-3) {
+        return surfaceRadianceHalf;
+    }
+    float3 airTransmittance = float3(1.0, 1.0, 1.0);
+    float3 airInscatter = float3(0.0, 0.0, 0.0);
+    sampleAerialPerspectiveFroxelVolumeWithHorizonTail(
+        aerialPerspectiveInscatterTexture, aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms,
+        screenPositionPixels, eyeDistanceMeters, airTransmittance, airInscatter);
+    composeLocalValleyHeightHaze(
+        surfacePointMeters, surfaceOffsetFromEyeMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
+        uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x, planetRadiusMeters,
+        atmospherePressureScale, uniforms.atmosphericOptics, uniforms.surfaceWeatheringAndValleyHazeParameters,
+        airTransmittance, airInscatter, eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit,
+        uniforms.flashlightConeAndReferenceDistance.w, atmosphereLookupUniforms.normalizedAfterglowAndReserved.w);
+    const half3 airTransmittanceHalf = half3(saturate(airTransmittance));
+    const half3 airInscatterHalf = clampLinearRadianceToSafeHalf3(airInscatter);
+    return min(surfaceRadianceHalf * airTransmittanceHalf + airInscatterHalf, maximumSafeHalf);
+}
+#endif
+
 [shader("fragment")]
 DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input) {
     const uint2 pixelCoordinate = uint2(floor(input.clipPosition.xy));
-    if (pixelCoordinate.x >= input.targetDimensions.x || pixelCoordinate.y >= input.targetDimensions.y) {
+    const bool pixelInBounds =
+        pixelCoordinate.x < input.targetDimensions.x && pixelCoordinate.y < input.targetDimensions.y;
+    const uint pixelLinearIndex = pixelInBounds ? (pixelCoordinate.y * input.targetDimensions.x + pixelCoordinate.x) : 0u;
+    const uint depthBits = pixelInBounds ? loadDeferredVisibilityDepthBits(pixelLinearIndex) : 0u;
+
+#ifdef DERIVEAN_DEFERRED_TILE_QUAD_INPUT
+    const bool tileAllLanesValid = extractTileAllLanesValidFlag(input.packedTileMetadata);
+    const bool hasDepth = tileAllLanesValid ? pixelInBounds : (pixelInBounds && depthBits != 0u);
+#ifdef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
+    const bool laneValidSurface = tileAllLanesValid
+        ? pixelInBounds
+        : (hasDepth &&
+           unpackResolvedSampleChannelIdentifier(loadDeferredResolvedSurfaceWord(pixelLinearIndex, 3u)) !=
+               visibilityChannelEmptySky);
+#ifndef DERIVEAN_DEFERRED_TILE_VIRTUAL_TERRAIN_ONLY
+    uint tileUniformPrimaryClass = extractTileUniformPrimaryMatterClass(input.packedTileMetadata);
+    uint tileUniformSecondaryClass = extractTileUniformSecondaryMatterClass(input.packedTileMetadata);
+    const bool tileHasCurvature = extractTileHasCurvatureFlag(input.packedTileMetadata);
+    // Wave-uniform fallback when a 32x32 tile crosses a material boundary but each 8x4 SIMD wave is uniform.
+#ifdef DERIVEAN_DEFERRED_TILE_DUAL_MATERIAL
+    const bool needsWaveMatterUniformFallback =
+        (tileUniformPrimaryClass >= surfaceMatterClassCount) || (tileUniformSecondaryClass >= surfaceMatterClassCount);
+#else
+    const bool needsWaveMatterUniformFallback = (tileUniformPrimaryClass >= surfaceMatterClassCount);
+#endif
+    if (needsWaveMatterUniformFallback) {
+        const uint packedMatterWord = laneValidSurface ? loadDeferredResolvedSurfaceWord(pixelLinearIndex, 6u) : 0u;
+        if (tileUniformPrimaryClass >= surfaceMatterClassCount) {
+            const uint lanePrimaryClass = min(packedMatterWord & 0x1Fu, surfaceMatterClassCount - 1u);
+            tileUniformPrimaryClass =
+                resolveUniformMatterClassFromBitMask(WaveActiveBitOr(laneValidSurface ? (1u << lanePrimaryClass) : 0u));
+        }
+#ifdef DERIVEAN_DEFERRED_TILE_DUAL_MATERIAL
+        if (tileUniformSecondaryClass >= surfaceMatterClassCount) {
+            const uint laneSecondaryClass = min((packedMatterWord >> 5u) & 0x1Fu, surfaceMatterClassCount - 1u);
+            const bool laneHasSecondary = laneValidSurface && (((packedMatterWord >> 10u) & 0x3Fu) >= 3u);
+            tileUniformSecondaryClass =
+                resolveUniformMatterClassFromBitMask(WaveActiveBitOr(laneHasSecondary ? (1u << laneSecondaryClass) : 0u));
+        }
+#endif
+    }
+#endif
+    if (!laneValidSurface) {
         discard;
     }
-    const uint pixelLinearIndex = pixelCoordinate.y * input.targetDimensions.x + pixelCoordinate.x;
-    const uint depthBits = loadDeferredVisibilityDepthBits(pixelLinearIndex);
-    if (depthBits == 0u) {
+    const uint packedSurfaceNormalWord = loadDeferredResolvedSurfaceWord(pixelLinearIndex, 0u);
+#else
+    const uint tileUniformPrimaryClass = extractTileUniformPrimaryMatterClass(input.packedTileMetadata);
+    const uint tileUniformSecondaryClass = extractTileUniformSecondaryMatterClass(input.packedTileMetadata);
+    const bool tileHasCurvature = extractTileHasCurvatureFlag(input.packedTileMetadata);
+    const ResolvedSurfaceSample sample =
+        hasDepth ? loadDeferredResolvedSurfaceSample(pixelLinearIndex) : (ResolvedSurfaceSample)0;
+    const uint channelIdentifier =
+        hasDepth ? unpackResolvedSampleChannelIdentifier(sample.word0.w) : visibilityChannelEmptySky;
+    const bool laneValidSurface =
+        tileAllLanesValid ? pixelInBounds : (hasDepth && channelIdentifier != visibilityChannelEmptySky);
+    if (!laneValidSurface) {
+        discard;
+    }
+    const uint packedSurfaceNormalWord = sample.word0.x;
+#endif
+#else
+    if (!WaveActiveAnyTrue(pixelInBounds && depthBits != 0u)) {
+        discard;
+    }
+    if (!pixelInBounds || depthBits == 0u) {
         discard;
     }
     const ResolvedSurfaceSample sample = loadDeferredResolvedSurfaceSample(pixelLinearIndex);
@@ -116,6 +312,11 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     if (channelIdentifier == visibilityChannelEmptySky) {
         discard;
     }
+    const uint tileUniformPrimaryClass = deferredTileNonUniformMatterClassSentinel;
+    const uint tileUniformSecondaryClass = deferredTileNonUniformMatterClassSentinel;
+    const bool tileHasCurvature = true;
+    const uint packedSurfaceNormalWord = sample.word0.x;
+#endif
 
     const float deviceDepth = asfloat(depthBits);
     const float linearViewDepthMeters = convertVisibilityDepthToLinearMeters(
@@ -126,29 +327,13 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
     const float3 radialUpUnit = surfacePointMeters / surfaceRadiusMeters;
     const float3 planetCenteredPosition = surfacePointMeters / planetRadiusMeters;
-    const float3 surfaceNormalUnit = unpackOctahedralNormalSnorm16x2(sample.word0.x);
+    const float3 surfaceNormalUnit = unpackOctahedralNormalSnorm16x2(packedSurfaceNormalWord);
     const float3 materialCoordinatesMeters =
         reconstructChartCoordinatesFromEyeRelative(surfaceOffsetFromEyeMeters, uniforms.eyeMetersAndRadius);
     const float eyeDistanceMeters = max(length(surfaceOffsetFromEyeMeters), 1.0e-5);
     const float3 viewDirectionUnit = -surfaceOffsetFromEyeMeters / eyeDistanceMeters;
-
-#ifdef DERIVEAN_DEFERRED_CLAY_ONLY
-    const bool clayGeometryModeEnabled = true;
-#else
-    const bool clayGeometryModeEnabled = uniforms.regionalGeometry.w != 0u;
-#endif
-    const bool isThreeDimensionalSurfel = channelIdentifier == visibilityChannelThreeDimensionalSurfel;
-    const bool isDynamicVoxel = channelIdentifier == visibilityChannelDynamicSurfaceVoxel;
-    const bool isVegetationTuft =
-        !clayGeometryModeEnabled && isThreeDimensionalSurfel && (((sample.word0.z >> 24u) & 0xFFu) > 127u);
-    const bool sparseSdfBandAActive = (loadDeferredSparseSdfGridFlags() & 1u) != 0u;
-    const bool hasPackedConeLighting =
-        channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
-    const float precomputedConeShadow =
-        hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 16u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
-    const float precomputedConeOcclusion =
-        hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 24u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
     const float3 anchorPointMeters = surfaceOffsetFromEyeMeters + uniforms.eyeMetersAndRadius.xyz;
+
     const float2 screenTextureCoordinate =
         (float2(pixelCoordinate) + float2(0.5, 0.5)) / float2(max(input.targetDimensions, uint2(1u, 1u)));
     float screenSpaceContactShadow = 1.0;
@@ -168,14 +353,72 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         visibilityBitmaskMicroBounceRgb = float3(sanitizeHalfRadiance3(packedBitmaskSample.rgb));
         visibilityBitmaskOcclusion = float(saturate(packedBitmaskSample.a));
     }
+
+    const SurfaceSolarEclipseContext solarContext =
+        evaluateDeferredSolarDirectionAndVisibility(uniforms, planetCenteredPosition, radialUpUnit);
+
+#ifdef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
+    // Specialized low-VGPR daylight terrain path: evaluate lighting first so only compact lighting registers stay live
+    // across Sparse Virtual Terrain lookup or streaming PBR + weathering instead of across 18-step horizon + VSM.
     const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
-        uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, sparseSdfBandAActive, precomputedConeShadow,
-        precomputedConeOcclusion, screenSpaceContactShadow, bentAmbientNormalUnit, screenSpaceSkyVisibility,
-        visibilityBitmaskOcclusionActive, visibilityBitmaskOcclusion, visibilityBitmaskMicroBounceRgb,
-        atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer,
-        channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft, input.clipPosition.xy,
-        anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters,
-        radialUpUnit, planetCenteredPosition, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
+        uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, solarContext, false, 1.0, 1.0,
+        screenSpaceContactShadow, bentAmbientNormalUnit, screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive,
+        visibilityBitmaskOcclusion, visibilityBitmaskMicroBounceRgb, atmosphereDirectTransmittanceTexture,
+        virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer, visibilityChannelGpuTerrainMeshlet, false,
+        false, false, input.clipPosition.xy, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters,
+        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters,
+        eyeDistanceMeters);
+    const ResolvedSurfaceSample sample = loadDeferredResolvedSurfaceSample(pixelLinearIndex);
+#ifdef DERIVEAN_DEFERRED_TILE_VIRTUAL_TERRAIN_ONLY
+    const float3 reflectedRadiance = evaluateDeferredVirtualTerrainOnlyRadiance(
+        sample, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit, lighting);
+#else
+#ifdef DERIVEAN_DEFERRED_TILE_FULL_TRIPLANAR
+    const bool applyVirtualTerrainInFastTile = true;
+#else
+    const bool applyVirtualTerrainInFastTile = false;
+#endif
+    const DeferredTerrainSurfaceState terrainSurfaceState = evaluateDeferredTerrainMatterSurfaceState(
+        sample, tileUniformPrimaryClass, tileUniformSecondaryClass, tileHasCurvature, uniforms,
+        materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit, lighting.sunDirectionUnit,
+        eyeDistanceMeters, lighting.ambientOcclusion, applyVirtualTerrainInFastTile);
+    const float3 reflectedRadiance = evaluateDeferredTerrainRadianceFromSurfaceState(
+        terrainSurfaceState, surfaceNormalUnit, viewDirectionUnit, lighting);
+#endif
+    const half3 surfaceRadianceHalf = composeDeferredFastFroxelAtmosphereHalf(
+        reflectedRadiance, float3(0.0, 0.0, 0.0), surfacePointMeters, surfaceOffsetFromEyeMeters, eyeDistanceMeters,
+        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, input.clipPosition.xy, lighting.atmospherePressureScale);
+    DeferredSurfaceShadingOutput output;
+    output.depth = deviceDepth;
+    output.color = half4(resolveSurfaceDisplayOutput(
+        float3(surfaceRadianceHalf), 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
+    return output;
+#else
+#ifdef DERIVEAN_DEFERRED_CLAY_ONLY
+    const bool clayGeometryModeEnabled = true;
+#else
+    const bool clayGeometryModeEnabled = uniforms.regionalGeometry.w != 0u;
+#endif
+    const bool isThreeDimensionalSurfel = channelIdentifier == visibilityChannelThreeDimensionalSurfel;
+    const bool isDynamicVoxel = channelIdentifier == visibilityChannelDynamicSurfaceVoxel;
+    const bool isVegetationTuft =
+        !clayGeometryModeEnabled && isThreeDimensionalSurfel && (((sample.word0.z >> 24u) & 0xFFu) > 127u);
+    const bool sparseSdfBandAActive = (loadDeferredSparseSdfGridFlags() & 1u) != 0u;
+    const bool hasPackedConeLighting =
+        channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
+    const float precomputedConeShadow =
+        hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 16u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
+    const float precomputedConeOcclusion =
+        hasPackedConeLighting ? (1.0 - float((sample.word1.z >> 24u) & 0xFFu) * (1.0 / 255.0)) : 1.0;
+
+    const DeferredSurfaceLightingContext lighting = evaluateDeferredSurfaceLightingContext(
+        uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, solarContext, sparseSdfBandAActive,
+        precomputedConeShadow, precomputedConeOcclusion, screenSpaceContactShadow, bentAmbientNormalUnit,
+        screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive, visibilityBitmaskOcclusion,
+        visibilityBitmaskMicroBounceRgb, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
+        virtualShadowPageTableBuffer, channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft,
+        input.clipPosition.xy, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters,
+        planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);
@@ -220,12 +463,13 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
 #endif
     } else {
         const bool isBandBGpuMeshlet = channelIdentifier == visibilityChannelGpuTerrainMeshlet;
-        reflectedRadiance = evaluateDeferredTerrainMatterRadiance(
-            sample, uniforms, materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit,
-            lighting.sunDirectionUnit, lighting.directSolarIrradianceOverPi, lighting.moonDirectionUnit,
-            lighting.directMoonIrradianceOverPi, lighting.diffuseSkyAndBounceIrradiance, lighting.flashlightSample,
-            eyeDistanceMeters, lighting.ambientOcclusion, isBandBGpuMeshlet, resolvedEmissionTemperatureKelvin,
-            lighting.screenSpaceMicroBounceIrradiance);
+        const DeferredTerrainSurfaceState terrainSurfaceState = evaluateDeferredTerrainMatterSurfaceState(
+            sample, tileUniformPrimaryClass, tileUniformSecondaryClass, tileHasCurvature, uniforms,
+            materialCoordinatesMeters, surfaceNormalUnit, radialUpUnit, viewDirectionUnit, lighting.sunDirectionUnit,
+            eyeDistanceMeters, lighting.ambientOcclusion, isBandBGpuMeshlet);
+        resolvedEmissionTemperatureKelvin = terrainSurfaceState.surfaceTemperatureKelvin;
+        reflectedRadiance = evaluateDeferredTerrainRadianceFromSurfaceState(
+            terrainSurfaceState, surfaceNormalUnit, viewDirectionUnit, lighting);
     }
 #endif
 
@@ -235,28 +479,9 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
     const float3 emissionRadiance = useDirectEmissionRadiance
         ? directEmissionRadiance
         : resolveSurfaceEmissionRadiance(resolvedEmissionTemperatureKelvin, uniforms.ambientMoltenSkinParameters);
-    half3 surfaceRadianceHalf = min(
-        clampLinearRadianceToSafeHalf3(reflectedRadiance) + clampLinearRadianceToSafeHalf3(emissionRadiance),
-        half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance)));
-    if (lighting.atmospherePressureScale > 0.0 && eyeDistanceMeters > 1.0e-3) {
-        float3 airTransmittance = float3(1.0, 1.0, 1.0);
-        float3 airInscatter = float3(0.0, 0.0, 0.0);
-        sampleAerialPerspectiveFroxelVolumeWithHorizonTail(
-            aerialPerspectiveInscatterTexture, aerialPerspectiveOpticalDepthTexture, atmosphereLookupUniforms,
-            input.clipPosition.xy, eyeDistanceMeters, airTransmittance, airInscatter);
-        composeLocalValleyHeightHaze(
-            surfacePointMeters, surfaceOffsetFromEyeMeters, uniforms.localObserverAndSolarRadiusRadians.xyz,
-            uniforms.localSunAndCellsPerSide.xyz, uniforms.solarIrradianceAndLightingOptions.x, planetRadiusMeters,
-            lighting.atmospherePressureScale, uniforms.atmosphericOptics, uniforms.surfaceWeatheringAndValleyHazeParameters,
-            airTransmittance, airInscatter, eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit,
-            uniforms.flashlightConeAndReferenceDistance.w, atmosphereLookupUniforms.normalizedAfterglowAndReserved.w);
-        const half3 airTransmittanceHalf = half3(saturate(airTransmittance));
-        const half3 airInscatterHalf = clampLinearRadianceToSafeHalf3(airInscatter);
-        surfaceRadianceHalf = min(
-            surfaceRadianceHalf * airTransmittanceHalf + airInscatterHalf,
-            half3(half(maximumSafeHalfFloatRadiance), half(maximumSafeHalfFloatRadiance),
-                  half(maximumSafeHalfFloatRadiance)));
-    }
+    const half3 surfaceRadianceHalf = composeDeferredFastFroxelAtmosphereHalf(
+        reflectedRadiance, emissionRadiance, surfacePointMeters, surfaceOffsetFromEyeMeters, eyeDistanceMeters,
+        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, input.clipPosition.xy, lighting.atmospherePressureScale);
     output.color = half4(resolveSurfaceDisplayOutput(
         float3(surfaceRadianceHalf), 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
     return output;
@@ -284,5 +509,6 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         resolvedEmissionTemperatureKelvin, surfacePointMeters, surfaceOffsetFromEyeMeters, input.clipPosition.xy,
         planetRadiusMeters, lighting.atmospherePressureScale));
     return output;
+#endif
 #endif
 }

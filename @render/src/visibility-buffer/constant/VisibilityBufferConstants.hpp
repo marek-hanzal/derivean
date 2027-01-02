@@ -21,6 +21,17 @@ inline constexpr std::uint32_t visibilityDrawIdentifierMask = 0x1FFFFFFFU;
 inline constexpr std::uint32_t dynamicVoxelPrimitiveBitCount = 12U;
 
 inline constexpr std::uint32_t visibilityComputeThreadGroupSize = 8U;
+inline constexpr std::uint32_t deferredTileResetThreadGroupSize = 8U;
+inline constexpr std::uint32_t deferredTileClassifyThreadGroupSize = 16U;
+inline constexpr std::uint32_t deferredShadingTileSizePixels = 32U;
+inline constexpr std::uint32_t deferredTileBinFastVirtualTerrain = 0U;
+inline constexpr std::uint32_t deferredTileBinFastDrySingleHorizontal = 1U;
+inline constexpr std::uint32_t deferredTileBinFastDryDualHorizontal = 2U;
+inline constexpr std::uint32_t deferredTileBinFastWetSingleHorizontal = 3U;
+inline constexpr std::uint32_t deferredTileBinFastDryTriplanar = 4U;
+inline constexpr std::uint32_t deferredTileBinGeneral = 5U;
+inline constexpr std::uint32_t deferredTileBinCount = 6U;
+inline constexpr std::uint32_t deferredIndirectDrawCommandByteSize = 16U;
 inline constexpr std::uint32_t resolvedSurfaceSampleByteSize = 32U;
 inline constexpr std::uint32_t initialVisibilityDrawRecordCapacity = 4096U;
 inline constexpr std::uint32_t maximumVisibilityDrawRecordCapacity = 65536U;

@@ -117,8 +117,9 @@ inline void releaseVirtualTerrainResources(SDL_GPUDevice* device,
     resources.physicalPageMetadataBuffer = createStorageBuffer(device, computeReadWriteFlags, physicalMetadataBytes);
     resources.dirtyPageWorkListBuffer = createStorageBuffer(device, computeReadWriteFlags, dirtyJobsBytes);
     resources.indirectDispatchAndCountersBuffer = createStorageBuffer(device, indirectCounterFlags, countersBytes);
-    resources.stateStorageBuffer =
-        createStorageBuffer(device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, stateUniformBytes);
+    resources.stateStorageBuffer = createStorageBuffer(
+        device, SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+        stateUniformBytes);
 
     const SDL_GPUTransferBufferCreateInfo uploadInfo{
         .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,

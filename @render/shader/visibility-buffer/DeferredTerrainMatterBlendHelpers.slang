@@ -1,9 +1,10 @@
 // Secondary-layer Height-Blend and grazing-angle Toksvig/Mikkelsen normal antialiasing helpers shared by
-// DeferredTerrainMatterShading.slang (strictly <= 250 lines).
+// DeferredTerrainMatterShading.slang, EvaluateVirtualTerrainMaterialCore.slang, and SampleVirtualTerrainTexture.slang
+// (strictly <= 160 lines).
 #pragma once
 
-#include "procedural-pbr-cache/ProceduralPbrTriplanarSampling.slang"
 #include "surface-matter/SurfaceMatterClassTable.slang"
+#include "visibility-buffer/DeferredTerrainStreamingTriplanarPbr.slang"
 
 float evaluateOpticalRowBedrockIndicator(SurfaceMatterOpticalRow opticalRow) {
     return 1.0 - smoothstep(0.0, 0.12,
@@ -86,12 +87,27 @@ void blendCachedProceduralSecondaryMatterSample(
     const float4 secondaryTintMetadata = cacheUniforms.matterClassMineralogyReferenceTint[clampedSecondaryClass];
     const float4 secondarySamplingControls = cacheUniforms.matterClassSamplingControls[clampedSecondaryClass];
     const bool useSecondaryStochasticTiling = (secondaryMatterBlend >= 0.25 && secondaryMatterBlend <= 0.75);
+#if defined(DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE) && !defined(DERIVEAN_DEFERRED_TILE_FULL_TRIPLANAR)
+    const TriplanarProceduralPbrSample secondarySample = sampleCachedProceduralPbrHorizontalPlane(
+        albedoHeightArray, normalRoughnessOcclusionArray, secondarySlotMetadata.x, secondarySlotMetadata.y,
+        secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb, secondarySamplingControls,
+        materialCoordinatesMeters.xz, horizontalFootprintMeters, isotropicFootprintMeters, grazingAnisotropyScale,
+        useSecondaryStochasticTiling);
+#elif defined(DERIVEAN_DEFERRED_TILE_FULL_TRIPLANAR)
+    const TriplanarProceduralPbrSample secondarySample = sampleStreamingCachedProceduralPbrTriplanar(
+        albedoHeightArray, normalRoughnessOcclusionArray, secondarySlotMetadata.x, secondarySlotMetadata.y,
+        secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb, secondarySamplingControls,
+        materialCoordinatesMeters, stratigraphicHeightMeters, stratigraphicDipExposure, surfaceNormalChartUnit,
+        horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters, grazingAnisotropyScale,
+        useSecondaryStochasticTiling);
+#else
     const TriplanarProceduralPbrSample secondarySample = sampleCachedProceduralPbrTriplanar(
         albedoHeightArray, normalRoughnessOcclusionArray, secondarySlotMetadata.x, secondarySlotMetadata.y,
         secondarySlotMetadata.w, secondaryOpticsMetadata.x, secondaryTintMetadata.rgb, secondarySamplingControls,
         materialCoordinatesMeters, stratigraphicHeightMeters, stratigraphicDipExposure, surfaceNormalChartUnit,
         horizontalFootprintMeters, verticalFootprintMeters, isotropicFootprintMeters, grazingAnisotropyScale,
         useSecondaryStochasticTiling);
+#endif
     const float heightBlendContrast = lerp(primaryOpticsMetadata.y, secondaryOpticsMetadata.y, 0.5);
     const float secondaryWeight = computeHeightBlendSecondaryWeight(
         primaryMicroHeight, secondarySample.microHeight, secondaryMatterBlend, heightBlendContrast,
@@ -112,7 +128,8 @@ void blendCachedProceduralSecondaryMatterSample(
 
     baseLinearAlbedoRgbInOut = lerp(primaryEndpointAlbedo, secondaryEndpointAlbedo, secondaryWeight);
     baseInputRoughnessInOut = lerp(primaryEndpointRoughness, secondaryEndpointRoughness, secondaryWeight);
-    relativeAlbedoScaleInOut = lerp(relativeAlbedoScaleInOut, secondarySample.relativeMineralAlbedoScale, secondaryWeight);
+    relativeAlbedoScaleInOut =
+        lerp(relativeAlbedoScaleInOut, secondarySample.relativeMineralAlbedoScale, secondaryWeight);
     chartSpaceHeightGradientInOut =
         lerp(chartSpaceHeightGradientInOut, secondarySample.chartSpaceHeightGradient, secondaryWeight);
     microHeightInOut = lerp(microHeightInOut, secondarySample.microHeight, secondaryWeight);

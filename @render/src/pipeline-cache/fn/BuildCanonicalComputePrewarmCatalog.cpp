@@ -1,4 +1,4 @@
-// Cohesive canonical compute pipeline pre-warm catalog (270 lines): single declarative table enumerating all 70
+// Cohesive canonical compute pipeline pre-warm catalog (280 lines): single declarative table enumerating all 72
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
@@ -31,6 +31,8 @@ struct ComputePrewarmRow {
 };
 
 constexpr std::uint32_t visibilityGroupSize = visibilityBuffer::visibilityComputeThreadGroupSize;
+constexpr std::uint32_t deferredTileResetGroupSize = visibilityBuffer::deferredTileResetThreadGroupSize;
+constexpr std::uint32_t deferredTileClassifyGroupSize = visibilityBuffer::deferredTileClassifyThreadGroupSize;
 constexpr std::uint32_t surfaceClipmapGroupSize = world::surfaceClipmapBakeThreadGroupSize;
 constexpr std::uint32_t aerialFroxelGroupSize = world::aerialPerspectiveFroxelThreadGroupSize;
 constexpr std::uint32_t transmittanceGroupSize = world::atmosphereDirectTransmittanceThreadGroupSize;
@@ -59,10 +61,10 @@ constexpr std::uint32_t terrainBakeGroupSize = virtualTerrainTexturing::virtualT
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (70 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (72 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 70U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 72U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -101,6 +103,14 @@ constexpr std::array<ComputePrewarmRow, 70U> canonicalComputePrewarmTable{{
      1U},
     {{"shader/visibility-buffer/ResolveDynamicVoxelVisibility.comp", 4U, 1U, 1U, 0U, 2U, visibilityGroupSize,
       visibilityGroupSize, 1U, 0U},
+     false,
+     1U},
+    {{"shader/visibility-buffer/ResetDeferredTileClassification.comp", 0U, 1U, 0U, 0U, 0U, deferredTileResetGroupSize,
+      1U, 1U, 0U},
+     false,
+     1U},
+    {{"shader/visibility-buffer/ClassifyDeferredShadingTiles.comp", 4U, 2U, 0U, 0U, 3U, deferredTileClassifyGroupSize,
+      deferredTileClassifyGroupSize, 1U, 0U},
      false,
      1U},
     {{"shader/adaptive-terrain/SubdivideAdaptiveTerrainQuadtree.comp", 3U, 1U, 0U, 0U, 3U, 64U, 1U, 1U, 2U}, false, 1U},

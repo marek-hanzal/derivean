@@ -19,6 +19,8 @@ struct VisibilityBufferPipelineSet {
     SDL_GPUComputePipeline* resolveProceduralArchetypeMeshletPipeline = nullptr;
     SDL_GPUComputePipeline* resolveOpaqueFluidPipeline = nullptr;
     SDL_GPUComputePipeline* resolveDynamicVoxelPipeline = nullptr;
+    SDL_GPUComputePipeline* resetDeferredTileClassificationPipeline = nullptr;
+    SDL_GPUComputePipeline* classifyDeferredShadingTilesPipeline = nullptr;
 
     SDL_GPUGraphicsPipeline* deferredShadingClayHdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* deferredShadingClaySdrPipeline = nullptr;
@@ -27,14 +29,26 @@ struct VisibilityBufferPipelineSet {
     SDL_GPUGraphicsPipeline* deferredShadingFullHdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* deferredShadingFullSdrPipeline = nullptr;
 
+    SDL_GPUGraphicsPipeline* deferredTileFastVirtualTerrainHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileFastDrySingleHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileFastDryDualHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileFastWetSingleHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileFastDryTriplanarHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileGeneralFastFroxelHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileClayHdrPipeline = nullptr;
+
     [[nodiscard]] bool isComplete() const noexcept {
         return dynamicVoxelVisibilityPipeline != nullptr && syncVisibilityDepthPipeline != nullptr &&
                buildHiZMultiMipPipeline != nullptr && resolveGpuTerrainMeshletPipeline != nullptr &&
                resolveProceduralArchetypeMeshletPipeline != nullptr && resolveOpaqueFluidPipeline != nullptr &&
-               resolveDynamicVoxelPipeline != nullptr && deferredShadingClayHdrPipeline != nullptr &&
+               resolveDynamicVoxelPipeline != nullptr && resetDeferredTileClassificationPipeline != nullptr &&
+               classifyDeferredShadingTilesPipeline != nullptr && deferredShadingClayHdrPipeline != nullptr &&
                deferredShadingClaySdrPipeline != nullptr && deferredShadingFastFroxelHdrPipeline != nullptr &&
                deferredShadingFastFroxelSdrPipeline != nullptr && deferredShadingFullHdrPipeline != nullptr &&
-               deferredShadingFullSdrPipeline != nullptr;
+               deferredShadingFullSdrPipeline != nullptr && deferredTileFastVirtualTerrainHdrPipeline != nullptr &&
+               deferredTileFastDrySingleHdrPipeline != nullptr && deferredTileFastDryDualHdrPipeline != nullptr &&
+               deferredTileFastWetSingleHdrPipeline != nullptr && deferredTileFastDryTriplanarHdrPipeline != nullptr &&
+               deferredTileGeneralFastFroxelHdrPipeline != nullptr && deferredTileClayHdrPipeline != nullptr;
     }
 };
 
@@ -61,11 +75,16 @@ struct VisibilityBufferPipelineSet {
 [[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDeferredSurfaceShadingPipeline(
     const device::GraphicsDevice& graphicsDevice, engine::stringIdentifier::CompileTimeStringIdentifier cacheIdentifier,
     SDL_GPUTextureFormat colorTargetFormat, engine::stringIdentifier::CompileTimeStringIdentifier fragmentResourcePath,
-    std::uint32_t fragmentUniformBufferCount) {
+    std::uint32_t fragmentUniformBufferCount, bool useClassifiedTileQuadVertexShader = false) {
+    constexpr engine::stringIdentifier::CompileTimeStringIdentifier tileQuadVertexResourcePath{
+        "shader/visibility-buffer/DeferredTileQuad.vert"};
+    constexpr engine::stringIdentifier::CompileTimeStringIdentifier fullscreenVertexResourcePath{
+        "shader/visibility-buffer/DeferredFullscreen.vert"};
     const device::ShaderLoadSpecification vertexSpecification{
-        .resourcePath = "shader/visibility-buffer/DeferredFullscreen.vert",
+        .resourcePath = useClassifiedTileQuadVertexShader ? tileQuadVertexResourcePath : fullscreenVertexResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .uniformBufferCount = 1U,
+        .storageBufferCount = useClassifiedTileQuadVertexShader ? 1U : 0U,
+        .uniformBufferCount = useClassifiedTileQuadVertexShader ? 2U : 1U,
     };
     const device::ShaderLoadSpecification fragmentSpecification{
         .resourcePath = fragmentResourcePath,
@@ -151,6 +170,22 @@ struct VisibilityBufferPipelineSet {
         .threadCountY = visibilityComputeThreadGroupSize,
         .threadCountZ = 1U,
     });
+    pipelines.resetDeferredTileClassificationPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/visibility-buffer/ResetDeferredTileClassification.comp",
+        .readWriteStorageBufferCount = 1U,
+        .threadCountX = deferredTileResetThreadGroupSize,
+        .threadCountY = 1U,
+        .threadCountZ = 1U,
+    });
+    pipelines.classifyDeferredShadingTilesPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/visibility-buffer/ClassifyDeferredShadingTiles.comp",
+        .readOnlyStorageBufferCount = 4U,
+        .readWriteStorageBufferCount = 2U,
+        .uniformBufferCount = 3U,
+        .threadCountX = deferredTileClassifyThreadGroupSize,
+        .threadCountY = deferredTileClassifyThreadGroupSize,
+        .threadCountZ = 1U,
+    });
 
     pipelines.deferredShadingClayHdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-clay", hdrFormat,
@@ -170,6 +205,28 @@ struct VisibilityBufferPipelineSet {
     pipelines.deferredShadingFullSdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-deferred-full", swapchainFormat,
                                               "shader/visibility-buffer/DeferredSurfaceShadingFull.frag", 4U);
+
+    pipelines.deferredTileFastVirtualTerrainHdrPipeline =
+        acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-tile-fast-virtual-terrain", hdrFormat,
+                                              "shader/visibility-buffer/DeferredTileFastVirtualTerrain.frag", 4U, true);
+    pipelines.deferredTileFastDrySingleHdrPipeline =
+        acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-tile-fast-dry-single", hdrFormat,
+                                              "shader/visibility-buffer/DeferredTileFastDrySingle.frag", 4U, true);
+    pipelines.deferredTileFastDryDualHdrPipeline =
+        acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-tile-fast-dry-dual", hdrFormat,
+                                              "shader/visibility-buffer/DeferredTileFastDryDual.frag", 4U, true);
+    pipelines.deferredTileFastWetSingleHdrPipeline =
+        acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-tile-fast-wet-single", hdrFormat,
+                                              "shader/visibility-buffer/DeferredTileFastWetSingle.frag", 4U, true);
+    pipelines.deferredTileFastDryTriplanarHdrPipeline =
+        acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-tile-fast-dry-triplanar", hdrFormat,
+                                              "shader/visibility-buffer/DeferredTileFastDryTriplanar.frag", 4U, true);
+    pipelines.deferredTileGeneralFastFroxelHdrPipeline =
+        acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-tile-general-fast-froxel", hdrFormat,
+                                              "shader/visibility-buffer/DeferredTileGeneralFastFroxel.frag", 4U, true);
+    pipelines.deferredTileClayHdrPipeline =
+        acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-tile-clay", hdrFormat,
+                                              "shader/visibility-buffer/DeferredTileClay.frag", 4U, true);
 
     return pipelines;
 }

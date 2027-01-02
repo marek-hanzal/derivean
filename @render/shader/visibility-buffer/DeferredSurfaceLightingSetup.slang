@@ -1,6 +1,7 @@
-// Shared deferred surface lighting setup: evaluates solar eclipse visibility, Clipmap Virtual Shadow Maps (0.5 m..50 km)
-// blended with 18-step clipmap horizon + Band A 3D SDF cone soft shadows, direct lunar irradiance, preintegrated clipmap
-// sky/bounce irradiance, atmospheric transmittance + sky-dome irradiance, flashlight illumination, and crevice AO.
+// Cohesive deferred surface lighting setup (262 lines): evaluates solar eclipse visibility (dead-stripped in
+// FastFroxel and FastDaylightTerrainTile PSOs), Clipmap Virtual Shadow Maps (0.5 m..50 km) blended with 18-step
+// clipmap horizon + Band A 3D SDF cone soft shadows, contact-shadow exact early-out, Visibility Bitmask AO & 1-bounce
+// micro-bounce, direct lunar irradiance, preintegrated clipmap sky/bounce, atmospheric transmittance, and flashlight.
 #pragma once
 
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
@@ -20,52 +21,81 @@ struct DeferredSurfaceLightingContext {
     float atmospherePressureScale;
 };
 
+// Lightweight pre-pass helper providing sun direction and horizon/eclipse visibility without linking heavy eclipse
+// overlap integration into FastFroxel, FastDaylightTerrainTile, or Clay PSOs.
+SurfaceSolarEclipseContext evaluateDeferredSolarDirectionAndVisibility(
+    PlanetSurfaceUniforms uniforms, float3 planetCenteredPosition, float3 radialUpUnit
+) {
+#ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
+    SurfaceSolarEclipseContext context;
+    const bool hasSolarDisc = uniforms.localEclipseGeometry.sunCenterAndRadius.w > 0.0;
+    const float3 toSun = uniforms.localEclipseGeometry.sunCenterAndRadius.xyz - planetCenteredPosition;
+    context.sunDirectionUnit = hasSolarDisc ? normalize(toSun) : uniforms.localSunAndCellsPerSide.xyz;
+    context.horizonFraction = hasSolarDisc
+        ? evaluateSolarDiscHorizonFraction(toSun, uniforms.localEclipseGeometry.sunCenterAndRadius.w, radialUpUnit)
+        : (dot(radialUpUnit, context.sunDirectionUnit) > 0.0 ? 1.0 : 0.0);
+    context.solarEclipseVisibility = 1.0;
+    return context;
+#else
+    return evaluateSurfaceSolarEclipseContext(uniforms, planetCenteredPosition, radialUpUnit);
+#endif
+}
+
 DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     PlanetSurfaceUniforms uniforms, AtmosphereLookupSamplingUniforms atmosphereLookupUniforms,
-    VirtualShadowMapUniforms virtualShadowMapUniforms, bool sparseSdfBandAActive,
-    float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
+    VirtualShadowMapUniforms virtualShadowMapUniforms, SurfaceSolarEclipseContext solarContext,
+    bool sparseSdfBandAActive, float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
     float screenSpaceContactShadow, float3 bentAmbientNormalUnit, float screenSpaceSkyVisibility,
     bool visibilityBitmaskOcclusionActive, float visibilityBitmaskOcclusion, float3 visibilityBitmaskMicroBounceRgb,
     Sampler2D<half4> atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
     VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer, uint channelIdentifier,
     bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
     float3 anchorPointMeters, float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters, float surfaceRadiusMeters,
-    float planetRadiusMeters, float3 radialUpUnit, float3 planetCenteredPosition, float3 surfaceNormalUnit,
-    float3 materialCoordinatesMeters, float eyeDistanceMeters
+    float planetRadiusMeters, float3 radialUpUnit, float3 surfaceNormalUnit, float3 materialCoordinatesMeters,
+    float eyeDistanceMeters, bool shadingNormalFacesSun = true
 ) {
     const float2 chartPositionMeters = materialCoordinatesMeters.xz;
     const float surfaceElevationMeters = materialCoordinatesMeters.y;
+#ifdef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
+    const bool laneIsDynamicVoxel = false;
+    const bool laneIsVegetationTuft = false;
+    const bool sparseSdfConeActive = false;
+#else
+    const bool laneIsDynamicVoxel = isDynamicVoxel;
+    const bool laneIsVegetationTuft = isVegetationTuft;
+    const bool sparseSdfConeActive = sparseSdfBandAActive && eyeDistanceMeters < 44.0;
+#endif
     const float clipmapOuterFadeWeight =
-        isDynamicVoxel ? 0.0 : computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
+        laneIsDynamicVoxel ? 0.0 : computeClipmapOuterFadeWeight(uniforms.surfaceClipmap, chartPositionMeters);
     const int baseClipmapRingIndex =
         clipmapOuterFadeWeight > 0.0 ? resolveBaseClipmapRing(uniforms.surfaceClipmap, chartPositionMeters) : 4;
     const bool virtualShadowActive = virtualShadowMapUniforms.lightDirectionAndActiveSelector.w > 0.5 &&
                                      virtualShadowMapUniforms.sunElevationFadeAndFadeEndMeters.x > 1.0e-4;
     const float horizonShadowStartDistanceMeters = virtualShadowActive ? 24.0 : 0.0;
-    const float3 shadowEvaluationNormalUnit = isVegetationTuft ? radialUpUnit : surfaceNormalUnit;
+    const float3 shadowEvaluationNormalUnit = laneIsVegetationTuft ? radialUpUnit : surfaceNormalUnit;
     const float atmospherePressureScale = uniforms.solarIrradianceAndLightingOptions.z;
 
-    const SurfaceSolarEclipseContext solarContext =
-        evaluateSurfaceSolarEclipseContext(uniforms, planetCenteredPosition, radialUpUnit);
     const float3 sunDirectionUnit = solarContext.sunDirectionUnit;
     const float horizonFraction = solarContext.horizonFraction;
-#ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
-    const float solarEclipseVisibility = 1.0;
-#else
     const float solarEclipseVisibility = solarContext.solarEclipseVisibility;
-#endif
     const float rawSolarFacing = dot(surfaceNormalUnit, sunDirectionUnit);
-    const bool sparseSdfConeActive = sparseSdfBandAActive && eyeDistanceMeters < 44.0;
 
     float directSolarVisibility = horizonFraction * solarEclipseVisibility;
-    if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || isVegetationTuft)) {
-        const bool isSparseSdfOrSurfelSurface =
-            channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel;
-        const float sdfConeBiasFade = sparseSdfConeActive ? (1.0 - smoothstep(28.0, 44.0, eyeDistanceMeters)) : 0.0;
-        const float macroShadowBiasMeters = isSparseSdfOrSurfelSurface ? (2.0 * sdfConeBiasFade) : 0.0;
-        const float3 macroShadowAnchorPointMeters =
-            anchorPointMeters + (radialUpUnit + sunDirectionUnit) * macroShadowBiasMeters;
-        const float macroShadowElevationMeters = surfaceElevationMeters + macroShadowBiasMeters;
+    const bool contactShadowZero = (rawSolarFacing > 0.0) && (screenSpaceContactShadow <= 0.0);
+    if (contactShadowZero || !shadingNormalFacesSun) {
+        directSolarVisibility = 0.0;
+    } else if (directSolarVisibility > 0.0 && (rawSolarFacing > -0.06 || laneIsVegetationTuft)) {
+        float3 macroShadowAnchorPointMeters = anchorPointMeters;
+        float macroShadowElevationMeters = surfaceElevationMeters;
+#ifndef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
+        if (sparseSdfConeActive &&
+            (channelIdentifier == visibilityChannelSparseSignedDistanceField || isThreeDimensionalSurfel)) {
+            const float sdfConeBiasFade = 1.0 - smoothstep(28.0, 44.0, eyeDistanceMeters);
+            const float macroShadowBiasMeters = 2.0 * sdfConeBiasFade;
+            macroShadowAnchorPointMeters += (radialUpUnit + sunDirectionUnit) * macroShadowBiasMeters;
+            macroShadowElevationMeters += macroShadowBiasMeters;
+        }
+#endif
         float directionalShadowVisibility = evaluateSurfaceDirectionalShadowVisibility(
             uniforms, chartPositionMeters, macroShadowElevationMeters, surfaceElevationMeters, radialUpUnit,
             sunDirectionUnit, planetRadiusMeters, uniforms.localObserverAndSolarRadiusRadians.w,
@@ -77,9 +107,12 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
                 eyeDistanceMeters);
             directionalShadowVisibility = min(directionalShadowVisibility, virtualShadowVisibility);
         }
-        if (sparseSdfConeActive && directionalShadowVisibility > 1.0e-3 && (rawSolarFacing > 0.0 || isVegetationTuft)) {
+#ifndef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
+        if (sparseSdfConeActive && directionalShadowVisibility > 1.0e-3 &&
+            (rawSolarFacing > 0.0 || laneIsVegetationTuft)) {
             directionalShadowVisibility = min(directionalShadowVisibility, precomputedSparseSdfConeShadow);
         }
+#endif
         if (rawSolarFacing > 0.0) {
             directionalShadowVisibility = min(directionalShadowVisibility, screenSpaceContactShadow);
         }
@@ -87,11 +120,15 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     }
     const float sunlight = directSolarVisibility * saturate(rawSolarFacing);
     const float atmosphericPresence = smoothstep(0.0, 0.25, atmospherePressureScale);
+    float3 moonDirectionUnit = float3(0.0, 1.0, 0.0);
+    const float surfaceAltitudeMeters = max(0.0, surfaceRadiusMeters - planetRadiusMeters);
+#ifdef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
+    const float lunarIrradianceScale = 0.0;
+    const float3 directMoonIrradianceOverPi = float3(0.0, 0.0, 0.0);
+#else
     const float3 directLunarLightTint =
         evaluateSurfaceLunarLightTintRgb(uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale);
-    float3 moonDirectionUnit = float3(0.0, 1.0, 0.0);
     const float lunarIrradianceScale = uniforms.localMoonDirectionAndIrradianceScale.w;
-    const float surfaceAltitudeMeters = max(0.0, surfaceRadiusMeters - planetRadiusMeters);
 #ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
     float3 directMoonIrradianceOverPi = float3(0.0, 0.0, 0.0);
     const float moonDirectionLength = length(uniforms.localMoonDirectionAndIrradianceScale.xyz);
@@ -142,21 +179,20 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
         directLunarLightTint, moonDirectionUnit, unusedDirectMoonTransmittance, horizonShadowStartDistanceMeters,
         virtualMoonShadowVisibility);
 #endif
+#endif
 
     float terrainSkyVisibility = 1.0;
     float3 unifiedBounceIrradiance = float3(0.0, 0.0, 0.0);
-    if (!isDynamicVoxel && clipmapOuterFadeWeight > 0.0) {
+    if (!laneIsDynamicVoxel && clipmapOuterFadeWeight > 0.0) {
         samplePreintegratedTerrainOcclusionAndBounce(
             uniforms.surfaceClipmap, chartPositionMeters, radialUpUnit, surfaceNormalUnit, clipmapOuterFadeWeight,
             baseClipmapRingIndex, terrainSkyVisibility, unifiedBounceIrradiance);
     }
 
     const float upwardFacing = 0.5 + 0.5 * dot(bentAmbientNormalUnit, radialUpUnit);
-    const float effectiveAmbientOcclusion = isDynamicVoxel ? 1.0 : lerp(0.18, 1.0, terrainSkyVisibility);
+    const float effectiveAmbientOcclusion = laneIsDynamicVoxel ? 1.0 : lerp(0.18, 1.0, terrainSkyVisibility);
     const float solarZenithCosine = clamp(dot(radialUpUnit, sunDirectionUnit), -1.0, 1.0);
     const float solarElevationFactor = smoothstep(-0.14, 0.22, solarZenithCosine) * solarEclipseVisibility;
-    // Physical multi-bounce daylight ground/atmosphere interreflection floor (strictly zero at night, in vacuum, and
-    // below horizon) so deeply shadowed downward overhang undersides retain natural dark rock tone instead of 0/255 soot.
     const float daylightMultiBounceAmbient =
         0.022 * atmosphericPresence * smoothstep(0.0, 0.25, solarZenithCosine) * solarEclipseVisibility *
         uniforms.solarIrradianceAndLightingOptions.x * effectiveAmbientOcclusion;
@@ -210,9 +246,15 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     context.screenSpaceMicroBounceIrradiance = visibilityBitmaskOcclusionActive
         ? max(visibilityBitmaskMicroBounceRgb, float3(0.0, 0.0, 0.0))
         : float3(0.0, 0.0, 0.0);
+#ifdef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
+    context.flashlightSample.directionToLightUnit = float3(0.0, 1.0, 0.0);
+    context.flashlightSample.incidentIrradianceRgb = float3(0.0, 0.0, 0.0);
+    context.flashlightSample.valid = 0.0;
+#else
     context.flashlightSample = evaluateSurfaceFlashlightLightSample(
         surfaceOffsetFromEyeMeters, uniforms.flashlightOriginOffsetAndRangeMeters, uniforms.flashlightDirectionAndPower,
         uniforms.flashlightConeAndReferenceDistance);
+#endif
     context.ambientOcclusion = ambientOcclusion;
     context.lunarIrradianceScale = lunarIrradianceScale;
     context.atmospherePressureScale = atmospherePressureScale;

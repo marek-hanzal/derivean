@@ -115,13 +115,20 @@ class VisibilityBufferRenderer final {
     [[nodiscard]] bool recordResolveVisibilitySurfacePass(SDL_GPUCommandBuffer* commandBuffer,
                                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
                                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                                          const VisibilityChannelBindings& channelBindings) noexcept;
+                                                          const VisibilityChannelBindings& channelBindings,
+                                                          bool classifyDeferredTiles = true) noexcept;
+
+    [[nodiscard]] bool recordClassifyDeferredShadingTilesPass(
+        SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
+        const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer =
+            nullptr) noexcept;
 
     void recordDeferredSurfaceShadingDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
                                           const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline,
-                                          bool useFastFroxelPipeline) const noexcept;
+                                          bool useFastFroxelPipeline, bool useTileClassification = true) const noexcept;
 
     [[nodiscard]] const VisibilityBufferPipelineSet& pipelines() const noexcept {
         return pipelines_;
@@ -219,6 +226,7 @@ class VisibilityBufferRenderer final {
     double lastVisibilityPassEncodeMilliseconds_ = 0.0;
     double lastResolvePassEncodeMilliseconds_ = 0.0;
     mutable double lastDeferredShadingEncodeMilliseconds_ = 0.0;
+    bool hasValidTileClassification_ = false;
 };
 
 } // namespace visibilityBuffer

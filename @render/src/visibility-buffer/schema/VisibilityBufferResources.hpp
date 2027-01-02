@@ -21,13 +21,17 @@ struct VisibilityBufferResources {
     SDL_GPUBuffer* visibilityDepthBuffer = nullptr;
     SDL_GPUBuffer* resolvedSurfaceBuffer = nullptr;
     SDL_GPUBuffer* visibilitySurfelWinnerBuffer = nullptr;
+    SDL_GPUBuffer* deferredTileIndirectDrawBuffer = nullptr;
+    SDL_GPUBuffer* deferredClassifiedTileRecordsBuffer = nullptr;
     std::uint32_t widthPixels = 0U;
     std::uint32_t heightPixels = 0U;
+    std::uint32_t deferredTileCapacityPerBin = 0U;
 
     [[nodiscard]] bool isAllocatedFor(std::uint32_t requestedWidthPixels,
                                       std::uint32_t requestedHeightPixels) const noexcept {
         return visibilityPayloadTexture != nullptr && visibilityHardwareDepthTexture != nullptr &&
                visibilityDepthBuffer != nullptr && resolvedSurfaceBuffer != nullptr &&
+               deferredTileIndirectDrawBuffer != nullptr && deferredClassifiedTileRecordsBuffer != nullptr &&
                widthPixels == requestedWidthPixels && heightPixels == requestedHeightPixels;
     }
 
@@ -51,6 +55,13 @@ struct VisibilityBufferResources {
         }
         if (visibilitySurfelWinnerBuffer != nullptr) {
             totalBytes += pixelCount * sizeof(std::uint32_t);
+        }
+        if (deferredTileIndirectDrawBuffer != nullptr) {
+            totalBytes += static_cast<std::size_t>(deferredTileBinCount) * deferredIndirectDrawCommandByteSize;
+        }
+        if (deferredClassifiedTileRecordsBuffer != nullptr) {
+            totalBytes += static_cast<std::size_t>(deferredTileBinCount) *
+                          static_cast<std::size_t>(deferredTileCapacityPerBin) * sizeof(std::uint32_t);
         }
         return totalBytes;
     }

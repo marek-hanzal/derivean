@@ -1,5 +1,6 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (304 lines): owns fallback textures/buffers and
-// resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, and surfel buffers.
+// Cohesive Visibility Buffer GPU resource & fallback allocator (337 lines): owns fallback textures/buffers and
+// resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, surfel, and
+// 32x32 TBDR SIMD tile-classification indirect draw buffers.
 #pragma once
 
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
@@ -79,12 +80,17 @@ struct VisibilityFallbackTextures {
         };
         fallbackVirtualShadowPageTableBuffer = SDL_CreateGPUBuffer(device, &shadowPageTableDescription);
         const SDL_GPUBufferCreateInfo terrainStateDescription{
-            .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
             .size = static_cast<std::uint32_t>(sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms)),
             .props = 0U,
         };
+        const SDL_GPUBufferCreateInfo terrainPageTableDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+            .size = static_cast<std::uint32_t>(sizeof(std::uint32_t)),
+            .props = 0U,
+        };
         fallbackVirtualTerrainStateBuffer = SDL_CreateGPUBuffer(device, &terrainStateDescription);
-        fallbackVirtualTerrainPageTableBuffer = SDL_CreateGPUBuffer(device, &shadowPageTableDescription);
+        fallbackVirtualTerrainPageTableBuffer = SDL_CreateGPUBuffer(device, &terrainPageTableDescription);
         const std::uint32_t fallbackUploadSize =
             static_cast<std::uint32_t>(std::max(sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
                                                 sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms)));
@@ -205,6 +211,12 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         if (resources.visibilitySurfelWinnerBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.visibilitySurfelWinnerBuffer);
         }
+        if (resources.deferredTileIndirectDrawBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.deferredTileIndirectDrawBuffer);
+        }
+        if (resources.deferredClassifiedTileRecordsBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.deferredClassifiedTileRecordsBuffer);
+        }
     }
     resources = {};
 }
@@ -258,17 +270,38 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         .props = 0U,
     };
 
+    const std::uint32_t tileGridWidth =
+        (widthPixels + deferredShadingTileSizePixels - 1U) / deferredShadingTileSizePixels;
+    const std::uint32_t tileGridHeight =
+        (heightPixels + deferredShadingTileSizePixels - 1U) / deferredShadingTileSizePixels;
+    const std::uint32_t tileCapacityPerBin = std::max(tileGridWidth * tileGridHeight, 1U);
+    const SDL_GPUBufferCreateInfo tileIndirectDrawBufferDescription{
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT,
+        .size = deferredTileBinCount * deferredIndirectDrawCommandByteSize,
+        .props = 0U,
+    };
+    const SDL_GPUBufferCreateInfo tileRecordsBufferDescription{
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+        .size = deferredTileBinCount * tileCapacityPerBin * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
+        .props = 0U,
+    };
+
     resources.visibilityPayloadTexture = SDL_CreateGPUTexture(device, &payloadTextureDescription);
     resources.visibilityHardwareDepthTexture = SDL_CreateGPUTexture(device, &hardwareDepthTextureDescription);
     resources.visibilityDepthBuffer = SDL_CreateGPUBuffer(device, &depthBufferDescription);
     resources.resolvedSurfaceBuffer = SDL_CreateGPUBuffer(device, &resolvedSurfaceBufferDescription);
+    resources.deferredTileIndirectDrawBuffer = SDL_CreateGPUBuffer(device, &tileIndirectDrawBufferDescription);
+    resources.deferredClassifiedTileRecordsBuffer = SDL_CreateGPUBuffer(device, &tileRecordsBufferDescription);
     if (resources.visibilityPayloadTexture == nullptr || resources.visibilityHardwareDepthTexture == nullptr ||
-        resources.visibilityDepthBuffer == nullptr || resources.resolvedSurfaceBuffer == nullptr) {
+        resources.visibilityDepthBuffer == nullptr || resources.resolvedSurfaceBuffer == nullptr ||
+        resources.deferredTileIndirectDrawBuffer == nullptr ||
+        resources.deferredClassifiedTileRecordsBuffer == nullptr) {
         releaseVisibilityBufferResources(device, resources);
         return false;
     }
     resources.widthPixels = widthPixels;
     resources.heightPixels = heightPixels;
+    resources.deferredTileCapacityPerBin = tileCapacityPerBin;
     return true;
 }
 

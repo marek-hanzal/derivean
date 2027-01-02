@@ -142,7 +142,7 @@ namespace derivean::render::world {
     }
 
     if (!visibilityRenderer.recordResolveVisibilitySurfacePass(inputs.commandBuffer, cameraFrameUniforms,
-                                                               surfaceUniforms, channelBindings)) {
+                                                               surfaceUniforms, channelBindings, false)) {
         return false;
     }
     visibilityResolvedOut = true;

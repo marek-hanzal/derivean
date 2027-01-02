@@ -1,5 +1,5 @@
-// Cohesive RAII GPU service (299 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
-// occlusion pyramid, analytical compute resolve dispatch, and deferred fullscreen shading.
+// Cohesive RAII GPU service (360 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// occlusion pyramid, analytical compute resolve dispatch, 32x32 TBDR SIMD tile classification, and deferred shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -45,6 +45,7 @@ void VisibilityBufferRenderer::release() noexcept {
     pipelines_ = {};
     lastVisibilityPassEncodeMilliseconds_ = lastResolvePassEncodeMilliseconds_ =
         lastDeferredShadingEncodeMilliseconds_ = 0.0;
+    hasValidTileClassification_ = false;
 }
 
 void VisibilityBufferRenderer::finishSubmission(bool wasSubmitted) noexcept {
@@ -64,8 +65,12 @@ void VisibilityBufferRenderer::finishSubmission(bool wasSubmitted) noexcept {
 }
 
 bool VisibilityBufferRenderer::ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept {
+    const bool alreadyAllocated = resources_.isAllocatedFor(widthPixels, heightPixels);
     const bool visibilityReady =
         detail::ensureVisibilityBufferResourcesAllocated(device_, widthPixels, heightPixels, resources_);
+    if (!alreadyAllocated) {
+        hasValidTileClassification_ = false;
+    }
     const bool hiZReady = visibilityReady &&
                           detail::ensureHiZPyramidResourcesAllocated(device_, widthPixels, heightPixels, hiZResources_);
     return visibilityReady && hiZReady;
@@ -187,7 +192,8 @@ bool VisibilityBufferRenderer::hasValidPreviousHiZ(const world::SurfaceFrameIden
 
 bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
     SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
-    const world::PlanetSurfaceUniforms& surfaceUniforms, const VisibilityChannelBindings& channelBindings) noexcept {
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const VisibilityChannelBindings& channelBindings,
+    bool classifyDeferredTiles) noexcept {
     lastResolvePassEncodeMilliseconds_ = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || resources_.visibilityPayloadTexture == nullptr ||
         resources_.visibilityDepthBuffer == nullptr || resources_.resolvedSurfaceBuffer == nullptr) {
@@ -215,23 +221,40 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
                                                     fallbackTextures_, linearClampSampler_, channelBindings,
                                                     groupCountX, groupCountY);
     SDL_EndGPUComputePass(computePass);
+    hasValidTileClassification_ = classifyDeferredTiles && detail::recordDeferredTileClassificationComputePass(
+                                                               commandBuffer, pipelines_, resources_, fallbackTextures_,
+                                                               cameraFrameUniforms, surfaceUniforms, nullptr);
     lastResolvePassEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;
 }
 
+bool VisibilityBufferRenderer::recordClassifyDeferredShadingTilesPass(
+    SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer) noexcept {
+    hasValidTileClassification_ = detail::recordDeferredTileClassificationComputePass(
+        commandBuffer, pipelines_, resources_, fallbackTextures_, cameraFrameUniforms, surfaceUniforms,
+        virtualTerrainTexturingRenderer);
+    return hasValidTileClassification_;
+}
+
 void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
     const VisibilityCameraFrameUniforms& cameraFrameUniforms, const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline,
-    bool useFastFroxelPipeline) const noexcept {
+    const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline, bool useFastFroxelPipeline,
+    bool useTileClassification) const noexcept {
     lastDeferredShadingEncodeMilliseconds_ = 0.0;
     if (renderPass == nullptr || commandBuffer == nullptr || resources_.visibilityDepthBuffer == nullptr ||
         resources_.resolvedSurfaceBuffer == nullptr) {
         return;
     }
     const bool useClayFastPipeline = useFastFroxelPipeline && (surfaceUniforms.regionalGeometry.w != 0U);
-    SDL_GPUGraphicsPipeline* pipeline =
+    const bool tilePathAvailable = useTileClassification && hasValidTileClassification_ && useLinearHdrPipeline &&
+                                   useFastFroxelPipeline && resources_.deferredTileIndirectDrawBuffer != nullptr &&
+                                   resources_.deferredClassifiedTileRecordsBuffer != nullptr &&
+                                   resources_.deferredTileCapacityPerBin > 0U;
+    SDL_GPUGraphicsPipeline* fullscreenPipeline =
         useClayFastPipeline
             ? (useLinearHdrPipeline ? pipelines_.deferredShadingClayHdrPipeline
                                     : pipelines_.deferredShadingClaySdrPipeline)
@@ -239,11 +262,10 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
                                                              : pipelines_.deferredShadingFastFroxelSdrPipeline)
                                      : (useLinearHdrPipeline ? pipelines_.deferredShadingFullHdrPipeline
                                                              : pipelines_.deferredShadingFullSdrPipeline));
-    if (pipeline == nullptr) {
+    if (!tilePathAvailable && fullscreenPipeline == nullptr) {
         return;
     }
     const auto started = std::chrono::steady_clock::now();
-    SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     detail::bindDeferredShadingSamplers(
         renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise, bindings.atmosphereLookupTextures,
         bindings.sparseSignedDistanceRenderer, bindings.proceduralPbrTextureCache, bindings.virtualShadowMapRenderer,
@@ -291,7 +313,46 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
     SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
     SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedProceduralPbr, sizeof(resolvedProceduralPbr));
     SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &resolvedVirtualShadow, sizeof(resolvedVirtualShadow));
-    device::drawGpuPrimitives(renderPass, 3U, 1U, 0U, 0U);
+
+    if (tilePathAvailable) {
+        SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &resources_.deferredClassifiedTileRecordsBuffer, 1U);
+        const std::uint32_t capacity = resources_.deferredTileCapacityPerBin;
+        SDL_GPUBuffer* indirectBuffer = resources_.deferredTileIndirectDrawBuffer;
+        const bool proceduralPbrCacheReady = resolvedProceduralPbr.cacheStatusAndCounts.x != 0U;
+        if (useClayFastPipeline) {
+            detail::recordClassifiedDeferredTileBinDraw(renderPass, commandBuffer,
+                                                        pipelines_.deferredTileClayHdrPipeline, indirectBuffer,
+                                                        deferredTileBinGeneral, capacity, true);
+        } else if (useFastFroxelPipeline && proceduralPbrCacheReady) {
+            detail::recordClassifiedDeferredTileBinDraw(
+                renderPass, commandBuffer, pipelines_.deferredTileFastVirtualTerrainHdrPipeline, indirectBuffer,
+                deferredTileBinFastVirtualTerrain, capacity, true);
+            detail::recordClassifiedDeferredTileBinDraw(renderPass, commandBuffer,
+                                                        pipelines_.deferredTileFastDrySingleHdrPipeline, indirectBuffer,
+                                                        deferredTileBinFastDrySingleHorizontal, capacity, true);
+            detail::recordClassifiedDeferredTileBinDraw(renderPass, commandBuffer,
+                                                        pipelines_.deferredTileFastDryDualHdrPipeline, indirectBuffer,
+                                                        deferredTileBinFastDryDualHorizontal, capacity, true);
+            detail::recordClassifiedDeferredTileBinDraw(renderPass, commandBuffer,
+                                                        pipelines_.deferredTileFastWetSingleHdrPipeline, indirectBuffer,
+                                                        deferredTileBinFastWetSingleHorizontal, capacity, true);
+            detail::recordClassifiedDeferredTileBinDraw(
+                renderPass, commandBuffer, pipelines_.deferredTileFastDryTriplanarHdrPipeline, indirectBuffer,
+                deferredTileBinFastDryTriplanar, capacity, true);
+            detail::recordClassifiedDeferredTileBinDraw(renderPass, commandBuffer,
+                                                        pipelines_.deferredTileGeneralFastFroxelHdrPipeline,
+                                                        indirectBuffer, deferredTileBinGeneral, capacity, true);
+        } else {
+            for (std::uint32_t binIndex = 0U; binIndex < deferredTileBinCount; ++binIndex) {
+                detail::recordClassifiedDeferredTileBinDraw(renderPass, commandBuffer,
+                                                            pipelines_.deferredTileGeneralFastFroxelHdrPipeline,
+                                                            indirectBuffer, binIndex, capacity, binIndex == 0U);
+            }
+        }
+    } else {
+        SDL_BindGPUGraphicsPipeline(renderPass, fullscreenPipeline);
+        device::drawGpuPrimitives(renderPass, 3U, 1U, 0U, 0U);
+    }
     lastDeferredShadingEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 }

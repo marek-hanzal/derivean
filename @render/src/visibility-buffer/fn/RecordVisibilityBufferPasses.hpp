@@ -1,6 +1,9 @@
+// Cohesive Visibility Buffer pass-recording helpers (321 lines): sampler bindings, multi-channel compute resolve
+// dispatch, 32x32 SIMD wave/subgroup tile classification compute dispatch, and indirect tile-bin draw helpers.
 #pragma once
 
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
+#include "device/fn/GpuCommandCounters.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
 #include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "procedural-pbr-cache/service/ProceduralPbrTextureCache.hpp"
@@ -209,6 +212,110 @@ inline void dispatchActiveVisibilityChannelResolves(
         dispatchResolveChannel(computePass, pipelines.resolveDynamicVoxelPipeline, resources.visibilityPayloadTexture,
                                buffers, groupCountX, groupCountY);
     }
+}
+
+struct alignas(16) DeferredTileClassificationUniforms {
+    std::uint32_t tileCapacityPerBin = 0U;
+    std::uint32_t tileGridWidth = 0U;
+    std::uint32_t tileGridHeight = 0U;
+    std::uint32_t reservedPadding = 0U;
+};
+
+struct alignas(16) DeferredTileDispatchUniforms {
+    std::uint32_t tileListBaseOffset = 0U;
+    std::uint32_t tileSizePixels = deferredShadingTileSizePixels;
+    std::uint32_t reservedPaddingZero = 0U;
+    std::uint32_t reservedPaddingOne = 0U;
+};
+
+[[nodiscard]] inline bool recordDeferredTileClassificationComputePass(
+    SDL_GPUCommandBuffer* commandBuffer, const VisibilityBufferPipelineSet& pipelines,
+    const VisibilityBufferResources& resources, const VisibilityFallbackTextures& fallbacks,
+    const VisibilityCameraFrameUniforms& cameraFrameUniforms, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer) noexcept {
+    if (commandBuffer == nullptr || pipelines.resetDeferredTileClassificationPipeline == nullptr ||
+        pipelines.classifyDeferredShadingTilesPipeline == nullptr || resources.visibilityDepthBuffer == nullptr ||
+        resources.resolvedSurfaceBuffer == nullptr || resources.deferredTileIndirectDrawBuffer == nullptr ||
+        resources.deferredClassifiedTileRecordsBuffer == nullptr || resources.deferredTileCapacityPerBin == 0U ||
+        fallbacks.fallbackVirtualTerrainStateBuffer == nullptr ||
+        fallbacks.fallbackVirtualTerrainPageTableBuffer == nullptr) {
+        return false;
+    }
+
+    const SDL_GPUStorageBufferReadWriteBinding resetIndirectBinding{resources.deferredTileIndirectDrawBuffer, false, 0U,
+                                                                    0U, 0U};
+    SDL_GPUComputePass* resetPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &resetIndirectBinding, 1U);
+    if (resetPass == nullptr) {
+        return false;
+    }
+    SDL_BindGPUComputePipeline(resetPass, pipelines.resetDeferredTileClassificationPipeline);
+    SDL_DispatchGPUCompute(resetPass, 1U, 1U, 1U);
+    SDL_EndGPUComputePass(resetPass);
+
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> classifyWriteBindings{{
+        {resources.deferredTileIndirectDrawBuffer, false, 0U, 0U, 0U},
+        {resources.deferredClassifiedTileRecordsBuffer, false, 0U, 0U, 0U},
+    }};
+    SDL_GPUComputePass* classifyPass =
+        SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, classifyWriteBindings.data(), 2U);
+    if (classifyPass == nullptr) {
+        return false;
+    }
+    const std::uint32_t viewportWidthPixels = cameraFrameUniforms.viewportExtentAndReserved.x > 0U
+                                                  ? cameraFrameUniforms.viewportExtentAndReserved.x
+                                                  : resources.widthPixels;
+    const std::uint32_t viewportHeightPixels = cameraFrameUniforms.viewportExtentAndReserved.y > 0U
+                                                   ? cameraFrameUniforms.viewportExtentAndReserved.y
+                                                   : resources.heightPixels;
+    const std::uint32_t tileGridWidth =
+        (viewportWidthPixels + deferredShadingTileSizePixels - 1U) / deferredShadingTileSizePixels;
+    const std::uint32_t tileGridHeight =
+        (viewportHeightPixels + deferredShadingTileSizePixels - 1U) / deferredShadingTileSizePixels;
+    const DeferredTileClassificationUniforms classificationUniforms{
+        .tileCapacityPerBin = resources.deferredTileCapacityPerBin,
+        .tileGridWidth = tileGridWidth,
+        .tileGridHeight = tileGridHeight,
+    };
+    const bool virtualTerrainActive = virtualTerrainTexturingRenderer != nullptr &&
+                                      virtualTerrainTexturingRenderer->isActiveForCurrentFrame() &&
+                                      virtualTerrainTexturingRenderer->stateStorageBuffer() != nullptr &&
+                                      virtualTerrainTexturingRenderer->virtualPageTableBuffer() != nullptr;
+    SDL_GPUBuffer* virtualTerrainStateBuffer = virtualTerrainActive
+                                                   ? virtualTerrainTexturingRenderer->stateStorageBuffer()
+                                                   : fallbacks.fallbackVirtualTerrainStateBuffer;
+    SDL_GPUBuffer* virtualTerrainPageTableBuffer = virtualTerrainActive
+                                                       ? virtualTerrainTexturingRenderer->virtualPageTableBuffer()
+                                                       : fallbacks.fallbackVirtualTerrainPageTableBuffer;
+    const std::array<SDL_GPUBuffer*, 4U> readOnlyBuffers{
+        resources.visibilityDepthBuffer,
+        resources.resolvedSurfaceBuffer,
+        virtualTerrainStateBuffer,
+        virtualTerrainPageTableBuffer,
+    };
+    SDL_BindGPUComputePipeline(classifyPass, pipelines.classifyDeferredShadingTilesPipeline);
+    SDL_BindGPUComputeStorageBuffers(classifyPass, 0U, readOnlyBuffers.data(), 4U);
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 1U, &surfaceUniforms, sizeof(surfaceUniforms));
+    SDL_PushGPUComputeUniformData(commandBuffer, 2U, &classificationUniforms, sizeof(classificationUniforms));
+    SDL_DispatchGPUCompute(classifyPass, tileGridWidth, tileGridHeight, 1U);
+    SDL_EndGPUComputePass(classifyPass);
+    return true;
+}
+
+inline void recordClassifiedDeferredTileBinDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
+                                                SDL_GPUGraphicsPipeline* pipeline, SDL_GPUBuffer* indirectDrawBuffer,
+                                                std::uint32_t binIndex, std::uint32_t tileCapacityPerBin,
+                                                bool bindPipeline) noexcept {
+    if (bindPipeline) {
+        SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
+    }
+    const DeferredTileDispatchUniforms dispatchUniforms{
+        .tileListBaseOffset = binIndex * tileCapacityPerBin,
+        .tileSizePixels = deferredShadingTileSizePixels,
+    };
+    SDL_PushGPUVertexUniformData(commandBuffer, 1U, &dispatchUniforms, sizeof(dispatchUniforms));
+    device::drawGpuPrimitivesIndirect(renderPass, indirectDrawBuffer, binIndex * deferredIndirectDrawCommandByteSize,
+                                      1U);
 }
 
 } // namespace derivean::render::visibilityBuffer::detail
