@@ -6,7 +6,10 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -38,13 +41,15 @@ inline void evaluateZeroSumEkmanUpwellingHeatFlux(
     bool uniformInsolationControl, std::vector<double>& upwellingHeatFluxOut, std::vector<double>& upwellingDampingOut,
     core::WorkQueue* workQueue) {
     const std::size_t cellCount = grid.totalCellCount;
-    upwellingHeatFluxOut.assign(cellCount, 0.0);
-    upwellingDampingOut.assign(cellCount, 0.0);
     if (!oceanCirculationField.hasActiveOceanCirculation || uniformInsolationControl ||
         oceanCirculationField.activeOceanMask.size() != cellCount ||
         oceanCirculationField.ekmanUpwellingVelocityMetersPerSecond.size() != cellCount) {
+        upwellingHeatFluxOut.assign(cellCount, 0.0);
+        upwellingDampingOut.assign(cellCount, 0.0);
         return;
     }
+    upwellingHeatFluxOut.resize(cellCount);
+    upwellingDampingOut.resize(cellCount);
 
     const std::size_t chunkSize = planetColumns::chooseDeterministicColumnChunkSize(cellCount);
     const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, chunkSize);
@@ -113,26 +118,34 @@ inline void evaluateZeroSumEkmanUpwellingHeatFlux(
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             world::CompensatedSum coolingPowerSum{};
             world::CompensatedSum downwellingVolumeSum{};
+            const std::uint8_t* activeMask = oceanCirculationField.activeOceanMask.data();
+            const double* cellAreas = grid.cellAreasSquareMeters.data();
+            const double* upwellingVelocities = oceanCirculationField.ekmanUpwellingVelocityMetersPerSecond.data();
+            const double* potentialTemperatures = potentialTemperatureKelvin.data();
+            const double* lapseCoolings = elevationLapseCoolingKelvin.data();
+            double* heatFluxOutData = upwellingHeatFluxOut.data();
+            double* dampingOutData = upwellingDampingOut.data();
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                if (oceanCirculationField.activeOceanMask[index] == 0U) {
-                    continue;
-                }
-                const double area = std::max(grid.cellAreasSquareMeters[index], 0.0);
-                const double upwellingVelocity = oceanCirculationField.ekmanUpwellingVelocityMetersPerSecond[index];
-                if (upwellingVelocity > 0.0) {
-                    const double surfaceTemperature = std::max(
-                        cosmicBackground, potentialTemperatureKelvin[index] - elevationLapseCoolingKelvin[index]);
-                    const double excessTemperature = surfaceTemperature - thermoclineTemperature;
-                    if (excessTemperature > 0.0) {
-                        const double damping = upwellingPrefactor * upwellingVelocity;
-                        const double heatFlux = -damping * excessTemperature;
-                        upwellingDampingOut[index] = damping;
-                        upwellingHeatFluxOut[index] = heatFlux;
-                        world::accumulate(coolingPowerSum, area * (-heatFlux));
+                double heatFlux = 0.0;
+                double damping = 0.0;
+                if (activeMask[index] != 0U) {
+                    const double area = std::max(cellAreas[index], 0.0);
+                    const double upwellingVelocity = upwellingVelocities[index];
+                    if (upwellingVelocity > 0.0) {
+                        const double surfaceTemperature =
+                            std::max(cosmicBackground, potentialTemperatures[index] - lapseCoolings[index]);
+                        const double excessTemperature = surfaceTemperature - thermoclineTemperature;
+                        if (excessTemperature > 0.0) {
+                            damping = upwellingPrefactor * upwellingVelocity;
+                            heatFlux = -damping * excessTemperature;
+                            world::accumulate(coolingPowerSum, area * (-heatFlux));
+                        }
+                    } else if (upwellingVelocity < 0.0) {
+                        world::accumulate(downwellingVolumeSum, area * (-upwellingVelocity));
                     }
-                } else if (upwellingVelocity < 0.0) {
-                    world::accumulate(downwellingVolumeSum, area * (-upwellingVelocity));
                 }
+                dampingOutData[index] = damping;
+                heatFluxOutData[index] = heatFlux;
             }
             balancePointer[chunkIndex] = UpwellingBalanceChunkTotals{
                 .coolingPowerWatts = world::combined(coolingPowerSum),

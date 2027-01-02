@@ -122,14 +122,13 @@ void checkSparseSolverAndLapseLaws(int& failures) {
     constexpr double lengthSquared = smoothingLengthMeters * smoothingLengthMeters;
     const double rossbyScale = 0.35 * lengthSquared / earthRadiusMeters;
     SparseVoronoiLinearSystem system{};
-    system.rows.resize(cellCount);
-    system.rightHandSide.assign(cellCount, 0.0);
+    system.resize(cellCount);
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        auto& row = system.rows[cellIndex];
         const double cellArea = grid.cellAreasSquareMeters[cellIndex];
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        row.neighborCount = neighborCount;
+        system.neighborCounts[cellIndex] = neighborCount;
         double diagonal = cellArea;
+        auto& row = system.offDiagonalRows[cellIndex];
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             const std::uint32_t edgeIndex = grid.cellIncidentEdgeIndices[cellIndex][slot];
             const std::int8_t incidentSign = grid.cellIncidentEdgeSigns[cellIndex][slot];
@@ -144,7 +143,8 @@ void checkSparseSolverAndLapseLaws(int& failures) {
             row.neighborCellIndices[slot] = neighborIndex;
             row.offDiagonalWeights[slot] = -diffusion + std::min(advection, 0.0);
         }
-        row.diagonalWeight = diagonal;
+        system.padUnusedNeighborSlots(cellIndex, neighborCount);
+        system.diagonalWeights[cellIndex] = diagonal;
         double rightHandSide = diagonal * exactSolution[cellIndex];
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             rightHandSide += row.offDiagonalWeights[slot] * exactSolution[row.neighborCellIndices[slot]];

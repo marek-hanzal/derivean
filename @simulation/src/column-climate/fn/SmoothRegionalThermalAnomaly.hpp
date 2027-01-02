@@ -1,3 +1,5 @@
+// Cohesive loop-fused regional thermal-anomaly smoother (269 lines): solves the screened Helmholtz elevation lapse
+// operator and fuses global solid-angle mean updates directly into Pass 2 without redundant full-planet scans.
 #pragma once
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
@@ -6,6 +8,7 @@
 #include "column-climate/fn/TwoDimensionalSurfaceWindHelpers.hpp"
 #include "column-hydrosphere/constant/OceanWindWaveConstants.hpp"
 #include "column-hydrosphere/fn/EvaluateHydrologicBoilingMask.hpp"
+#include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
@@ -49,6 +52,9 @@ struct WindTemperatureSpanChunk {
     double maximumReducedKelvin = -std::numeric_limits<double>::infinity();
     double minimumDiabaticKelvin = std::numeric_limits<double>::infinity();
     double maximumDiabaticKelvin = -std::numeric_limits<double>::infinity();
+    double solidAngleSum = 0.0;
+    double weightedReducedTemperatureSum = 0.0;
+    double weightedDiabaticTemperatureSum = 0.0;
 };
 
 // Scans open-water exposure, air-surface boundary elevation (elevation + liquid water depth), and sea-level-reduced
@@ -148,6 +154,9 @@ struct WindTemperatureSpanChunk {
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
             WindTemperatureSpanChunk localSpan{};
+            world::CompensatedSum solidAngleSum{};
+            world::CompensatedSum weightedReducedSum{};
+            world::CompensatedSum weightedDiabaticSum{};
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
                 const bool hasSurfaceWater = waterDepthMetersByCell[index] > 0.0;
                 const double heightAboveSeaLevel =
@@ -170,10 +179,20 @@ struct WindTemperatureSpanChunk {
                 localSpan.maximumReducedKelvin = std::max(localSpan.maximumReducedKelvin, reducedTemperature);
                 localSpan.minimumDiabaticKelvin = std::min(localSpan.minimumDiabaticKelvin, diabaticTemperature);
                 localSpan.maximumDiabaticKelvin = std::max(localSpan.maximumDiabaticKelvin, diabaticTemperature);
+                const double solidAngle = grid.cellSolidAnglesSteradians[index];
+                world::accumulate(solidAngleSum, solidAngle);
+                world::accumulate(weightedReducedSum, solidAngle * reducedTemperature);
+                world::accumulate(weightedDiabaticSum, solidAngle * diabaticTemperature);
             }
+            localSpan.solidAngleSum = world::combined(solidAngleSum);
+            localSpan.weightedReducedTemperatureSum = world::combined(weightedReducedSum);
+            localSpan.weightedDiabaticTemperatureSum = world::combined(weightedDiabaticSum);
             spanPointer[chunkIndex] = localSpan;
         });
 
+    world::CompensatedSum totalSolidAngleSum{};
+    world::CompensatedSum totalWeightedReducedSum{};
+    world::CompensatedSum totalWeightedDiabaticSum{};
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         const auto& chunkSpan = spanPointer[chunkIndex];
         scan.minimumTemperatureKelvin = std::min(scan.minimumTemperatureKelvin, chunkSpan.minimumReducedKelvin);
@@ -182,12 +201,17 @@ struct WindTemperatureSpanChunk {
             std::min(scan.minimumDiabaticTemperatureKelvin, chunkSpan.minimumDiabaticKelvin);
         scan.maximumDiabaticTemperatureKelvin =
             std::max(scan.maximumDiabaticTemperatureKelvin, chunkSpan.maximumDiabaticKelvin);
+        world::accumulate(totalSolidAngleSum, chunkSpan.solidAngleSum);
+        world::accumulate(totalWeightedReducedSum, chunkSpan.weightedReducedTemperatureSum);
+        world::accumulate(totalWeightedDiabaticSum, chunkSpan.weightedDiabaticTemperatureSum);
     }
-    scan.meanSeaLevelReducedTemperatureKelvin = planetColumns::computeSolidAngleWeightedMean(
-        grid.cellSolidAnglesSteradians, scan.seaLevelReducedTemperatureKelvin, meanSurfaceTemperatureKelvin, workQueue);
-    scan.meanDiabaticWindForcingTemperatureKelvin = planetColumns::computeSolidAngleWeightedMean(
-        grid.cellSolidAnglesSteradians, scan.diabaticWindForcingTemperatureKelvin, meanSurfaceTemperatureKelvin,
-        workQueue);
+    const double totalSolidAngle = world::combined(totalSolidAngleSum);
+    scan.meanSeaLevelReducedTemperatureKelvin = totalSolidAngle > 0.0
+                                                    ? (world::combined(totalWeightedReducedSum) / totalSolidAngle)
+                                                    : meanSurfaceTemperatureKelvin;
+    scan.meanDiabaticWindForcingTemperatureKelvin = totalSolidAngle > 0.0
+                                                        ? (world::combined(totalWeightedDiabaticSum) / totalSolidAngle)
+                                                        : meanSurfaceTemperatureKelvin;
     return scan;
 }
 

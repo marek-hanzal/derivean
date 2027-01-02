@@ -1,42 +1,80 @@
 #pragma once
 
+#include "scratch-memory/schema/CacheLineAlignedAllocator.hpp"
 #include "scratch-memory/service/ThreadLocalVectorPool.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
 namespace derivean::simulation::columnClimate {
 
-// Fixed-width row matching spherical Voronoi 5/6-neighbor topology for deterministic fixed-order matrix-vector action:
-//   (A * x)_i = diagonalWeight * x_i + sum_{slot = 0}^{neighborCount - 1} offDiagonalWeights[slot] * x_{neighbor[slot]}
-// Inactive Dirichlet cells (e.g., land cells in ocean streamfunction solves) use diagonalWeight = 1.0, neighborCount =
-// 0.
-struct SparseVoronoiMatrixRow {
-    std::array<std::uint32_t, 6U> neighborCellIndices{0U, 0U, 0U, 0U, 0U, 0U};
-    std::array<double, 6U> offDiagonalWeights{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
-    double diagonalWeight = 1.0;
-    std::uint8_t neighborCount = 0U;
+inline constexpr std::size_t sparseVoronoiMaximumNeighbors = 6U;
+
+// Compact 72-byte neighbor-stencil payload kept contiguous per cell so random-index multigrid coarsening, restriction,
+// and Gauss-Seidel sweeps incur 1-2 cache-line reads per cell instead of 12 scattered SoA misses, while hot scalar
+// fields (diagonalWeights, neighborCounts, rightHandSide) live in dedicated 64-byte-aligned SoA arrays for 11x-88x
+// less bandwidth on diagonal refreshes, Newton updates, and prolongation. Unused slots [neighborCounts[i], 6) are
+// zero-padded so SpMV loops stay branchless.
+struct SparseVoronoiOffDiagonalRow {
+    std::array<double, sparseVoronoiMaximumNeighbors> offDiagonalWeights{0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
+    std::array<std::uint32_t, sparseVoronoiMaximumNeighbors> neighborCellIndices{0U, 0U, 0U, 0U, 0U, 0U};
 };
 
-// General non-symmetric sparse linear system A * x = b on a VoronoiSphereGrid (screened Helmholtz, Stommel vorticity,
-// lateral thermal advection-diffusion, and atmospheric moisture advection-diffusion).
+// Hot-cold split 64-byte-aligned sparse linear system A * x = b on a VoronoiSphereGrid (screened Helmholtz, Stommel
+// vorticity, lateral thermal advection-diffusion, and atmospheric moisture advection-diffusion).
 struct SparseVoronoiLinearSystem {
-    std::vector<SparseVoronoiMatrixRow> rows;
-    std::vector<double> rightHandSide;
+    std::size_t cellCount = 0U;
+    scratchMemory::CacheLineAlignedVector<double> diagonalWeights;
+    scratchMemory::CacheLineAlignedVector<std::uint8_t> neighborCounts;
+    scratchMemory::CacheLineAlignedVector<SparseVoronoiOffDiagonalRow> offDiagonalRows;
+    scratchMemory::CacheLineAlignedVector<double> rightHandSide;
+
+    void resize(std::size_t newCellCount) {
+        cellCount = newCellCount;
+        diagonalWeights.resize(newCellCount);
+        neighborCounts.resize(newCellCount);
+        offDiagonalRows.resize(newCellCount);
+        rightHandSide.resize(newCellCount);
+    }
+
+    void assignIdentity(std::size_t newCellCount) {
+        cellCount = newCellCount;
+        diagonalWeights.assign(newCellCount, 1.0);
+        neighborCounts.assign(newCellCount, 0U);
+        offDiagonalRows.assign(newCellCount, SparseVoronoiOffDiagonalRow{});
+        rightHandSide.assign(newCellCount, 0.0);
+    }
+
+    void clearInactiveRow(std::size_t cellIndex) noexcept {
+        diagonalWeights[cellIndex] = 1.0;
+        neighborCounts[cellIndex] = 0U;
+        offDiagonalRows[cellIndex] = SparseVoronoiOffDiagonalRow{};
+        rightHandSide[cellIndex] = 0.0;
+    }
+
+    void padUnusedNeighborSlots(std::size_t cellIndex, std::uint8_t activeSlotCount) noexcept {
+        auto& row = offDiagonalRows[cellIndex];
+        for (std::uint8_t slot = activeSlotCount; slot < sparseVoronoiMaximumNeighbors; ++slot) {
+            row.neighborCellIndices[slot] = 0U;
+            row.offDiagonalWeights[slot] = 0.0;
+        }
+    }
 };
 
-// Reusable scratch workspace eliminating repeated heap allocations across sequential climate PDE solves.
+// Reusable 64-byte-aligned scratch workspace eliminating repeated heap allocations across sequential climate PDE
+// solves.
 struct SparseVoronoiSolverWorkspace {
-    std::vector<double> inverseDiagonal;
-    std::vector<double> residual;
-    std::vector<double> shadowResidual;
-    std::vector<double> searchDirection;
-    std::vector<double> preconditionedDirection;
-    std::vector<double> matrixTimesDirection;
-    std::vector<double> intermediateResidual;
-    std::vector<double> preconditionedIntermediate;
-    std::vector<double> matrixTimesIntermediate;
+    scratchMemory::CacheLineAlignedVector<double> inverseDiagonal;
+    scratchMemory::CacheLineAlignedVector<double> residual;
+    scratchMemory::CacheLineAlignedVector<double> shadowResidual;
+    scratchMemory::CacheLineAlignedVector<double> searchDirection;
+    scratchMemory::CacheLineAlignedVector<double> preconditionedDirection;
+    scratchMemory::CacheLineAlignedVector<double> matrixTimesDirection;
+    scratchMemory::CacheLineAlignedVector<double> intermediateResidual;
+    scratchMemory::CacheLineAlignedVector<double> preconditionedIntermediate;
+    scratchMemory::CacheLineAlignedVector<double> matrixTimesIntermediate;
     std::vector<double> jacobiScratch;
     std::vector<double> chunkPrimarySums;
     std::vector<double> chunkSecondarySums;

@@ -1,24 +1,30 @@
+// Cohesive loop-fused 2-pass Google Highway SIMD Airy/Pratt column isostasy solver (274 lines; see docs/credits.md:
+// Google Highway): eliminates Pass 1 via anchor mantle temperature and fuses buoyancy and flexure elevation updates.
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "planet-columns/fn/SyncPlanetColumnStratigraphy.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
-#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <span>
-#include <vector>
 
 namespace derivean::simulation::planetColumns {
 namespace {
 
 // Exact Airy + Pratt local isostatic balance down to common compensation depth Z_c = isostaticCompensationDepthMeters
 // (Turcotte & Schubert 2014 Ch. 2 & Ch. 4; Jordan 1978; Schutt & Lesher 2006).
-// Intentional simplification: local Airy-Pratt column compensation replaces full 2D flexural plate bending
-// (D * nabla^4 w), which is exact at wavelengths >> flexural wavelength (~200-400 km, i.e. L5 column scale).
+// Loop-fused 2-pass Highway SIMD implementation: subtracting a constant mantle reference anchor T_anchor = T_m[0]
+// before subtracting the solid-angle-weighted mean elevation cancels identically (T_m - mean(T_m) == (T_m - T_anchor)
+// - mean(T_m - T_anchor)), eliminating the separate Pass-1 mean-temperature scan while preserving exact symmetry
+// (T_m[i] - T_m[0] == 0.0 on uniform planets) and 1T == NT bitwise parity.
 void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* workQueue,
                                    bool preserveFlexuralDeflection) {
     if (!columns.grid) {
@@ -40,124 +46,215 @@ void computeColumnIsostasyInternal(PlanetColumns& columns, core::WorkQueue* work
 
     constexpr double inverseWaterDensity = 1.0 / referenceWaterDensityKilogramsPerCubicMeter;
     constexpr double inverseMantleDensity = 1.0 / referenceMantleDensityKilogramsPerCubicMeter;
-    const double waterLoadFactor =
+    constexpr double waterLoadFactor =
         referenceWaterDensityKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
+    constexpr double keelDensityRatio =
+        cratonicKeelDensityDeficitKilogramsPerCubicMeter / referenceMantleDensityKilogramsPerCubicMeter;
+    constexpr double plumeExpansionFactor =
+        mantleThermalExpansionCoefficientPerKelvin * isostaticCompensationDepthMeters;
+    constexpr double halfThermalExpansion = 0.5 * mantleThermalExpansionCoefficientPerKelvin;
 
+    const double anchorMantleTemperatureKelvin =
+        std::isfinite(columns.mantleTemperatureKelvin[0U]) ? columns.mantleTemperatureKelvin[0U] : 1600.0;
     const std::size_t chunkSize = chooseDeterministicColumnChunkSize(count);
     const std::size_t chunkCount = computeDeterministicChunkCount(count, chunkSize);
-    std::array<double, deterministicStackChunkCapacity> stackWeightedMantleTemperature{};
-    std::array<double, deterministicStackChunkCapacity> stackSolidAngle{};
-    std::array<double, deterministicStackChunkCapacity> stackWeightedElevation{};
-    std::vector<double> heapWeightedMantleTemperature;
-    std::vector<double> heapSolidAngle;
-    std::vector<double> heapWeightedElevation;
-    double* chunkWeightedMantleTemperature = stackWeightedMantleTemperature.data();
-    double* chunkSolidAngle = stackSolidAngle.data();
-    double* chunkWeightedElevation = stackWeightedElevation.data();
-    if (chunkCount > deterministicStackChunkCapacity) {
-        heapWeightedMantleTemperature.assign(chunkCount, 0.0);
-        heapSolidAngle.assign(chunkCount, 0.0);
-        heapWeightedElevation.assign(chunkCount, 0.0);
-        chunkWeightedMantleTemperature = heapWeightedMantleTemperature.data();
-        chunkSolidAngle = heapSolidAngle.data();
-        chunkWeightedElevation = heapWeightedElevation.data();
-    }
+    DeterministicChunkBuffer<double> chunkSolidAngle(chunkCount, 0.0);
+    DeterministicChunkBuffer<double> chunkWeightedElevation(chunkCount, 0.0);
+    double* solidAngleChunkPointer = chunkSolidAngle.data();
+    double* weightedElevationPointer = chunkWeightedElevation.data();
 
-    dispatchDeterministicChunks(
-        count, chunkSize, workQueue,
-        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            world::CompensatedSum localWeightedTemperature{};
-            world::CompensatedSum localSolidAngle{};
-            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
-                world::accumulate(localWeightedTemperature, solidAngle * columns.mantleTemperatureKelvin[columnIndex]);
-                world::accumulate(localSolidAngle, solidAngle);
-            }
-            chunkWeightedMantleTemperature[chunkIndex] = world::combined(localWeightedTemperature);
-            chunkSolidAngle[chunkIndex] = world::combined(localSolidAngle);
-        });
-    const double totalSolidAngle = sumDeterministicChunkTotals(std::span<const double>(chunkSolidAngle, chunkCount));
-    const double referenceMantleTemperatureKelvin =
-        totalSolidAngle > 0.0
-            ? (sumDeterministicChunkTotals(std::span<const double>(chunkWeightedMantleTemperature, chunkCount)) /
-               totalSolidAngle)
-            : 1600.0;
+    const double* solidAngleData = grid.cellSolidAnglesSteradians.data();
+    const double* mantleTemperatureData = columns.mantleTemperatureKelvin.data();
+    const double* surfaceTemperatureData = columns.surfaceTemperatureKelvin.data();
+    const double* waterMassData = columns.waterMassKilograms.data();
+    const double* surfaceIceMassData = columns.surfaceIceMassKilograms.data();
+    const double* flexuralDeflectionData = columns.flexuralDeflectionMeters.data();
+    const double* crustThicknessData = columns.crustalTotalThicknessMeters.data();
+    const double* lithosphereThicknessData = columns.lithosphereThicknessMeters.data();
+    const double* cratonicKeelData = columns.cratonicKeelThicknessMeters.data();
+    const double* crustalAiryElevationData = columns.crustalAiryElevationMeters.data();
+    double* elevationOutputData = columns.elevationMeters.data();
 
     const bool hasInverseAreas = grid.cellInverseAreasPerSquareMeter.size() == count;
     const double* inverseAreas = grid.cellInverseAreasPerSquareMeter.data();
+    const double* cellAreas = grid.cellAreasSquareMeters.data();
+
     dispatchDeterministicChunks(
         count, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
+            world::CompensatedSum localSolidAngle{};
             world::CompensatedSum localWeightedElevation{};
-            for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                const double inverseArea = hasInverseAreas ? inverseAreas[columnIndex]
-                                                           : (grid.cellAreasSquareMeters[columnIndex] > 0.0
-                                                                  ? (1.0 / grid.cellAreasSquareMeters[columnIndex])
-                                                                  : 0.0);
-                const double rawWaterThickness =
-                    columns.waterMassKilograms[columnIndex] * inverseArea * inverseWaterDensity;
-                // When preserving active flexural deflection, subtract flexural trench infill / forebulge displacement
-                // from water depth so water inside a submarine flexed trench is never double-counted into local Airy
-                // isostasy (Watts 2001 Ch. 3).
+            std::size_t columnIndex = beginIndex;
+            if (laneCount <= 16U) {
+                const auto zeroVector = highway::Zero(doubleTag);
+                const auto oneVector = highway::Set(doubleTag, 1.0);
+                const auto inverseWaterDensityVector = highway::Set(doubleTag, inverseWaterDensity);
+                const auto inverseMantleDensityVector = highway::Set(doubleTag, inverseMantleDensity);
+                const auto waterLoadFactorVector = highway::Set(doubleTag, waterLoadFactor);
+                const auto maximumLithosphereVector = highway::Set(doubleTag, maximumLithosphereThicknessMeters);
+                const auto halfThermalExpansionVector = highway::Set(doubleTag, halfThermalExpansion);
+                const auto plumeExpansionVector = highway::Set(doubleTag, plumeExpansionFactor);
+                const auto anchorMantleTemperatureVector = highway::Set(doubleTag, anchorMantleTemperatureKelvin);
+                const auto keelDensityRatioVector = highway::Set(doubleTag, keelDensityRatio);
+                HighwayCompensatedAccumulator solidAngleAccumulator(doubleTag);
+                HighwayCompensatedAccumulator weightedElevationAccumulator(doubleTag);
+                alignas(64) double laneSubMohoSubsidence[16]{};
+                alignas(64) double laneRawKeelUplift[16]{};
+                alignas(64) double laneNetSubMohoSubsidence[16]{};
+
+                for (; columnIndex + laneCount <= endIndex; columnIndex += laneCount) {
+                    const auto areaVector =
+                        hasInverseAreas
+                            ? highway::LoadU(doubleTag, inverseAreas + columnIndex)
+                            : highway::IfThenElseZero(
+                                  highway::Gt(highway::LoadU(doubleTag, cellAreas + columnIndex), zeroVector),
+                                  highway::Div(oneVector, highway::LoadU(doubleTag, cellAreas + columnIndex)));
+                    const auto waterMassVector = highway::LoadU(doubleTag, waterMassData + columnIndex);
+                    const auto hasWaterMask = highway::Gt(waterMassVector, zeroVector);
+                    const auto rawWaterThickness =
+                        highway::Mul(highway::Mul(waterMassVector, areaVector), inverseWaterDensityVector);
+                    auto effectiveWaterThickness = rawWaterThickness;
+                    if (preserveFlexuralDeflection) {
+                        const auto flexureVector = highway::LoadU(doubleTag, flexuralDeflectionData + columnIndex);
+                        const auto flexedWater =
+                            highway::Max(zeroVector, highway::Add(rawWaterThickness, flexureVector));
+                        effectiveWaterThickness = highway::IfThenElse(highway::Gt(rawWaterThickness, zeroVector),
+                                                                      flexedWater, rawWaterThickness);
+                    }
+                    const auto iceMassVector =
+                        highway::Max(zeroVector, highway::LoadU(doubleTag, surfaceIceMassData + columnIndex));
+                    const auto continentalIceMass = highway::IfThenZeroElse(hasWaterMask, iceMassVector);
+                    const auto continentalIceDepression =
+                        highway::Mul(highway::Mul(continentalIceMass, areaVector), inverseMantleDensityVector);
+
+                    const auto mantleTemperatureVector = highway::LoadU(doubleTag, mantleTemperatureData + columnIndex);
+                    const auto surfaceTemperatureVector =
+                        highway::LoadU(doubleTag, surfaceTemperatureData + columnIndex);
+                    const auto clampedCrust =
+                        highway::Max(zeroVector, highway::LoadU(doubleTag, crustThicknessData + columnIndex));
+                    const auto clampedLithosphere =
+                        highway::Clamp(highway::LoadU(doubleTag, lithosphereThicknessData + columnIndex), zeroVector,
+                                       maximumLithosphereVector);
+                    const auto subMohoLid = highway::Max(zeroVector, highway::Sub(clampedLithosphere, clampedCrust));
+                    const auto effectiveKeel = highway::Clamp(highway::LoadU(doubleTag, cratonicKeelData + columnIndex),
+                                                              zeroVector, subMohoLid);
+                    const auto coolingContrast =
+                        highway::Max(zeroVector, highway::Sub(mantleTemperatureVector, surfaceTemperatureVector));
+
+                    const auto halfAlphaDeltaT = highway::Mul(halfThermalExpansionVector, coolingContrast);
+                    const auto totalThermalSubsidence = highway::Mul(halfAlphaDeltaT, clampedLithosphere);
+                    const auto positiveSubMohoMask =
+                        highway::And(highway::Gt(clampedLithosphere, zeroVector), highway::Gt(subMohoLid, zeroVector));
+                    const auto safeLithosphere =
+                        highway::IfThenElse(positiveSubMohoMask, clampedLithosphere, oneVector);
+                    const auto subMohoThermalSubsidence = highway::IfThenElseZero(
+                        positiveSubMohoMask,
+                        highway::Mul(halfAlphaDeltaT,
+                                     highway::Div(highway::Mul(subMohoLid, subMohoLid), safeLithosphere)));
+                    const auto crustalThermalSubsidence =
+                        highway::Max(zeroVector, highway::Sub(totalThermalSubsidence, subMohoThermalSubsidence));
+                    const auto rawKeelUplift = highway::Mul(keelDensityRatioVector, effectiveKeel);
+
+                    auto netSubMohoSubsidence = subMohoThermalSubsidence;
+                    const auto needsSoftplusMask = highway::And(highway::Gt(subMohoThermalSubsidence, zeroVector),
+                                                                highway::Gt(rawKeelUplift, zeroVector));
+                    if (!highway::AllFalse(doubleTag, needsSoftplusMask)) {
+                        highway::Store(subMohoThermalSubsidence, doubleTag, laneSubMohoSubsidence);
+                        highway::Store(rawKeelUplift, doubleTag, laneRawKeelUplift);
+                        for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                            const double subMohoValue = laneSubMohoSubsidence[lane];
+                            const double keelUpliftValue = laneRawKeelUplift[lane];
+                            laneNetSubMohoSubsidence[lane] =
+                                (subMohoValue > 0.0 && keelUpliftValue > 0.0)
+                                    ? smoothExcessAboveThreshold(subMohoValue, keelUpliftValue, 0.05 * subMohoValue)
+                                    : subMohoValue;
+                        }
+                        netSubMohoSubsidence = highway::Load(doubleTag, laneNetSubMohoSubsidence);
+                    }
+
+                    const auto netTotalThermalSubsidence = highway::Add(crustalThermalSubsidence, netSubMohoSubsidence);
+                    const auto plumeThermalElevation = highway::Mul(
+                        plumeExpansionVector, highway::Sub(mantleTemperatureVector, anchorMantleTemperatureVector));
+                    const auto airyElevation = highway::LoadU(doubleTag, crustalAiryElevationData + columnIndex);
+                    const auto rawElevation =
+                        highway::Sub(highway::Sub(highway::Sub(highway::Add(airyElevation, plumeThermalElevation),
+                                                               netTotalThermalSubsidence),
+                                                  highway::Mul(waterLoadFactorVector, effectiveWaterThickness)),
+                                     continentalIceDepression);
+                    highway::StoreU(rawElevation, doubleTag, elevationOutputData + columnIndex);
+                    const auto solidAngleVector = highway::LoadU(doubleTag, solidAngleData + columnIndex);
+                    solidAngleAccumulator.accumulate(solidAngleVector);
+                    weightedElevationAccumulator.accumulate(highway::Mul(solidAngleVector, rawElevation));
+                }
+                solidAngleAccumulator.flushInto(localSolidAngle);
+                weightedElevationAccumulator.flushInto(localWeightedElevation);
+            }
+            for (; columnIndex < endIndex; ++columnIndex) {
+                const double inverseArea = hasInverseAreas
+                                               ? inverseAreas[columnIndex]
+                                               : (cellAreas[columnIndex] > 0.0 ? (1.0 / cellAreas[columnIndex]) : 0.0);
+                const double rawWaterThickness = waterMassData[columnIndex] * inverseArea * inverseWaterDensity;
                 const double effectiveWaterThickness =
                     (preserveFlexuralDeflection && rawWaterThickness > 0.0)
-                        ? std::max(0.0, rawWaterThickness + columns.flexuralDeflectionMeters[columnIndex])
+                        ? std::max(0.0, rawWaterThickness + flexuralDeflectionData[columnIndex])
                         : rawWaterThickness;
-                // Grounded continental ice (waterMass == 0) sits above elevationMeters and depresses subglacial bedrock
-                // by -(mass_ice / (area * rho_m)). All solid crustal horizons (mafic, felsic, clastics, carbonates,
-                // evaporites, iron) and compacted pore fluid contribute symmetrically through
-                // crustalAiryElevationMeters = H_c - M_c / rho_m (exact match to layered horizontal lithospheric GPE).
                 const double continentalIceMassKilograms =
-                    columns.waterMassKilograms[columnIndex] > 0.0
-                        ? 0.0
-                        : std::max(0.0, columns.surfaceIceMassKilograms[columnIndex]);
+                    waterMassData[columnIndex] > 0.0 ? 0.0 : std::max(0.0, surfaceIceMassData[columnIndex]);
                 const double continentalIceDepressionMeters =
                     continentalIceMassKilograms * inverseArea * inverseMantleDensity;
-
-                // Vertical Pratt buoyancy integrates down to the upper-asthenosphere compensation depth Z_c = 250 km
-                // (capturing +/-0.5-1.5 km dynamic plume swells; Hager 1984; Hoggard et al. 2016), whereas horizontal
-                // plate membrane GPE in ColumnLithosphericPotential integrates strictly over the load-bearing
-                // lithosphere [0, H_L]. Under Lachenbruch & Morgan (1990) and Jordan's (1978, 1988) Isopycnic
-                // Hypothesis, in-situ crustal densities reference hot asthenosphere rho_a = rho_m*(1 - alpha*dT) and
-                // depleted sub-Moho cratonic keels neutralize sub-Moho mantle thermal contraction without sinking or
-                // artificially levitating cratons.
-                const double mantleTemperature = columns.mantleTemperatureKelvin[columnIndex];
-                const double crustThickness = columns.crustalTotalThicknessMeters[columnIndex];
                 const auto thermalProfile = computeColumnSubMohoThermalProfile(
-                    columns, static_cast<std::uint32_t>(columnIndex), crustThickness);
-                const double plumeThermalElevationMeters = mantleThermalExpansionCoefficientPerKelvin *
-                                                           isostaticCompensationDepthMeters *
-                                                           (mantleTemperature - referenceMantleTemperatureKelvin);
-
-                const double rawElevationMeters =
-                    columns.crustalAiryElevationMeters[columnIndex] + plumeThermalElevationMeters -
-                    thermalProfile.netTotalThermalSubsidenceMeters - waterLoadFactor * effectiveWaterThickness -
-                    continentalIceDepressionMeters;
-                columns.elevationMeters[columnIndex] = rawElevationMeters;
-
-                world::accumulate(localWeightedElevation,
-                                  grid.cellSolidAnglesSteradians[columnIndex] * rawElevationMeters);
+                    columns, static_cast<std::uint32_t>(columnIndex), crustThicknessData[columnIndex]);
+                const double plumeThermalElevationMeters =
+                    plumeExpansionFactor * (mantleTemperatureData[columnIndex] - anchorMantleTemperatureKelvin);
+                const double rawElevationMeters = crustalAiryElevationData[columnIndex] + plumeThermalElevationMeters -
+                                                  thermalProfile.netTotalThermalSubsidenceMeters -
+                                                  waterLoadFactor * effectiveWaterThickness -
+                                                  continentalIceDepressionMeters;
+                elevationOutputData[columnIndex] = rawElevationMeters;
+                const double solidAngle = solidAngleData[columnIndex];
+                world::accumulate(localSolidAngle, solidAngle);
+                world::accumulate(localWeightedElevation, solidAngle * rawElevationMeters);
             }
-            chunkWeightedElevation[chunkIndex] = world::combined(localWeightedElevation);
+            solidAngleChunkPointer[chunkIndex] = world::combined(localSolidAngle);
+            weightedElevationPointer[chunkIndex] = world::combined(localWeightedElevation);
         });
 
+    const double totalSolidAngle = sumDeterministicChunkTotals(chunkSolidAngle.span());
     const double meanElevationMeters =
-        totalSolidAngle > 0.0
-            ? (sumDeterministicChunkTotals(std::span<const double>(chunkWeightedElevation, chunkCount)) /
-               totalSolidAngle)
-            : 0.0;
-    dispatchDeterministicChunks(count, chunkSize, workQueue,
-                                [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                                    for (std::size_t columnIndex = beginIndex; columnIndex < endIndex; ++columnIndex) {
-                                        if (preserveFlexuralDeflection) {
-                                            columns.elevationMeters[columnIndex] =
-                                                (columns.elevationMeters[columnIndex] - meanElevationMeters) +
-                                                columns.flexuralDeflectionMeters[columnIndex];
-                                        } else {
-                                            columns.elevationMeters[columnIndex] -= meanElevationMeters;
-                                        }
-                                    }
-                                });
+        totalSolidAngle > 0.0 ? (sumDeterministicChunkTotals(chunkWeightedElevation.span()) / totalSolidAngle) : 0.0;
+    dispatchDeterministicChunks(
+        count, chunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
+            const auto meanElevationVector = highway::Set(doubleTag, meanElevationMeters);
+            std::size_t columnIndex = beginIndex;
+            if (preserveFlexuralDeflection) {
+                for (; columnIndex + laneCount <= endIndex; columnIndex += laneCount) {
+                    const auto centered =
+                        highway::Sub(highway::LoadU(doubleTag, elevationOutputData + columnIndex), meanElevationVector);
+                    highway::StoreU(
+                        highway::Add(centered, highway::LoadU(doubleTag, flexuralDeflectionData + columnIndex)),
+                        doubleTag, elevationOutputData + columnIndex);
+                }
+                for (; columnIndex < endIndex; ++columnIndex) {
+                    elevationOutputData[columnIndex] =
+                        (elevationOutputData[columnIndex] - meanElevationMeters) + flexuralDeflectionData[columnIndex];
+                }
+            } else {
+                for (; columnIndex + laneCount <= endIndex; columnIndex += laneCount) {
+                    highway::StoreU(
+                        highway::Sub(highway::LoadU(doubleTag, elevationOutputData + columnIndex), meanElevationVector),
+                        doubleTag, elevationOutputData + columnIndex);
+                }
+                for (; columnIndex < endIndex; ++columnIndex) {
+                    elevationOutputData[columnIndex] -= meanElevationMeters;
+                }
+            }
+        });
 }
 
 } // namespace

@@ -25,6 +25,9 @@ namespace derivean::simulation::columnClimate::detail {
     const double barrierHeightMeters =
         std::max(0.0, std::max(firstElevationMeters, secondElevationMeters) - seaLevelReferenceMeters -
                           topographicBarrierLowlandOffsetMeters);
+    if (!(barrierHeightMeters > 0.0)) {
+        return 1.0;
+    }
     const double exponent = -(barrierHeightMeters / std::max(barrierHeightScaleMeters, 1.0));
     if (!std::isfinite(exponent)) {
         return minimumAttenuation;

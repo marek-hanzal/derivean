@@ -1,8 +1,11 @@
 #include "surface-flow/fn/SurfaceFlowCompressedMatrix.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "surface-flow/constant/SurfaceFlowConstants.hpp"
 #include "surface-flow/fn/SurfaceFlowDispatch.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -179,10 +182,34 @@ double multiplyCompressedSystemMatrixAndDot(std::span<const double> diagonalEntr
     double* output = outputVector.data();
 
     dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+        namespace highway = hwy::HWY_NAMESPACE;
+        const highway::ScalableTag<double> doubleTag;
+        const std::size_t laneCount = highway::Lanes(doubleTag);
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
         const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
         world::CompensatedSum localDot{};
-        for (std::size_t row = begin; row < end; ++row) {
+        planetColumns::HighwayCompensatedAccumulator dotAccumulator(doubleTag);
+        std::size_t row = begin;
+        if (chunkPartials != nullptr && laneCount <= 16U) {
+            alignas(64) double laneOutputs[16];
+            for (; row + laneCount <= end; row += laneCount) {
+                for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                    const std::size_t cellIndex = row + lane;
+                    double rowValue = diagonals[cellIndex] * input[cellIndex];
+                    const std::size_t slotBegin = offsets[cellIndex];
+                    const std::size_t slotEnd = offsets[cellIndex + 1U];
+                    for (std::size_t slot = slotBegin; slot < slotEnd; ++slot) {
+                        rowValue -= weights[slot] * input[neighbors[slot]];
+                    }
+                    laneOutputs[lane] = rowValue;
+                }
+                const auto outputVector = highway::Load(doubleTag, laneOutputs);
+                highway::StoreU(outputVector, doubleTag, output + row);
+                dotAccumulator.accumulate(highway::Mul(highway::LoadU(doubleTag, input + row), outputVector));
+            }
+            dotAccumulator.flushInto(localDot);
+        }
+        for (; row < end; ++row) {
             double rowValue = diagonals[row] * input[row];
             const std::size_t slotBegin = offsets[row];
             const std::size_t slotEnd = offsets[row + 1U];

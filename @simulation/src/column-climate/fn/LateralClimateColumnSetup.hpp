@@ -1,3 +1,5 @@
+// Cohesive lateral-climate column initialization and hot-cold sparse system setup (262 lines): fuses column radiative
+// forcing, ocean-heat exchange coefficients, and initial Newton temperature guess in one parallel pass.
 #pragma once
 
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
@@ -17,6 +19,8 @@
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "thermodynamics/constant/CrustalMaterialEquationsOfState.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -230,10 +234,26 @@ inline void prepareLateralClimateColumnParameters(
 
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, workQueue, [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const double minimumPotential = cosmicBackground + elevationLapseCoolingKelvin[index];
-                potentialTemperatureKelvin[index] = std::max(
-                    minimumPotential, potentialTemperatureKelvin[index] + dampingFactor * newtonStepKelvin[index]);
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
+            const auto backgroundVector = highway::Set(doubleTag, cosmicBackground);
+            const auto dampingVector = highway::Set(doubleTag, dampingFactor);
+            const double* stepData = newtonStepKelvin.data();
+            const double* lapseData = elevationLapseCoolingKelvin.data();
+            double* potentialData = potentialTemperatureKelvin.data();
+            std::size_t index = beginIndex;
+            for (; index + laneCount <= endIndex; index += laneCount) {
+                const auto minimumPotential =
+                    highway::Add(backgroundVector, highway::LoadU(doubleTag, lapseData + index));
+                const auto updated = highway::MulAdd(dampingVector, highway::LoadU(doubleTag, stepData + index),
+                                                     highway::LoadU(doubleTag, potentialData + index));
+                highway::StoreU(highway::Max(minimumPotential, updated), doubleTag, potentialData + index);
+            }
+            for (; index < endIndex; ++index) {
+                const double minimumPotential = cosmicBackground + lapseData[index];
+                potentialData[index] =
+                    std::max(minimumPotential, potentialData[index] + dampingFactor * stepData[index]);
             }
         });
     return maximumStep;

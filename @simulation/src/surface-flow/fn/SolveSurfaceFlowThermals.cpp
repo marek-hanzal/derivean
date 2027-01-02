@@ -88,6 +88,7 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             const double area = cellAreasData[cellIndex];
             const double nextMass = nextMassesData[cellIndex];
             const double nextVolume = nextVolumesData[cellIndex];
+            cell.mobileDepthMeters = nextVolume / area;
 
             if (cell.accretedBedThicknessMeters > 0.0 && !(cell.accretedBedTemperatureKelvin > 0.0)) {
                 cell.accretedBedTemperatureKelvin = resolveAccretedBedTemperatureKelvin(cell);
@@ -130,15 +131,15 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                     cell.densityKilogramsPerCubicMeter = nextMass / nextVolume;
                     advectedAndHeatedEnergy = workspace.nextThermalEnergiesJoules[cellIndex] + cellViscousHeat;
                     advectedSpecificEnergy = advectedAndHeatedEnergy / nextMass;
-                    recoverCellTemperatureAndLiquidFraction(cell, advectedSpecificEnergy, advectedTemperature,
-                                                            advectedLiquid);
+                    recoverCellTemperatureAndLiquidFractionInline(cell, advectedSpecificEnergy, advectedTemperature,
+                                                                  advectedLiquid);
                 }
                 if (configuration.enableThermalEvolution) {
                     // Solve backward-Euler thermal balance using TRUE nextMass (zero <2.5 cm phantom thermal mass).
                     cell.temperatureKelvin = solveImplicitCellTemperatureKelvin(
                         cell, nextMass, area, stepDurationSeconds, advectedAndHeatedEnergy,
                         configuration.spaceTemperatureKelvin, advectedTemperature);
-                    cell.liquidMassFraction = evaluateCellLiquidFraction(
+                    cell.liquidMassFraction = evaluateCellLiquidFractionInline(
                         cell.temperatureKelvin, cell.solidusTemperatureKelvin, cell.liquidusTemperatureKelvin);
                     accumulateCellSurfaceThermalFluxes(cell, area * stepDurationSeconds, spaceTemperatureFourth,
                                                        chunkRadiated, chunkSolar, chunkConduction);
@@ -158,11 +159,12 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
                                                                 : defaultSolidBedThermalSkinMeters);
                 const double thermalLayerMass = cell.densityKilogramsPerCubicMeter * thermalLayerThickness * area;
                 const double initialLayerEnergy =
-                    thermalLayerMass * computeCellSpecificInternalEnergyJoulesPerKilogram(cell, bedStartTemperature);
+                    thermalLayerMass *
+                    computeCellSpecificInternalEnergyJoulesPerKilogramInline(cell, bedStartTemperature);
                 cell.temperatureKelvin = solveImplicitCellTemperatureKelvin(
                     cell, thermalLayerMass, area, stepDurationSeconds, initialLayerEnergy,
                     configuration.spaceTemperatureKelvin, bedStartTemperature);
-                cell.liquidMassFraction = evaluateCellLiquidFraction(
+                cell.liquidMassFraction = evaluateCellLiquidFractionInline(
                     cell.temperatureKelvin, cell.solidusTemperatureKelvin, cell.liquidusTemperatureKelvin);
                 if (hasAccretedBed) {
                     cell.accretedBedTemperatureKelvin = cell.temperatureKelvin;
@@ -185,12 +187,13 @@ SurfaceFlowThermalOutcome evolveSurfaceFlowThermalsAndPhase(const SurfaceFlowGra
             if (cell.mobileDepthMeters > 0.0) {
                 finalCellThermalEnergy +=
                     cell.mobileDepthMeters * area * cell.densityKilogramsPerCubicMeter *
-                    computeCellSpecificInternalEnergyJoulesPerKilogram(cell, cell.temperatureKelvin);
+                    computeCellSpecificInternalEnergyJoulesPerKilogramInline(cell, cell.temperatureKelvin);
             }
             if (cell.accretedBedThicknessMeters > 0.0) {
                 const double finalBedTemperature = resolveAccretedBedTemperatureKelvin(cell);
-                finalCellThermalEnergy += cell.accretedBedThicknessMeters * area * cell.densityKilogramsPerCubicMeter *
-                                          computeCellSpecificInternalEnergyJoulesPerKilogram(cell, finalBedTemperature);
+                finalCellThermalEnergy +=
+                    cell.accretedBedThicknessMeters * area * cell.densityKilogramsPerCubicMeter *
+                    computeCellSpecificInternalEnergyJoulesPerKilogramInline(cell, finalBedTemperature);
             }
             world::accumulate(chunkFinalTotalThermalEnergy, finalCellThermalEnergy);
         }

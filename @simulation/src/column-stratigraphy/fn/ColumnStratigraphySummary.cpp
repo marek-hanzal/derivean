@@ -163,6 +163,44 @@ void refreshColumnStratigraphyExposedSurfaceRange(ColumnStratigraphyState& state
                                                          detail::NormalizedExposedSurfaceSample{});
             continue;
         }
+        const auto& topLayer = layerPointers[activeCount - 1U];
+        const float topRawPorosity = topLayer.porosityFraction[columnIndex];
+        const double topCoarseRaw = topLayer.coarseClasticMassPerArea[columnIndex];
+        const double topFineRaw = topLayer.fineClasticMassPerArea[columnIndex];
+        const double topCarbonateRaw = topLayer.carbonateCarbonDioxideMassPerArea[columnIndex];
+        const double topEvaporiteRaw = topLayer.evaporiteMassPerArea[columnIndex];
+        const double topPoreFluidRaw = topLayer.poreFluidMassPerArea[columnIndex];
+        const bool topPureCrystalline = !(topRawPorosity > 0.0F) && !(topCoarseRaw > 0.0) && !(topFineRaw > 0.0) &&
+                                        !(topCarbonateRaw > 0.0) && !(topEvaporiteRaw > 0.0) &&
+                                        !(topPoreFluidRaw > 0.0);
+        if (topPureCrystalline) {
+            const double mafic = std::max(0.0, topLayer.maficMassPerArea[columnIndex]);
+            const double felsic = std::max(0.0, topLayer.felsicMassPerArea[columnIndex]);
+            const double iron = std::max(0.0, topLayer.surfaceIronMassPerArea[columnIndex]);
+            const double thickness = mafic * detail::inverseMaficDensity + felsic * detail::inverseFelsicDensity +
+                                     iron * detail::inverseIronDensity;
+            if (activeCount == 1U || thickness >= detail::surfaceExposureMaskThicknessMeters) {
+                const double totalMass = mafic + felsic + iron;
+                exposed.exposedThicknessMeters[columnIndex] = static_cast<float>(thickness);
+                if (thickness > 0.0 && totalMass > 0.0) {
+                    const double inverseMass = 1.0 / totalMass;
+                    exposed.exposedCrystallineMaficFraction[columnIndex] =
+                        static_cast<float>(std::clamp(mafic * inverseMass, 0.0, 1.0));
+                    exposed.exposedCrystallineFelsicFraction[columnIndex] =
+                        static_cast<float>(std::clamp(felsic * inverseMass, 0.0, 1.0));
+                } else {
+                    exposed.exposedCrystallineMaficFraction[columnIndex] = 0.0F;
+                    exposed.exposedCrystallineFelsicFraction[columnIndex] = 0.0F;
+                }
+                exposed.exposedCoarseClasticFraction[columnIndex] = 0.0F;
+                exposed.exposedFineClasticFraction[columnIndex] = 0.0F;
+                exposed.exposedCarbonateFraction[columnIndex] = 0.0F;
+                exposed.exposedEvaporiteFraction[columnIndex] = 0.0F;
+                exposed.exposedCementationFraction[columnIndex] =
+                    thickness > 0.0 ? std::clamp(topLayer.cementationFraction[columnIndex], 0.0F, 1.0F) : 0.0F;
+                continue;
+            }
+        }
         detail::ExposedSurfaceMaskAccumulator mask{};
         float topUnitThickness = 0.0F;
         for (std::uint32_t reverseOffset = 0U; reverseOffset < activeCount; ++reverseOffset) {

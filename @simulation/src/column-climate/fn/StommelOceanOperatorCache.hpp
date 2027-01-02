@@ -47,7 +47,7 @@ struct CachedStommelOceanOperator {
            cached.lloydRelaxationIterations == grid.lloydRelaxationIterations && cached.cellCount == cellCount &&
            cached.planetRadiusBits == std::bit_cast<std::uint64_t>(grid.planetRadiusMeters) &&
            cached.rotationRateBits == std::bit_cast<std::uint64_t>(planetaryRotationRateRadiansPerSecond) &&
-           cached.stommelSystem.rows.size() == cellCount && cached.activeOceanMask.size() == cellCount &&
+           cached.stommelSystem.cellCount == cellCount && cached.activeOceanMask.size() == cellCount &&
            (cellCount == 0U || std::memcmp(cached.activeOceanMask.data(), activeOceanMask.data(), cellCount) == 0);
 }
 
@@ -116,16 +116,13 @@ inline void assembleStommelOceanSystemAndMultigrid(const world::voronoiSphere::V
     const double aquaplanetRegularization =
         (stommelAquaplanetRegularizationRatio * stommelFrictionPerSecond) / (planetRadiusMeters * planetRadiusMeters);
 
-    cache.stommelSystem.rows.resize(cellCount);
+    cache.stommelSystem.resize(cellCount);
     planetColumns::dispatchDeterministicChunks(
         cellCount, cellChunkSize, activeWorkQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
             for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                auto& row = cache.stommelSystem.rows[index];
                 if (activeOceanMask[index] == 0U) {
-                    row.diagonalWeight = 1.0;
-                    row.neighborCount = 0U;
-                    cache.stommelSystem.rightHandSide[index] = 0.0;
+                    cache.stommelSystem.clearInactiveRow(index);
                     continue;
                 }
                 const double cellArea = std::max(grid.cellAreasSquareMeters[index], 1.0);
@@ -155,6 +152,7 @@ inline void assembleStommelOceanSystemAndMultigrid(const world::voronoiSphere::V
 
                     diagonalSum += diffusionConductance + 0.5 * rossbyFlux + 0.5 * upwindBlend * absoluteRossby;
                     if (neighborActive) {
+                        auto& row = cache.stommelSystem.offDiagonalRows[index];
                         row.neighborCellIndices[activeSlotCount] = neighborIndex;
                         row.offDiagonalWeights[activeSlotCount] =
                             -diffusionConductance + 0.5 * rossbyFlux - 0.5 * upwindBlend * absoluteRossby;
@@ -164,8 +162,9 @@ inline void assembleStommelOceanSystemAndMultigrid(const world::voronoiSphere::V
                         edge.edgeArcRadians, dualEdge.counterClockwiseUnitTangent, incidentSign, index, neighborIndex,
                         neighborActive, planetRadiusMeters, surfaceWindStressPascals);
                 }
-                row.neighborCount = activeSlotCount;
-                row.diagonalWeight = diagonalSum;
+                cache.stommelSystem.neighborCounts[index] = activeSlotCount;
+                cache.stommelSystem.padUnusedNeighborSlots(index, activeSlotCount);
+                cache.stommelSystem.diagonalWeights[index] = diagonalSum;
                 cache.stommelSystem.rightHandSide[index] =
                     -windStressCurlIntegral / referenceSeawaterDensityKilogramsPerCubicMeter;
             }

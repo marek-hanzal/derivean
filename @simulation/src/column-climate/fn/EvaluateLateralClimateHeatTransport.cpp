@@ -16,8 +16,11 @@
 #include "material/constant/ThermodynamicConstants.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 #include "scratch-memory/service/ThreadLocalVectorPool.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -146,7 +149,7 @@ void evaluateLateralClimateHeatTransportInto(const planetColumns::PlanetColumns&
 
                     const double localConductance =
                         area * (radiativeDerivative + geothermalConductance + upwellingDamping[index]);
-                    newtonSystem.rows[index].diagonalWeight = localConductance + baseTransportDiagonal[index];
+                    newtonSystem.diagonalWeights[index] = localConductance + baseTransportDiagonal[index];
 
                     const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[index];
                     double netOutwardEdgeFluxWatts = 0.0;

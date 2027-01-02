@@ -78,48 +78,76 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
         }
     });
 
+    const bool useCellStructureOfArrays =
+        workspace.cellStructureOfArrays.valid && workspace.cellStructureOfArrays.mobileDepthMeters.size() == cellCount;
+    const double* cellAreasData = graph.cellAreasSquareMeters.data();
+    const double* cachedMobileDepths =
+        useCellStructureOfArrays ? workspace.cellStructureOfArrays.mobileDepthMeters.data() : nullptr;
+    const double* cachedBedElevations =
+        useCellStructureOfArrays ? workspace.cellStructureOfArrays.bedElevationMeters.data() : nullptr;
+    const double* cachedGravities =
+        useCellStructureOfArrays ? workspace.cellStructureOfArrays.gravityMetersPerSecondSquared.data() : nullptr;
+    const double* cachedBoundaryRelaxations =
+        useCellStructureOfArrays ? workspace.cellStructureOfArrays.boundaryRelaxationRatePerSecond.data() : nullptr;
+    const double* cachedBoundaryHeads =
+        useCellStructureOfArrays ? workspace.cellStructureOfArrays.boundaryPrescribedHeadMeters.data() : nullptr;
+
     dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
         const std::size_t begin = chunkIndex * parallelCellChunkSize;
         const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
         for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-            const auto& cell = state.cells[cellIndex];
-            const double area = graph.cellAreasSquareMeters[cellIndex];
-            const double currentVolume = cell.mobileDepthMeters * area;
+            const double area = cellAreasData[cellIndex];
+            const double mobileDepth =
+                useCellStructureOfArrays ? cachedMobileDepths[cellIndex] : state.cells[cellIndex].mobileDepthMeters;
+            const double relaxationRate = useCellStructureOfArrays
+                                              ? cachedBoundaryRelaxations[cellIndex]
+                                              : state.cells[cellIndex].boundaryRelaxationRatePerSecond;
             double boundaryVolume = 0.0;
-            if (cell.boundaryRelaxationRatePerSecond > 0.0 &&
-                (cell.mobileDepthMeters > 0.0 || cell.boundaryPrescribedHeadMeters > cell.bedElevationMeters)) {
-                const double nextHead = workspace.initialHeadsMeters[cellIndex] + workspace.deltaDepthMeters[cellIndex];
-                boundaryVolume =
-                    std::max(-currentVolume, -area * stepDurationSeconds * cell.boundaryRelaxationRatePerSecond *
-                                                 (nextHead - cell.boundaryPrescribedHeadMeters));
+            if (relaxationRate > 0.0) {
+                const double prescribedHead = useCellStructureOfArrays
+                                                  ? cachedBoundaryHeads[cellIndex]
+                                                  : state.cells[cellIndex].boundaryPrescribedHeadMeters;
+                const double bedElevation = useCellStructureOfArrays ? cachedBedElevations[cellIndex]
+                                                                     : state.cells[cellIndex].bedElevationMeters;
+                if (mobileDepth > 0.0 || prescribedHead > bedElevation) {
+                    const double currentVolume = mobileDepth * area;
+                    const double nextHead =
+                        workspace.initialHeadsMeters[cellIndex] + workspace.deltaDepthMeters[cellIndex];
+                    boundaryVolume = std::max(-currentVolume, -area * stepDurationSeconds * relaxationRate *
+                                                                  (nextHead - prescribedHead));
+                }
             }
             workspace.boundaryVolumeFluxesCubicMeters[cellIndex] = boundaryVolume;
         }
     });
 
-    detail::applySurfaceFlowPositivityLimiter(graph, state, workspace, workQueue);
+    const bool volumesAlreadyComputed = detail::applySurfaceFlowPositivityLimiter(graph, state, workspace, workQueue);
 
-    workspace.chunkPartialSums.resize(cellChunkCount);
-    dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
-        const std::size_t begin = chunkIndex * parallelCellChunkSize;
-        const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
-        world::CompensatedSum chunkBoundaryFlux{};
-        for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
-            const double area = graph.cellAreasSquareMeters[cellIndex];
-            double netFluxOut = 0.0;
-            const std::uint32_t incidenceBegin = graph.cellEdgeOffsets[cellIndex];
-            const std::uint32_t incidenceEnd = graph.cellEdgeOffsets[cellIndex + 1U];
-            for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
-                netFluxOut += static_cast<double>(graph.cellEdgeSigns[incidence]) *
-                              workspace.edgeVolumeFluxesCubicMeters[graph.cellEdgeIndices[incidence]];
+    if (!volumesAlreadyComputed) {
+        workspace.chunkPartialSums.resize(cellChunkCount);
+        dispatchSurfaceFlowChunks(cellCount, parallelCellChunkSize, workQueue, [&](std::size_t chunkIndex) {
+            const std::size_t begin = chunkIndex * parallelCellChunkSize;
+            const std::size_t end = std::min(begin + parallelCellChunkSize, cellCount);
+            world::CompensatedSum chunkBoundaryFlux{};
+            for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
+                const double area = cellAreasData[cellIndex];
+                double netFluxOut = 0.0;
+                const std::uint32_t incidenceBegin = graph.cellEdgeOffsets[cellIndex];
+                const std::uint32_t incidenceEnd = graph.cellEdgeOffsets[cellIndex + 1U];
+                for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
+                    netFluxOut += static_cast<double>(graph.cellEdgeSigns[incidence]) *
+                                  workspace.edgeVolumeFluxesCubicMeters[graph.cellEdgeIndices[incidence]];
+                }
+                const double boundaryFlux = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
+                world::accumulate(chunkBoundaryFlux, boundaryFlux);
+                const double mobileDepth =
+                    useCellStructureOfArrays ? cachedMobileDepths[cellIndex] : state.cells[cellIndex].mobileDepthMeters;
+                workspace.nextMobileVolumesCubicMeters[cellIndex] =
+                    std::max(0.0, mobileDepth * area - netFluxOut + boundaryFlux);
             }
-            const double boundaryFlux = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
-            world::accumulate(chunkBoundaryFlux, boundaryFlux);
-            workspace.nextMobileVolumesCubicMeters[cellIndex] =
-                std::max(0.0, state.cells[cellIndex].mobileDepthMeters * area - netFluxOut + boundaryFlux);
-        }
-        workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryFlux);
-    });
+            workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryFlux);
+        });
+    }
 
     world::CompensatedSum boundaryFluxSum{};
     for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
@@ -175,16 +203,24 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
                                               edge.edgeLengthMeters * edge.centerDistanceMeters;
                 const double rawHeatingJoules = (laminarPower + turbulentPower) * stepDurationSeconds;
                 // First-law mechanical work bound prevents spurious thin-film 1/h^3 heating when an edge dries.
-                const auto& first = state.cells[edge.firstCellIndex];
-                const auto& second = state.cells[edge.secondCellIndex];
-                const double edgeGravity =
-                    0.5 * (first.gravityMetersPerSecondSquared + second.gravityMetersPerSecondSquared);
+                const double firstGravity = useCellStructureOfArrays
+                                                ? cachedGravities[edge.firstCellIndex]
+                                                : state.cells[edge.firstCellIndex].gravityMetersPerSecondSquared;
+                const double secondGravity = useCellStructureOfArrays
+                                                 ? cachedGravities[edge.secondCellIndex]
+                                                 : state.cells[edge.secondCellIndex].gravityMetersPerSecondSquared;
+                const double firstDepth = useCellStructureOfArrays ? cachedMobileDepths[edge.firstCellIndex]
+                                                                   : state.cells[edge.firstCellIndex].mobileDepthMeters;
+                const double secondDepth = useCellStructureOfArrays
+                                               ? cachedMobileDepths[edge.secondCellIndex]
+                                               : state.cells[edge.secondCellIndex].mobileDepthMeters;
+                const double edgeGravity = 0.5 * (firstGravity + secondGravity);
                 const double headDrop = std::abs(workspace.initialHeadsMeters[edge.firstCellIndex] -
                                                  workspace.initialHeadsMeters[edge.secondCellIndex]);
                 const double potentialWorkBound = edgeDensity * edgeGravity * std::abs(limitedFlux) * headDrop;
                 const double previousVelocity = previousDischarge / effectiveDepth;
                 const double maximumPhysicalSpeedSquared =
-                    4.0 * edgeGravity * std::max({first.mobileDepthMeters, second.mobileDepthMeters, headDrop, 0.1});
+                    4.0 * edgeGravity * std::max({firstDepth, secondDepth, headDrop, 0.1});
                 const double kineticBound = 0.5 * edgeDensity * wetDepth * edge.edgeLengthMeters *
                                             edge.centerDistanceMeters *
                                             std::min(previousVelocity * previousVelocity, maximumPhysicalSpeedSquared);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scratch-memory/schema/CacheLineAlignedAllocator.hpp"
 #include "surface-flow/schema/SurfaceFlowState.hpp"
 
 #include <cstddef>
@@ -8,8 +9,32 @@
 
 namespace derivean::simulation::surfaceFlow {
 
+// Compact 64-byte-aligned SoA cache of hot cell fields packed once during assembleSurfaceFlowSystem to eliminate
+// repeated 200-byte AoS SurfaceFlowCellState cache thrashing across edge assembly, flux limiting, and donor gathers.
+struct SurfaceFlowCellStructureOfArraysCache {
+    scratchMemory::CacheLineAlignedVector<double> bedElevationMeters;
+    scratchMemory::CacheLineAlignedVector<double> mobileDepthMeters;
+    scratchMemory::CacheLineAlignedVector<double> densityKilogramsPerCubicMeter;
+    scratchMemory::CacheLineAlignedVector<double> gravityMetersPerSecondSquared;
+    scratchMemory::CacheLineAlignedVector<double> boundaryRelaxationRatePerSecond;
+    scratchMemory::CacheLineAlignedVector<double> boundaryPrescribedHeadMeters;
+    bool valid = false;
+
+    void resize(std::size_t cellCount) {
+        bedElevationMeters.resize(cellCount);
+        mobileDepthMeters.resize(cellCount);
+        densityKilogramsPerCubicMeter.resize(cellCount);
+        gravityMetersPerSecondSquared.resize(cellCount);
+        boundaryRelaxationRatePerSecond.resize(cellCount);
+        boundaryPrescribedHeadMeters.resize(cellCount);
+    }
+};
+
 // Reusable scratch storage for allocation-free 60 Hz real-time local surface-flow steps.
 struct SurfaceFlowWorkspace {
+    SurfaceFlowCellStructureOfArraysCache cellStructureOfArrays;
+    double initialTotalThermalEnergyJoules = 0.0;
+    bool hasPreparedInitialCellThermals = false;
     std::vector<double> cellEffectiveViscositiesPascalSeconds;
     std::vector<double> cellLogEffectiveViscosities;
     std::vector<double> initialHeadsMeters;

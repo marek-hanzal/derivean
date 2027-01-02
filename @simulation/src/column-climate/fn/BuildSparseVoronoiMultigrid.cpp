@@ -1,4 +1,4 @@
-// Cohesive active-cell-aware non-symmetric spherical Voronoi Galerkin multigrid builder (419 lines): parallel
+// Cohesive active-cell-aware non-symmetric spherical Voronoi Galerkin multigrid builder (423 lines): parallel
 // deterministic CSR coarsening (1T == NT bitwise identical), diagonal-only Newton refreshes, and L1 LU factorization.
 #include "column-climate/fn/BuildSparseVoronoiMultigrid.hpp"
 
@@ -286,7 +286,7 @@ bool buildSparseVoronoiMultigridHierarchy(const SparseVoronoiLinearSystem& fines
                                           core::WorkQueue* workQueue) {
     hierarchyOut.topologyReady = false;
     hierarchyOut.hasBaseTransportDiagonal = false;
-    if (finestSubdivisionLevel < 2U || finestSystem.rows.empty()) {
+    if (finestSubdivisionLevel < 2U || finestSystem.cellCount == 0U) {
         return false;
     }
     if (!hierarchyOut.geometryHierarchy ||
@@ -295,7 +295,7 @@ bool buildSparseVoronoiMultigridHierarchy(const SparseVoronoiLinearSystem& fines
     }
     if (!hierarchyOut.geometryHierarchy ||
         hierarchyOut.geometryHierarchy->transfersToCoarser.size() + 1U != finestSubdivisionLevel ||
-        hierarchyOut.geometryHierarchy->gridsByLevel.back()->totalCellCount != finestSystem.rows.size()) {
+        hierarchyOut.geometryHierarchy->gridsByLevel.back()->totalCellCount != finestSystem.cellCount) {
         return false;
     }
 
@@ -303,24 +303,27 @@ bool buildSparseVoronoiMultigridHierarchy(const SparseVoronoiLinearSystem& fines
     hierarchyOut.coarseCorrectionOverrelaxation = coarseCorrectionOverrelaxation;
     const std::size_t coarseCount = static_cast<std::size_t>(finestSubdivisionLevel) - 1U;
     hierarchyOut.coarseLevels.resize(coarseCount);
-    const bool trackBaseTransport = finestBaseTransportDiagonal.size() == finestSystem.rows.size();
-    const auto* finestRows = finestSystem.rows.data();
+    const bool trackBaseTransport = finestBaseTransportDiagonal.size() == finestSystem.cellCount;
+    const std::uint8_t* finestNeighborCounts = finestSystem.neighborCounts.data();
+    const double* finestDiagonals = finestSystem.diagonalWeights.data();
+    const auto* finestOffDiagonalRows = finestSystem.offDiagonalRows.data();
 
     coarsenLevelGeneric(
         hierarchyOut.geometryHierarchy->transfersToCoarser[coarseCount - 1U], trackBaseTransport,
         hierarchyOut.coarseLevels[coarseCount - 1U], workQueue,
         [&](std::uint32_t fineCell) noexcept {
-            return finestRows[fineCell].neighborCount > 0U;
+            return finestNeighborCounts[fineCell] > 0U;
         },
         [&](std::uint32_t fineCell) noexcept {
-            return finestRows[fineCell].diagonalWeight;
+            return finestDiagonals[fineCell];
         },
         [&](std::uint32_t fineCell) noexcept {
             return finestBaseTransportDiagonal[fineCell];
         },
         [&](std::uint32_t fineCell, auto&& visitNeighbor) {
-            const auto& row = finestRows[fineCell];
-            for (std::uint8_t slot = 0U; slot < row.neighborCount; ++slot) {
+            const std::uint8_t neighborCount = finestNeighborCounts[fineCell];
+            const auto& row = finestOffDiagonalRows[fineCell];
+            for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
                 visitNeighbor(row.neighborCellIndices[slot], row.offDiagonalWeights[slot]);
             }
         });
@@ -357,14 +360,15 @@ void refreshSparseVoronoiMultigridDiagonals(const SparseVoronoiLinearSystem& fin
                                             SparseVoronoiMultigridHierarchy& hierarchyInOut,
                                             core::WorkQueue* workQueue) {
     if (!hierarchyInOut.hasBaseTransportDiagonal ||
-        !isSparseVoronoiMultigridCompatible(&hierarchyInOut, finestSystem.rows.size()) ||
-        finestBaseTransportDiagonal.size() != finestSystem.rows.size()) {
+        !isSparseVoronoiMultigridCompatible(&hierarchyInOut, finestSystem.cellCount) ||
+        finestBaseTransportDiagonal.size() != finestSystem.cellCount) {
         return;
     }
     const std::size_t coarseCount = hierarchyInOut.coarseLevels.size();
     auto& currentLocalConductance = hierarchyInOut.diagonalRefreshScratchPrimary;
     auto& nextLocalConductance = hierarchyInOut.diagonalRefreshScratchSecondary;
-    const auto* rows = finestSystem.rows.data();
+    const std::uint8_t* finestNeighborCounts = finestSystem.neighborCounts.data();
+    const double* finestDiagonals = finestSystem.diagonalWeights.data();
 
     const auto refreshCoarseLevel = [&](const sphericalMultigrid::SphericalHierarchyTransfer& transfer,
                                         SparseVoronoiCoarseMatrixLevel& coarseLevel,
@@ -400,8 +404,8 @@ void refreshSparseVoronoiMultigridDiagonals(const SparseVoronoiLinearSystem& fin
     refreshCoarseLevel(hierarchyInOut.geometryHierarchy->transfersToCoarser[coarseCount - 1U],
                        hierarchyInOut.coarseLevels[coarseCount - 1U], currentLocalConductance,
                        [&](std::uint32_t fineCell) noexcept {
-                           return rows[fineCell].neighborCount > 0U
-                                      ? (rows[fineCell].diagonalWeight - finestBaseTransportDiagonal[fineCell])
+                           return finestNeighborCounts[fineCell] > 0U
+                                      ? (finestDiagonals[fineCell] - finestBaseTransportDiagonal[fineCell])
                                       : 0.0;
                        });
     for (std::size_t levelIndex = coarseCount - 1U; levelIndex-- > 0U;) {

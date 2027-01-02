@@ -1,11 +1,15 @@
+// Cohesive 64-byte-aligned L1 tile storage and Highway SIMD scatter helpers for stratigraphic summaries (253 lines).
 #pragma once
 
 #include "column-stratigraphy/fn/ColumnStratigraphySummary.hpp"
 #include "column-stratigraphy/fn/ExposedSurfaceMaskAccumulator.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 
 namespace derivean::simulation::columnStratigraphy::detail {
@@ -137,23 +141,40 @@ inline void scatterDerivedOutputsTile(ColumnStratigraphyState& state,
         std::memcpy(totals.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter.data() + blockBegin,
                     outputTile.dissolvedHaliteSolutePerArea.data(), doubleBytes);
     }
+    namespace highway = hwy::HWY_NAMESPACE;
+    const highway::ScalableTag<double> doubleTag;
+    const std::size_t laneCount = highway::Lanes(doubleTag);
+    const auto zero = highway::Zero(doubleTag);
     if (outputs.soilRegolithMassKilograms != nullptr) {
         double* soil = outputs.soilRegolithMassKilograms + blockBegin;
-        for (std::size_t offset = 0U; offset < count; ++offset) {
+        std::size_t offset = 0U;
+        for (; offset + laneCount <= count; offset += laneCount) {
+            const auto totalSilicate =
+                highway::Add(highway::Load(doubleTag, outputTile.maficSilicateMass.data() + offset),
+                             highway::Load(doubleTag, outputTile.felsicMass.data() + offset));
+            const auto totalClastic = highway::Add(highway::Load(doubleTag, outputTile.coarseMass.data() + offset),
+                                                   highway::Load(doubleTag, outputTile.fineMass.data() + offset));
+            const auto maximumSoil = highway::Max(zero, highway::Sub(totalSilicate, totalClastic));
+            highway::StoreU(highway::Min(highway::LoadU(doubleTag, soil + offset), maximumSoil), doubleTag,
+                            soil + offset);
+        }
+        for (; offset < count; ++offset) {
             const double maximumSoil =
                 std::max(0.0, (outputTile.maficSilicateMass[offset] + outputTile.felsicMass[offset]) -
                                   (outputTile.coarseMass[offset] + outputTile.fineMass[offset]));
-            if (soil[offset] > maximumSoil) {
-                soil[offset] = maximumSoil;
-            }
+            soil[offset] = std::min(soil[offset], maximumSoil);
         }
     }
     if (outputs.biogenicCarbonateCarbonDioxideMassKilograms != nullptr) {
         double* biogenic = outputs.biogenicCarbonateCarbonDioxideMassKilograms + blockBegin;
-        for (std::size_t offset = 0U; offset < count; ++offset) {
-            if (biogenic[offset] > outputTile.carbonateMass[offset]) {
-                biogenic[offset] = outputTile.carbonateMass[offset];
-            }
+        std::size_t offset = 0U;
+        for (; offset + laneCount <= count; offset += laneCount) {
+            highway::StoreU(highway::Min(highway::LoadU(doubleTag, biogenic + offset),
+                                         highway::Load(doubleTag, outputTile.carbonateMass.data() + offset)),
+                            doubleTag, biogenic + offset);
+        }
+        for (; offset < count; ++offset) {
+            biogenic[offset] = std::min(biogenic[offset], outputTile.carbonateMass[offset]);
         }
     }
     if (writeExposedSurface) {
@@ -186,7 +207,7 @@ inline void clearEmptyDerivedColumnAtOffset(StagedDerivedOutputsTile& outputTile
 }
 
 struct DerivedRangeTileScratch {
-    std::array<std::uint32_t, cacheTileColumnCount> activeCounts{};
+    alignas(64) std::array<std::uint32_t, cacheTileColumnCount> activeCounts{};
     alignas(64) std::array<double, cacheTileColumnCount> cellAreas{};
     alignas(64) std::array<double, cacheTileColumnCount> sedimentaryAttenuations{};
     alignas(64) std::array<double, cacheTileColumnCount> sumMafic{};
@@ -200,29 +221,32 @@ struct DerivedRangeTileScratch {
     alignas(64) std::array<double, cacheTileColumnCount> sumWeightedCementation{};
     StagedLayerTile layerTile{};
     StagedLayerTile topUnitTile{};
-    std::array<std::array<double, cacheTileColumnCount>, maximumStratigraphicUnitsPerColumn> unitThickness{};
-    std::array<std::array<double, cacheTileColumnCount>, maximumStratigraphicUnitsPerColumn> unitMass{};
-    std::array<std::array<double, cacheTileColumnCount>, maximumStratigraphicUnitsPerColumn> unitResistance{};
+    alignas(
+        64) std::array<std::array<double, cacheTileColumnCount>, maximumStratigraphicUnitsPerColumn> unitThickness{};
+    alignas(64) std::array<std::array<double, cacheTileColumnCount>, maximumStratigraphicUnitsPerColumn> unitMass{};
+    alignas(
+        64) std::array<std::array<double, cacheTileColumnCount>, maximumStratigraphicUnitsPerColumn> unitResistance{};
     StagedDerivedOutputsTile outputTile{};
 };
 
 inline void resetDerivedRangeTileAccumulators(DerivedRangeTileScratch& scratch, std::size_t count) noexcept {
-    std::fill_n(scratch.sumMafic.data(), count, 0.0);
-    std::fill_n(scratch.sumFelsic.data(), count, 0.0);
-    std::fill_n(scratch.sumCoarse.data(), count, 0.0);
-    std::fill_n(scratch.sumFine.data(), count, 0.0);
-    std::fill_n(scratch.sumCarbonate.data(), count, 0.0);
-    std::fill_n(scratch.sumIron.data(), count, 0.0);
-    std::fill_n(scratch.sumPoreFluid.data(), count, 0.0);
-    std::fill_n(scratch.sumSedimentMass.data(), count, 0.0);
-    std::fill_n(scratch.sumWeightedCementation.data(), count, 0.0);
-    std::fill_n(scratch.outputTile.totalThickness.data(), count, 0.0);
-    std::fill_n(scratch.outputTile.totalMassPerArea.data(), count, 0.0);
-    std::fill_n(scratch.outputTile.thermalResistance.data(), count, 0.0);
-    std::fill_n(scratch.outputTile.evaporitePerArea.data(), count, 0.0);
-    std::fill_n(scratch.outputTile.dissolvedCarbonateSolutePerArea.data(), count, 0.0);
-    std::fill_n(scratch.outputTile.dissolvedSilicaSolutePerArea.data(), count, 0.0);
-    std::fill_n(scratch.outputTile.dissolvedHaliteSolutePerArea.data(), count, 0.0);
+    const std::size_t bytes = count * sizeof(double);
+    std::memset(scratch.sumMafic.data(), 0, bytes);
+    std::memset(scratch.sumFelsic.data(), 0, bytes);
+    std::memset(scratch.sumCoarse.data(), 0, bytes);
+    std::memset(scratch.sumFine.data(), 0, bytes);
+    std::memset(scratch.sumCarbonate.data(), 0, bytes);
+    std::memset(scratch.sumIron.data(), 0, bytes);
+    std::memset(scratch.sumPoreFluid.data(), 0, bytes);
+    std::memset(scratch.sumSedimentMass.data(), 0, bytes);
+    std::memset(scratch.sumWeightedCementation.data(), 0, bytes);
+    std::memset(scratch.outputTile.totalThickness.data(), 0, bytes);
+    std::memset(scratch.outputTile.totalMassPerArea.data(), 0, bytes);
+    std::memset(scratch.outputTile.thermalResistance.data(), 0, bytes);
+    std::memset(scratch.outputTile.evaporitePerArea.data(), 0, bytes);
+    std::memset(scratch.outputTile.dissolvedCarbonateSolutePerArea.data(), 0, bytes);
+    std::memset(scratch.outputTile.dissolvedSilicaSolutePerArea.data(), 0, bytes);
+    std::memset(scratch.outputTile.dissolvedHaliteSolutePerArea.data(), 0, bytes);
 }
 
 } // namespace derivean::simulation::columnStratigraphy::detail

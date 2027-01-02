@@ -5,6 +5,8 @@
 #include "column-climate/fn/SparseVoronoiSolverPrimitives.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
+#include <hwy/highway.h>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -86,7 +88,7 @@ void runCoarseVoronoiCycle(std::size_t coarseLevelIndex, SparseVoronoiMultigridH
 
 void ensureMultigridCycleScratch(const SparseVoronoiLinearSystem& finestSystem,
                                  SparseVoronoiMultigridHierarchy& hierarchy) {
-    const std::size_t finestCellCount = finestSystem.rows.size();
+    const std::size_t finestCellCount = finestSystem.cellCount;
     const std::size_t coarseCount = hierarchy.coarseLevels.size();
     if (hierarchy.finestSmootherScratch.size() != finestCellCount) {
         hierarchy.finestSmootherScratch.resize(finestCellCount, 0.0);
@@ -120,14 +122,14 @@ void applySparseVoronoiMultigridCycle(const SparseVoronoiLinearSystem& finestSys
     if (allFiniteOut != nullptr) {
         *allFiniteOut = true;
     }
-    const std::size_t cellCount = finestSystem.rows.size();
+    const std::size_t cellCount = finestSystem.cellCount;
     if (cellCount == 0U || !hierarchy.topologyReady || hierarchy.coarseLevels.empty()) {
         return;
     }
     ensureMultigridCycleScratch(finestSystem, hierarchy);
 
     const bool useParallelFinestSmoother = (cellCount >= detail::sparseVoronoiParallelDispatchMinimumCells);
-    const auto* rows = finestSystem.rows.data();
+    const std::uint8_t* neighborCounts = finestSystem.neighborCounts.data();
     const double* rightHandSideData = rightHandSide.data();
     std::span<double> activeSolution =
         useParallelFinestSmoother ? std::span<double>{hierarchy.finestSmootherScratch} : solutionOut;
@@ -163,10 +165,9 @@ void applySparseVoronoiMultigridCycle(const SparseVoronoiLinearSystem& finestSys
                 const std::uint32_t childEnd = topChildOffsets[coarseCell + 1U];
                 for (std::uint32_t slot = childBegin; slot < childEnd; ++slot) {
                     const std::uint32_t fineCell = topFineChildren[slot];
-                    const auto& row = rows[fineCell];
-                    if (row.neighborCount > 0U) {
+                    if (neighborCounts[fineCell] > 0U) {
                         sum += rightHandSideData[fineCell] -
-                               detail::evaluateSparseRowAction(row, fineCell, activeSolutionData);
+                               detail::evaluateSparseRowAction(finestSystem, fineCell, activeSolutionData);
                     }
                 }
                 topCoarseRightHandSide[coarseCell] = sum;
@@ -182,8 +183,42 @@ void applySparseVoronoiMultigridCycle(const SparseVoronoiLinearSystem& finestSys
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, prolongationQueue,
         [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                if (rows[cellIndex].neighborCount > 0U) {
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::ScalableTag<double> doubleTag;
+            const highway::Rebind<std::int64_t, highway::ScalableTag<double>> indexTag;
+            const highway::Rebind<std::uint32_t, highway::ScalableTag<double>> parentIndexTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
+            const auto overrelaxationVector = highway::Set(doubleTag, overrelaxation);
+            std::size_t cellIndex = beginIndex;
+            for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
+                bool anyActive = false;
+                bool allActive = true;
+                for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                    const bool active = neighborCounts[cellIndex + lane] > 0U;
+                    anyActive |= active;
+                    allActive &= active;
+                }
+                if (!anyActive) {
+                    continue;
+                }
+                if (allActive) {
+                    const auto parents =
+                        highway::PromoteTo(indexTag, highway::LoadU(parentIndexTag, topParentCells + cellIndex));
+                    const auto coarseValues = highway::GatherIndex(doubleTag, topCoarseSolution, parents);
+                    const auto updated = highway::MulAdd(overrelaxationVector, coarseValues,
+                                                         highway::LoadU(doubleTag, activeSolutionData + cellIndex));
+                    highway::StoreU(updated, doubleTag, activeSolutionData + cellIndex);
+                } else {
+                    for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                        const std::size_t index = cellIndex + lane;
+                        if (neighborCounts[index] > 0U) {
+                            activeSolutionData[index] += overrelaxation * topCoarseSolution[topParentCells[index]];
+                        }
+                    }
+                }
+            }
+            for (; cellIndex < endIndex; ++cellIndex) {
+                if (neighborCounts[cellIndex] > 0U) {
                     activeSolutionData[cellIndex] += overrelaxation * topCoarseSolution[topParentCells[cellIndex]];
                 }
             }

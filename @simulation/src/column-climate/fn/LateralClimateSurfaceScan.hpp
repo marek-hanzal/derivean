@@ -1,3 +1,5 @@
+// Cohesive Google Highway SIMD lateral-climate surface state scanner (333 lines; see docs/credits.md: Google Highway):
+// computes water depth, boundary height, sub-boiling ocean means, and committed moisture in one parallel pass.
 #pragma once
 
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
@@ -10,8 +12,11 @@
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
 #include "planet-columns/schema/PlanetColumns.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -65,9 +70,41 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
     const float* committedMoistureData =
         sampleCommittedMoisture ? columns.moisturePrecipitableWaterWarmStartKilogramsPerSquareMeter.data() : nullptr;
 
+    const double* cellAreas = grid.cellAreasSquareMeters.data();
+    const double* solidAngles = grid.cellSolidAnglesSteradians.data();
+    const double* waterMassData = columns.waterMassKilograms.data();
+    const double* elevationData = columns.elevationMeters.data();
+    const double* surfaceTemperatureData = columns.surfaceTemperatureKelvin.data();
+    const double* surfaceLiquidFractionData = columns.surfaceLiquidFraction.data();
+    const double* lithosphereThicknessData = columns.lithosphereThicknessMeters.data();
+    double* waterDepthOut = scan.waterDepthMeters.data();
+    double* boundaryHeightOut = scan.surfaceBoundaryHeightMeters.data();
+    const double boilingThreshold = scan.boilingThresholdKelvin;
+    const bool hasBoilingThreshold = boilingThreshold > 0.0;
+    const bool hasLiquidFraction = columns.surfaceLiquidFraction.size() == cellCount;
+    const bool hasLithosphere = columns.lithosphereThicknessMeters.size() == cellCount;
+
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::ScalableTag<double> doubleTag;
+            const highway::Rebind<float, highway::ScalableTag<double>> floatTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
+            const auto zero = highway::Zero(doubleTag);
+            const auto one = highway::Set(doubleTag, 1.0);
+            const auto inverseWaterDensity = highway::Set(doubleTag, 1.0 / waterDensity);
+            const auto activeOceanDepthFloor = highway::Set(doubleTag, minimumActiveOceanDepthMeters);
+            const auto boilingThresholdVector = highway::Set(doubleTag, boilingThreshold);
+            const auto criticalWaterTemperature =
+                highway::Set(doubleTag, columnAtmosphere::waterCriticalPointTemperatureKelvin);
+            const auto accessibleLidTemperature =
+                highway::Set(doubleTag, planetColumns::surfaceAccessibleFluidLidTemperatureKelvin);
+            const auto meltPercolationThreshold = highway::Set(doubleTag, planetColumns::crustMeltPercolationThreshold);
+            const auto accessibleLidThickness =
+                highway::Set(doubleTag, planetColumns::surfaceAccessibleFluidLidThicknessMeters);
+            const bool checkMoltenOrSupercritical = columns.parameters.enableAtmosphere;
+
             world::CompensatedSum totalAreaSum{};
             world::CompensatedSum liquidAreaSum{};
             world::CompensatedSum weightedLiquidTemperatureSum{};
@@ -75,14 +112,82 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
             world::CompensatedSum weightedOceanLevelSum{};
             world::CompensatedSum weightedMoistureSum{};
             std::uint32_t positiveMoistureCount = 0U;
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
-                const double area = std::max(grid.cellAreasSquareMeters[index], 0.0);
-                const double waterDepth = (area > 0.0 && columns.waterMassKilograms[index] > 0.0)
-                                              ? (columns.waterMassKilograms[index] / (area * waterDensity))
-                                              : 0.0;
-                const double boundaryHeight = columns.elevationMeters[index] + waterDepth;
-                scan.waterDepthMeters[index] = waterDepth;
-                scan.surfaceBoundaryHeightMeters[index] = boundaryHeight;
+
+            std::size_t index = beginIndex;
+            if (laneCount <= 16U && hasLiquidFraction && hasLithosphere) {
+                planetColumns::HighwayCompensatedAccumulator totalAreaAccumulator(doubleTag);
+                planetColumns::HighwayCompensatedAccumulator liquidAreaAccumulator(doubleTag);
+                planetColumns::HighwayCompensatedAccumulator weightedLiquidTemperatureAccumulator(doubleTag);
+                planetColumns::HighwayCompensatedAccumulator oceanSolidAngleAccumulator(doubleTag);
+                planetColumns::HighwayCompensatedAccumulator weightedOceanLevelAccumulator(doubleTag);
+                planetColumns::HighwayCompensatedAccumulator weightedMoistureAccumulator(doubleTag);
+                for (; index + laneCount <= endIndex; index += laneCount) {
+                    const auto area = highway::Max(zero, highway::LoadU(doubleTag, cellAreas + index));
+                    const auto waterMass = highway::LoadU(doubleTag, waterMassData + index);
+                    const auto hasWater = highway::And(highway::Gt(area, zero), highway::Gt(waterMass, zero));
+                    const auto safeArea = highway::IfThenElse(hasWater, area, one);
+                    const auto waterDepth = highway::IfThenElseZero(
+                        hasWater, highway::Mul(highway::Div(waterMass, safeArea), inverseWaterDensity));
+                    const auto boundaryHeight =
+                        highway::Add(highway::LoadU(doubleTag, elevationData + index), waterDepth);
+                    highway::StoreU(waterDepth, doubleTag, waterDepthOut + index);
+                    highway::StoreU(boundaryHeight, doubleTag, boundaryHeightOut + index);
+                    totalAreaAccumulator.accumulate(area);
+
+                    if (committedMoistureData != nullptr) {
+                        const auto rawMoisture =
+                            highway::PromoteTo(doubleTag, highway::LoadU(floatTag, committedMoistureData + index));
+                        const auto validMoistureMask =
+                            highway::And(highway::IsFinite(rawMoisture), highway::Gt(rawMoisture, zero));
+                        const auto localMoisture = highway::IfThenElseZero(validMoistureMask, rawMoisture);
+                        positiveMoistureCount +=
+                            static_cast<std::uint32_t>(highway::CountTrue(doubleTag, validMoistureMask));
+                        weightedMoistureAccumulator.accumulate(highway::Mul(area, localMoisture));
+                    }
+
+                    const auto temperature = highway::LoadU(doubleTag, surfaceTemperatureData + index);
+                    auto boilingOrMolten = highway::FirstN(doubleTag, 0U);
+                    if (checkMoltenOrSupercritical) {
+                        const auto liquidFraction = highway::LoadU(doubleTag, surfaceLiquidFractionData + index);
+                        const auto lidThickness = highway::LoadU(doubleTag, lithosphereThicknessData + index);
+                        const auto percolatingMelt =
+                            highway::And(highway::Gt(liquidFraction, meltPercolationThreshold),
+                                         highway::Or(highway::Gt(temperature, accessibleLidTemperature),
+                                                     highway::Lt(lidThickness, accessibleLidThickness)));
+                        boilingOrMolten =
+                            highway::Or(percolatingMelt, highway::Ge(temperature, criticalWaterTemperature));
+                    }
+                    if (hasBoilingThreshold) {
+                        boilingOrMolten =
+                            highway::Or(boilingOrMolten, highway::Gt(temperature, boilingThresholdVector));
+                    }
+                    const auto liquidSubBoiling = highway::AndNot(boilingOrMolten, highway::Gt(waterDepth, zero));
+                    liquidAreaAccumulator.accumulate(highway::IfThenElseZero(liquidSubBoiling, area));
+                    weightedLiquidTemperatureAccumulator.accumulate(
+                        highway::IfThenElseZero(liquidSubBoiling, highway::Mul(area, temperature)));
+                    const auto deepOcean =
+                        highway::And(liquidSubBoiling, highway::Gt(waterDepth, activeOceanDepthFloor));
+                    const auto solidAngle = highway::LoadU(doubleTag, solidAngles + index);
+                    oceanSolidAngleAccumulator.accumulate(highway::IfThenElseZero(deepOcean, solidAngle));
+                    weightedOceanLevelAccumulator.accumulate(
+                        highway::IfThenElseZero(deepOcean, highway::Mul(solidAngle, boundaryHeight)));
+                }
+                totalAreaAccumulator.flushInto(totalAreaSum);
+                liquidAreaAccumulator.flushInto(liquidAreaSum);
+                weightedLiquidTemperatureAccumulator.flushInto(weightedLiquidTemperatureSum);
+                oceanSolidAngleAccumulator.flushInto(oceanSolidAngleSum);
+                weightedOceanLevelAccumulator.flushInto(weightedOceanLevelSum);
+                if (committedMoistureData != nullptr) {
+                    weightedMoistureAccumulator.flushInto(weightedMoistureSum);
+                }
+            }
+            for (; index < endIndex; ++index) {
+                const double area = std::max(cellAreas[index], 0.0);
+                const double waterDepth =
+                    (area > 0.0 && waterMassData[index] > 0.0) ? (waterMassData[index] / (area * waterDensity)) : 0.0;
+                const double boundaryHeight = elevationData[index] + waterDepth;
+                waterDepthOut[index] = waterDepth;
+                boundaryHeightOut[index] = boundaryHeight;
                 world::accumulate(totalAreaSum, area);
                 if (committedMoistureData != nullptr) {
                     const float rawMoisture = committedMoistureData[index];
@@ -94,15 +199,14 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
                     world::accumulate(weightedMoistureSum, area * localMoisture);
                 }
 
-                const double temperature = columns.surfaceTemperatureKelvin[index];
-                const bool subBoiling =
-                    !columnHydrosphere::detail::isColumnMoltenOrSupercritical(columns, index) &&
-                    !(scan.boilingThresholdKelvin > 0.0 && temperature > scan.boilingThresholdKelvin);
+                const double temperature = surfaceTemperatureData[index];
+                const bool subBoiling = !columnHydrosphere::detail::isColumnMoltenOrSupercritical(columns, index) &&
+                                        !(boilingThreshold > 0.0 && temperature > boilingThreshold);
                 if (waterDepth > 0.0 && subBoiling) {
                     world::accumulate(liquidAreaSum, area);
                     world::accumulate(weightedLiquidTemperatureSum, area * temperature);
                     if (waterDepth > minimumActiveOceanDepthMeters) {
-                        const double solidAngle = grid.cellSolidAnglesSteradians[index];
+                        const double solidAngle = solidAngles[index];
                         world::accumulate(oceanSolidAngleSum, solidAngle);
                         world::accumulate(weightedOceanLevelSum, solidAngle * boundaryHeight);
                     }
@@ -184,7 +288,8 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
 [[nodiscard]] inline double evaluateTerrestrialSnowCoverForLandColumn(
     double surfaceTemperatureKelvin, double sineLatitude, double waterDepthMeters, bool molten,
     bool allowTerrestrialSnow, double referenceOceanPrecipitationRate, double pressureActivation,
-    double referenceSaturationPressure, double committedMoistureRatio = 0.0) noexcept {
+    double referenceSaturationPressure, double committedMoistureRatio = 0.0,
+    double precomputedLatitudeMoistureWeight = 0.0) noexcept {
     if (!allowTerrestrialSnow || waterDepthMeters > 0.0 || molten ||
         surfaceTemperatureKelvin >= columnHydrosphere::cryosphereSnowfallTransitionUpperKelvin ||
         !(referenceOceanPrecipitationRate > 0.0)) {
@@ -194,6 +299,8 @@ inline void scanLateralClimateSurfaceStateInto(const planetColumns::PlanetColumn
     if (std::isfinite(committedMoistureRatio) && committedMoistureRatio > 0.0) {
         moistureAvailabilityWeight = std::clamp(committedMoistureRatio, terrestrialSnowMoistureModulationMinimumFactor,
                                                 terrestrialSnowMoistureModulationMaximumFactor);
+    } else if (precomputedLatitudeMoistureWeight > 0.0) {
+        moistureAvailabilityWeight = precomputedLatitudeMoistureWeight;
     } else {
         const double absoluteLatitudeDegrees =
             std::asin(std::clamp(std::abs(sineLatitude), 0.0, 1.0)) * (180.0 / std::numbers::pi);

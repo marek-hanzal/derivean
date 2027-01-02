@@ -30,8 +30,7 @@ inline void buildMaskedAdvectionDiffusionSystem(const world::voronoiSphere::Voro
                                                 std::vector<std::uint8_t>& activeMaskOut) {
     const std::uint32_t cellCount = grid.totalCellCount;
     const double lengthSquared = smoothingLengthMeters * smoothingLengthMeters;
-    systemOut.rows.assign(cellCount, {});
-    systemOut.rightHandSide.assign(cellCount, 0.0);
+    systemOut.assignIdentity(cellCount);
     baseTransportDiagonalOut.assign(cellCount, 0.0);
     exactSolutionOut.assign(cellCount, 0.0);
     activeMaskOut.assign(cellCount, 0U);
@@ -48,10 +47,8 @@ inline void buildMaskedAdvectionDiffusionSystem(const world::voronoiSphere::Voro
     }
 
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        auto& row = systemOut.rows[cellIndex];
         if (activeMaskOut[cellIndex] == 0U) {
-            row.neighborCount = 0U;
-            row.diagonalWeight = 1.0;
+            systemOut.clearInactiveRow(cellIndex);
             continue;
         }
         const double localMass = localMassScale * grid.cellAreasSquareMeters[cellIndex] *
@@ -71,15 +68,19 @@ inline void buildMaskedAdvectionDiffusionSystem(const world::voronoiSphere::Voro
                 static_cast<double>(incidentSign) * advectionScale * dualEdge.deltaSineLatitudeStartMinusEnd;
             transportDiagonal += diffusion + std::max(advection, 0.0);
             if (activeMaskOut[neighborIndex] != 0U) {
+                auto& row = systemOut.offDiagonalRows[cellIndex];
                 row.neighborCellIndices[activeSlot] = neighborIndex;
                 row.offDiagonalWeights[activeSlot] = -diffusion + std::min(advection, 0.0);
                 ++activeSlot;
             }
         }
-        row.neighborCount = activeSlot;
-        row.diagonalWeight = localMass + transportDiagonal;
+        systemOut.neighborCounts[cellIndex] = activeSlot;
+        systemOut.padUnusedNeighborSlots(cellIndex, activeSlot);
+        const double diagonalWeight = localMass + transportDiagonal;
+        systemOut.diagonalWeights[cellIndex] = diagonalWeight;
         baseTransportDiagonalOut[cellIndex] = transportDiagonal;
-        double rightHandSide = row.diagonalWeight * exactSolutionOut[cellIndex];
+        double rightHandSide = diagonalWeight * exactSolutionOut[cellIndex];
+        const auto& row = systemOut.offDiagonalRows[cellIndex];
         for (std::uint8_t slot = 0U; slot < activeSlot; ++slot) {
             rightHandSide += row.offDiagonalWeights[slot] * exactSolutionOut[row.neighborCellIndices[slot]];
         }
@@ -188,8 +189,7 @@ inline void verifyColumnClimateMultigrid(int& failures) {
 
     // 3. Degenerate all-inactive and zero-mass pure-Neumann fallback safety (finite output, no NaN/crash).
     SparseVoronoiLinearSystem allInactiveSystem{};
-    allInactiveSystem.rows.assign(gridLevelFour.totalCellCount, {.diagonalWeight = 1.0, .neighborCount = 0U});
-    allInactiveSystem.rightHandSide.assign(gridLevelFour.totalCellCount, 0.0);
+    allInactiveSystem.assignIdentity(gridLevelFour.totalCellCount);
     SparseVoronoiMultigridHierarchy inactiveHierarchy{};
     const bool builtInactive = buildSparseVoronoiMultigridHierarchy(allInactiveSystem, 4U, inactiveHierarchy, 1.0);
     std::vector<double> inactiveSolution(gridLevelFour.totalCellCount, 3.0);
@@ -202,15 +202,15 @@ inline void verifyColumnClimateMultigrid(int& failures) {
 
     // Exact zero-pivot coarsest level triggers the damped Gauss-Seidel fallback cleanly with finite output.
     SparseVoronoiLinearSystem singularSystem{};
-    singularSystem.rows.resize(gridLevelFour.totalCellCount);
+    singularSystem.assignIdentity(gridLevelFour.totalCellCount);
     singularSystem.rightHandSide.assign(gridLevelFour.totalCellCount, 1.0);
     std::vector<double> singularInverseDiagonal(gridLevelFour.totalCellCount, 0.0);
     for (std::uint32_t cellIndex = 0U; cellIndex < gridLevelFour.totalCellCount; ++cellIndex) {
-        auto& row = singularSystem.rows[cellIndex];
-        row.neighborCount = 1U;
-        row.neighborCellIndices[0] = (cellIndex + 1U) % gridLevelFour.totalCellCount;
-        row.offDiagonalWeights[0] = 0.0;
-        row.diagonalWeight = 0.0;
+        singularSystem.neighborCounts[cellIndex] = 1U;
+        singularSystem.offDiagonalRows[cellIndex].neighborCellIndices[0U] =
+            (cellIndex + 1U) % gridLevelFour.totalCellCount;
+        singularSystem.offDiagonalRows[cellIndex].offDiagonalWeights[0U] = 0.0;
+        singularSystem.diagonalWeights[cellIndex] = 0.0;
     }
     SparseVoronoiMultigridHierarchy singularHierarchy{};
     const bool builtSingular = buildSparseVoronoiMultigridHierarchy(singularSystem, 4U, singularHierarchy, 1.0);
@@ -226,8 +226,7 @@ inline void verifyColumnClimateMultigrid(int& failures) {
     //    rejects the rank-deficient roundoff pivot at L1 cleanly, falling back to finite damped Gauss-Seidel/Jacobi,
     //    and a mismatched L4 hierarchy passed to an L5 system falls back cleanly to Jacobi without crashing.
     SparseVoronoiLinearSystem neumannSystem{};
-    neumannSystem.rows.resize(gridLevelFour.totalCellCount);
-    neumannSystem.rightHandSide.assign(gridLevelFour.totalCellCount, 0.0);
+    neumannSystem.assignIdentity(gridLevelFour.totalCellCount);
     std::vector<double> neumannExact(gridLevelFour.totalCellCount, 0.0);
     double neumannMean = 0.0;
     for (std::uint32_t cellIndex = 0U; cellIndex < gridLevelFour.totalCellCount; ++cellIndex) {
@@ -242,9 +241,9 @@ inline void verifyColumnClimateMultigrid(int& failures) {
     }
     const double neumannLengthSquared = smoothingLengthMeters * smoothingLengthMeters;
     for (std::uint32_t cellIndex = 0U; cellIndex < gridLevelFour.totalCellCount; ++cellIndex) {
-        auto& row = neumannSystem.rows[cellIndex];
         const std::uint8_t neighborCount = gridLevelFour.cellPolygonVertexCounts[cellIndex];
         double diagonal = 0.0;
+        auto& row = neumannSystem.offDiagonalRows[cellIndex];
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             const std::uint32_t edgeIndex = gridLevelFour.cellIncidentEdgeIndices[cellIndex][slot];
             const auto& edge = gridLevelFour.edges[edgeIndex];
@@ -256,8 +255,9 @@ inline void verifyColumnClimateMultigrid(int& failures) {
             row.neighborCellIndices[slot] = neighborIndex;
             row.offDiagonalWeights[slot] = -diffusion;
         }
-        row.neighborCount = neighborCount;
-        row.diagonalWeight = diagonal;
+        neumannSystem.neighborCounts[cellIndex] = neighborCount;
+        neumannSystem.padUnusedNeighborSlots(cellIndex, neighborCount);
+        neumannSystem.diagonalWeights[cellIndex] = diagonal;
         double rightHandSide = diagonal * neumannExact[cellIndex];
         for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
             rightHandSide += row.offDiagonalWeights[slot] * neumannExact[row.neighborCellIndices[slot]];

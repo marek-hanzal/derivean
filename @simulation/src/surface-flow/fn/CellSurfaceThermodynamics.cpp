@@ -86,7 +86,7 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
 
     const auto residual = [&](double temperature) noexcept {
         const double internalEnergy =
-            thermalMassKilograms * computeCellSpecificInternalEnergyJoulesPerKilogram(cell, temperature);
+            thermalMassKilograms * computeCellSpecificInternalEnergyJoulesPerKilogramInline(cell, temperature);
         return internalEnergy + radiationCoefficient * fourthPower(temperature) + conductanceCoefficient * temperature -
                constantSourceEnergy;
     };
@@ -102,7 +102,7 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
                                         cell.liquidusTemperatureKelvin, 2000.0});
     if (radiationCoefficient > 0.0 && constantSourceEnergy > 0.0) {
         // Since mass * u(T) + G * T >= 0, any root strictly satisfies rad * T^4 <= constantSourceEnergy.
-        const double radiativeBound = std::pow(constantSourceEnergy / radiationCoefficient, 0.25) * 1.05 + 1.0;
+        const double radiativeBound = std::sqrt(std::sqrt(constantSourceEnergy / radiationCoefficient)) * 1.05 + 1.0;
         if (std::isfinite(radiativeBound) && radiativeBound > lowerTemperature) {
             upperTemperature = std::min(upperTemperature, radiativeBound);
         }

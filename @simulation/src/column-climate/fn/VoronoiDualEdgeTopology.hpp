@@ -42,6 +42,9 @@ struct VoronoiCellLocalOperatorWeights {
     std::array<double, 6U> fluxTransportWeightEast{};
     std::array<double, 6U> fluxTransportWeightNorth{};
     double absoluteLatitudeDegrees = 0.0;
+    double hadleyAscentTimesPolarTaper = 1.0;
+    double hadleySubtropicalSubsidenceWeight = 0.0;
+    double snowfallLatitudeMoistureWeight = 1.0;
 };
 
 struct VoronoiDualEdgeTopology {
@@ -138,19 +141,18 @@ inline void assembleScreenedHelmholtzVoronoiSystem(const world::voronoiSphere::V
                                                    double smoothingLengthMeters, std::span<const double> sourceField,
                                                    SparseVoronoiLinearSystem& systemOut) {
     const std::uint32_t cellCount = grid.totalCellCount;
-    systemOut.rows.resize(cellCount);
-    systemOut.rightHandSide.resize(cellCount);
+    systemOut.resize(cellCount);
     const double lengthSquared = std::max(smoothingLengthMeters, 0.0) * std::max(smoothingLengthMeters, 0.0);
 
     for (std::uint32_t cellIndex = 0U; cellIndex < cellCount; ++cellIndex) {
-        auto& row = systemOut.rows[cellIndex];
         const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
         const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
-        row.neighborCount = neighborCount;
+        systemOut.neighborCounts[cellIndex] = neighborCount;
+        auto& row = systemOut.offDiagonalRows[cellIndex];
         double diagonalSum = cellArea;
-        for (std::uint8_t slot = 0U; slot < 6U; ++slot) {
+        for (std::uint8_t slot = 0U; slot < sparseVoronoiMaximumNeighbors; ++slot) {
             if (slot >= neighborCount) {
-                row.neighborCellIndices[slot] = cellIndex;
+                row.neighborCellIndices[slot] = 0U;
                 row.offDiagonalWeights[slot] = 0.0;
                 continue;
             }
@@ -163,7 +165,7 @@ inline void assembleScreenedHelmholtzVoronoiSystem(const world::voronoiSphere::V
             row.offDiagonalWeights[slot] = -conductance;
             diagonalSum += conductance;
         }
-        row.diagonalWeight = diagonalSum;
+        systemOut.diagonalWeights[cellIndex] = diagonalSum;
         systemOut.rightHandSide[cellIndex] = cellArea * sourceField[cellIndex];
     }
 }

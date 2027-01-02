@@ -1,20 +1,24 @@
 #pragma once
 
+#include "scratch-memory/schema/CacheLineAlignedAllocator.hpp"
 #include "scratch-memory/service/ThreadLocalScratchRegistry.hpp"
 
 #include <cstddef>
+#include <memory>
 #include <utility>
 #include <vector>
 
 namespace derivean::simulation::scratchMemory {
 
-// Per-thread reusable free-list of std::vector<ElementType> allocations shared across sequential Deep-Time
-// subsystems so peak scratch memory equals max(subsystem) instead of sum(subsystems) with zero allocator churn.
-template <typename ElementType> class ThreadLocalTypedVectorPool final {
+// Per-thread reusable free-list of std::vector allocations shared across sequential Deep-Time subsystems so peak
+// scratch memory equals max(subsystem) instead of sum(subsystems) with zero allocator churn.
+template <typename ElementType, typename AllocatorType = std::allocator<ElementType>>
+class ThreadLocalTypedVectorPool final {
   public:
+    using VectorType = std::vector<ElementType, AllocatorType>;
     static constexpr std::size_t maximumRetainedBufferCount = 64U;
 
-    [[nodiscard]] std::vector<ElementType> acquire(std::size_t minimumCapacity = 0U) noexcept {
+    [[nodiscard]] VectorType acquire(std::size_t minimumCapacity = 0U) noexcept {
         if (availableBuffers_.empty()) {
             return {};
         }
@@ -38,7 +42,7 @@ template <typename ElementType> class ThreadLocalTypedVectorPool final {
             }
             chosenIndex = (bestFittingIndex < availableBuffers_.size()) ? bestFittingIndex : largestIndex;
         }
-        std::vector<ElementType> acquired = std::move(availableBuffers_[chosenIndex]);
+        VectorType acquired = std::move(availableBuffers_[chosenIndex]);
         if (chosenIndex + 1U < availableBuffers_.size()) {
             availableBuffers_[chosenIndex] = std::move(availableBuffers_.back());
         }
@@ -47,7 +51,7 @@ template <typename ElementType> class ThreadLocalTypedVectorPool final {
         return acquired;
     }
 
-    void release(std::vector<ElementType>&& returnedBuffer) noexcept {
+    void release(VectorType&& returnedBuffer) noexcept {
         if (returnedBuffer.capacity() == 0U) {
             return;
         }
@@ -67,46 +71,51 @@ template <typename ElementType> class ThreadLocalTypedVectorPool final {
     }
 
   private:
-    std::vector<std::vector<ElementType>> availableBuffers_{};
+    std::vector<VectorType> availableBuffers_{};
 };
 
-template <typename ElementType>
-[[nodiscard]] inline ThreadLocalTypedVectorPool<ElementType>& acquireCurrentThreadVectorPool() noexcept {
-    thread_local ManagedThreadLocalScratch<ThreadLocalTypedVectorPool<ElementType>> managedPool{};
+template <typename ElementType, typename AllocatorType = std::allocator<ElementType>>
+[[nodiscard]] inline ThreadLocalTypedVectorPool<ElementType, AllocatorType>& acquireCurrentThreadVectorPool() noexcept {
+    thread_local ManagedThreadLocalScratch<ThreadLocalTypedVectorPool<ElementType, AllocatorType>> managedPool{};
     return managedPool.get();
 }
 
-template <typename ElementType>
-inline void borrowPooledVector(std::vector<ElementType>& targetVector, std::size_t minimumCapacity = 0U) noexcept {
+template <typename ElementType, typename AllocatorType>
+inline void borrowPooledVector(std::vector<ElementType, AllocatorType>& targetVector,
+                               std::size_t minimumCapacity = 0U) noexcept {
     if (targetVector.capacity() < minimumCapacity) {
-        std::vector<ElementType> pooled = acquireCurrentThreadVectorPool<ElementType>().acquire(minimumCapacity);
+        std::vector<ElementType, AllocatorType> pooled =
+            acquireCurrentThreadVectorPool<ElementType, AllocatorType>().acquire(minimumCapacity);
         if (pooled.capacity() > targetVector.capacity()) {
             if (targetVector.capacity() > 0U) {
-                acquireCurrentThreadVectorPool<ElementType>().release(std::move(targetVector));
+                acquireCurrentThreadVectorPool<ElementType, AllocatorType>().release(std::move(targetVector));
             }
             targetVector = std::move(pooled);
         } else if (pooled.capacity() > 0U) {
-            acquireCurrentThreadVectorPool<ElementType>().release(std::move(pooled));
+            acquireCurrentThreadVectorPool<ElementType, AllocatorType>().release(std::move(pooled));
         }
     }
     targetVector.clear();
 }
 
-template <typename ElementType> inline void returnPooledVector(std::vector<ElementType>& sourceVector) noexcept {
+template <typename ElementType, typename AllocatorType>
+inline void returnPooledVector(std::vector<ElementType, AllocatorType>& sourceVector) noexcept {
     if (sourceVector.capacity() > 0U) {
-        std::vector<ElementType> detachedBuffer{};
+        std::vector<ElementType, AllocatorType> detachedBuffer{};
         detachedBuffer.swap(sourceVector);
-        acquireCurrentThreadVectorPool<ElementType>().release(std::move(detachedBuffer));
+        acquireCurrentThreadVectorPool<ElementType, AllocatorType>().release(std::move(detachedBuffer));
     } else {
         sourceVector.clear();
     }
 }
 
-// RAII handle borrowing a warm std::vector<ElementType> from the current thread's pool and returning it on scope exit.
-template <typename ElementType> class ScopedPooledVector final {
+// RAII handle borrowing a warm std::vector from the current thread's pool and returning it on scope exit.
+template <typename ElementType, typename AllocatorType = std::allocator<ElementType>> class ScopedPooledVector final {
   public:
+    using VectorType = std::vector<ElementType, AllocatorType>;
+
     explicit ScopedPooledVector(std::size_t minimumCapacity = 0U) noexcept
-        : values_(acquireCurrentThreadVectorPool<ElementType>().acquire(minimumCapacity)) {
+        : values_(acquireCurrentThreadVectorPool<ElementType, AllocatorType>().acquire(minimumCapacity)) {
     }
 
     ~ScopedPooledVector() noexcept {
@@ -118,17 +127,20 @@ template <typename ElementType> class ScopedPooledVector final {
     ScopedPooledVector(ScopedPooledVector&&) = delete;
     ScopedPooledVector& operator=(ScopedPooledVector&&) = delete;
 
-    [[nodiscard]] std::vector<ElementType>& get() noexcept {
+    [[nodiscard]] VectorType& get() noexcept {
         return values_;
     }
 
-    [[nodiscard]] const std::vector<ElementType>& get() const noexcept {
+    [[nodiscard]] const VectorType& get() const noexcept {
         return values_;
     }
 
   private:
-    std::vector<ElementType> values_;
+    VectorType values_;
 };
+
+template <typename ElementType>
+using ScopedPooledAlignedVector = ScopedPooledVector<ElementType, CacheLineAlignedAllocator<ElementType>>;
 
 // RAII guard that borrows a workspace's transient vectors from ThreadLocalTypedVectorPool on entry and returns them
 // on scope exit (including early returns or exceptions) so sequential subsystems share one physical RAM pool.

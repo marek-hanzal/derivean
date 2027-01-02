@@ -1,3 +1,5 @@
+// Cohesive Voronoi dual-edge climate topology cache builder (266 lines): precomputes per-grid dual lengths, tangent
+// bases, and static latitude Hadley/Ferrel/snowfall weights once per VoronoiSphereGrid.
 #include "column-climate/fn/VoronoiDualEdgeTopology.hpp"
 
 #include "column-climate/constant/ColumnClimateConstants.hpp"
@@ -112,8 +114,22 @@ void populateCellOperatorWeights(const world::voronoiSphere::VoronoiSphereGrid& 
         const core::Vector3Double& centerDirection = grid.cellDirections[cellIndex];
         const core::Vector3Double& eastTangent = grid.cellEastTangents[cellIndex];
         const core::Vector3Double& northTangent = grid.cellNorthTangents[cellIndex];
-        cellWeights.absoluteLatitudeDegrees =
+        const double absoluteLatitudeDegrees =
             std::asin(std::clamp(std::abs(centerDirection.coordinateY), 0.0, 1.0)) * (180.0 / std::numbers::pi);
+        cellWeights.absoluteLatitudeDegrees = absoluteLatitudeDegrees;
+        const double intertropicalOffset = absoluteLatitudeDegrees / 12.0;
+        const double stormTrackOffset = (absoluteLatitudeDegrees - 50.0) / 12.0;
+        const double subtropicalOffset = (absoluteLatitudeDegrees - 27.0) / 7.5;
+        const double hadleyAscent = 0.68 + 0.32 * std::exp(-0.5 * intertropicalOffset * intertropicalOffset) +
+                                    0.28 * std::exp(-0.5 * stormTrackOffset * stormTrackOffset);
+        const double polarTaper = 0.42 + 0.58 * (1.0 - math::evaluateSmoothStep(66.0, 86.0, absoluteLatitudeDegrees));
+        cellWeights.hadleyAscentTimesPolarTaper = hadleyAscent * polarTaper;
+        cellWeights.hadleySubtropicalSubsidenceWeight = 0.34 * std::exp(-0.5 * subtropicalOffset * subtropicalOffset);
+        const double snowStormBeltOffset = (absoluteLatitudeDegrees - 52.0) / 28.0;
+        const double snowTropicalBeltOffset = absoluteLatitudeDegrees / 18.0;
+        cellWeights.snowfallLatitudeMoistureWeight =
+            0.35 + 0.55 * std::exp(-0.5 * snowStormBeltOffset * snowStormBeltOffset) +
+            0.40 * std::exp(-0.5 * snowTropicalBeltOffset * snowTropicalBeltOffset);
 
         double sumEastEast = 0.0;
         double sumEastNorth = 0.0;

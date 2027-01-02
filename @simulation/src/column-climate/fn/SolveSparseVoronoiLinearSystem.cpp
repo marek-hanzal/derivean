@@ -1,4 +1,4 @@
-// Cohesive right-preconditioned BiCGSTAB sparse Voronoi PDE solver (325 lines): Highway 1.4.0 SIMD vector updates,
+// Cohesive right-preconditioned BiCGSTAB sparse Voronoi PDE solver (336 lines): Highway 1.4.0 SIMD vector updates,
 // deterministic chunked CompensatedSum dots, multigrid preconditioning, and Jacobi breakdown recovery.
 #include "column-climate/fn/SolveSparseVoronoiLinearSystem.hpp"
 
@@ -26,7 +26,7 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
                                                         double relativeTolerance, std::uint32_t maximumIterations,
                                                         SparseVoronoiMultigridHierarchy* multigridHierarchy) {
     SparseVoronoiSolveResult result{};
-    const std::size_t cellCount = linearSystem.rows.size();
+    const std::size_t cellCount = linearSystem.cellCount;
     if (cellCount == 0U || linearSystem.rightHandSide.size() != cellCount) {
         solution.clear();
         result.converged = true;
@@ -180,7 +180,18 @@ SparseVoronoiSolveResult solveSparseVoronoiLinearSystem(const SparseVoronoiLinea
             planetColumns::dispatchDeterministicChunks(
                 cellCount, chunkSize, activeWorkQueue,
                 [&](std::size_t, std::size_t beginIndex, std::size_t endIndex) noexcept {
-                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                    namespace highway = hwy::HWY_NAMESPACE;
+                    const highway::ScalableTag<double> doubleTag;
+                    const std::size_t laneCount = highway::Lanes(doubleTag);
+                    const auto alphaVector = highway::Set(doubleTag, stepAlpha);
+                    std::size_t cellIndex = beginIndex;
+                    for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
+                        highway::StoreU(highway::MulAdd(alphaVector,
+                                                        highway::LoadU(doubleTag, preconditionedDirection + cellIndex),
+                                                        highway::LoadU(doubleTag, solutionData + cellIndex)),
+                                        doubleTag, solutionData + cellIndex);
+                    }
+                    for (; cellIndex < endIndex; ++cellIndex) {
                         solutionData[cellIndex] += stepAlpha * preconditionedDirection[cellIndex];
                     }
                 });

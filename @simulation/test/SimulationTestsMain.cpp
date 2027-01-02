@@ -1,4 +1,4 @@
-// Cohesive CPU test registry and group selector (268 lines): keeps every check assigned to its group exactly once.
+// Cohesive CPU test registry and group selector (274 lines): keeps every check assigned to its group exactly once.
 #include "SimulationTestSupport.hpp"
 
 #include <algorithm>
@@ -50,6 +50,8 @@ int runDecompressionLidCutoffAndShearHealingCoreTests();
 int runEclipseAstronomyTests();
 int runGeographicCoordinatesTests();
 int runHistoryCoreTests();
+int runLoopFusionStructureOfArraysHighwayBenchmarkTests();
+int runLoopFusionStructureOfArraysHighwayCoreTests();
 int runLunarAstronomyTests();
 int runMaterialPropertiesTests();
 int runOceanWaveGpuFieldCoreTests();
@@ -134,6 +136,10 @@ constexpr SimulationTestSuite simulationTestSuites[]{
     {.name = "eclipseAstronomy", .integration = runEclipseAstronomyTests},
     {.name = "geographicCoordinates", .core = runGeographicCoordinatesTests},
     {.name = "historyCore", .core = runHistoryCoreTests},
+    {.name = "loopFusionStructureOfArraysHighway", .core = runLoopFusionStructureOfArraysHighwayCoreTests},
+    {.name = "loopFusionStructureOfArraysHighwayBenchmark",
+     .integration = runLoopFusionStructureOfArraysHighwayBenchmarkTests,
+     .explicitOnly = true},
     {.name = "lunarAstronomy", .integration = runLunarAstronomyTests},
     {.name = "materialProperties", .core = runMaterialPropertiesTests},
     {.name = "oceanWaveGpuField", .core = runOceanWaveGpuFieldCoreTests},

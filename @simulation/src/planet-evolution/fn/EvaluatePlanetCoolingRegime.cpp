@@ -1,4 +1,4 @@
-// Cohesive planetary cooling-regime classifier (342 lines): fuses five full-planet magma-ocean, fluid-lid, thin-lid,
+// Cohesive planetary cooling-regime classifier (463 lines): fuses five full-planet magma-ocean, fluid-lid, thin-lid,
 // cooling-timescale, and atmosphere-activity scans into one parallel deterministic chunked reduction (1T == NT).
 #include "planet-evolution/fn/EvaluatePlanetCoolingRegime.hpp"
 
@@ -9,6 +9,9 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
 #include <cmath>
@@ -92,9 +95,25 @@ PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(const planetColumn
     planetColumns::DeterministicChunkBuffer<CoolingRegimeChunkReduction> chunkBuffer(chunkCount);
     CoolingRegimeChunkReduction* chunkResults = chunkBuffer.data();
 
+    const double* solidAngleData = grid.cellSolidAnglesSteradians.data();
+    const double* cellAreaData = grid.cellAreasSquareMeters.data();
+    const double* surfaceTemperatureData = columns.surfaceTemperatureKelvin.data();
+    const double* mantleTemperatureData = columns.mantleTemperatureKelvin.data();
+    const double* surfaceLiquidData = columns.surfaceLiquidFraction.data();
+    const double* lithosphereData = columns.lithosphereThicknessMeters.data();
+    const double* basaltMassData = columns.basaltMassKilograms.data();
+    const double* felsicMassData = columns.felsicMassKilograms.data();
+    const double* surfaceIronMassData = columns.surfaceIronMassKilograms.data();
+    const double* mantleMassData = columns.mantleMassKilograms.data();
+    const double* waterMassData = columns.waterMassKilograms.data();
+    const double* crustTemperatureData = columns.crustTemperatureKelvin.data();
+
     planetColumns::dispatchDeterministicChunks(
         cellCount, chunkSize, workQueue,
         [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            namespace highway = hwy::HWY_NAMESPACE;
+            const highway::ScalableTag<double> doubleTag;
+            const std::size_t laneCount = highway::Lanes(doubleTag);
             world::CompensatedSum weightedTemperatureSum{};
             world::CompensatedSum weightedMantleTemperatureSum{};
             world::CompensatedSum weightedSolidAngleSum{};
@@ -106,24 +125,126 @@ PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(const planetColumn
             std::uint8_t allDeepMolten = 1U;
             std::uint8_t anyHotSilicateSurface = 0U;
             std::uint8_t anySurfaceWaterOrHotCrust = 0U;
+            std::size_t index = beginIndex;
 
-            for (std::size_t index = beginIndex; index < endIndex; ++index) {
+            if (laneCount <= 16U) {
+                const auto zeroVector = highway::Zero(doubleTag);
+                const auto oneVector = highway::Set(doubleTag, 1.0);
+                const auto hotRockRainVector = highway::Set(doubleTag, hotSilicateRockRainTemperatureThresholdKelvin);
+                const auto fluidLidTemperatureVector =
+                    highway::Set(doubleTag, planetColumns::surfaceAccessibleFluidLidTemperatureKelvin);
+                const auto fluidLidThicknessVector =
+                    highway::Set(doubleTag, planetColumns::surfaceAccessibleFluidLidThicknessMeters);
+                const auto basaltSolidusVector = highway::Set(doubleTag, planetColumns::basaltSolidusTemperatureKelvin);
+                const auto thinLidVector = highway::Set(doubleTag, 2000.0);
+                const auto percolationThresholdVector =
+                    highway::Set(doubleTag, planetColumns::crustMeltPercolationThreshold);
+                const auto zeroCompetenceSafetyVector = highway::Set(doubleTag, zeroCompetenceSafetyMeltThreshold);
+                const auto zeroCompetenceHighVector = highway::Set(doubleTag, zeroCompetenceHighMeltThreshold);
+
+                planetColumns::HighwayCompensatedAccumulator weightedTemperatureAccumulator(doubleTag);
+                planetColumns::HighwayCompensatedAccumulator weightedMantleTemperatureAccumulator(doubleTag);
+                planetColumns::HighwayCompensatedAccumulator weightedSolidAngleAccumulator(doubleTag);
+                auto minimumCrustVector = highway::Set(doubleTag, 1.0e30);
+                auto minimumMantleVector = highway::Set(doubleTag, 1.0e30);
+
+                for (; index + laneCount <= endIndex; index += laneCount) {
+                    const auto solidAngleVector = highway::LoadU(doubleTag, solidAngleData + index);
+                    const auto surfaceTemperatureVector = highway::LoadU(doubleTag, surfaceTemperatureData + index);
+                    const auto mantleTemperatureVector = highway::LoadU(doubleTag, mantleTemperatureData + index);
+                    const auto surfaceLiquidVector = highway::LoadU(doubleTag, surfaceLiquidData + index);
+                    const auto lithosphereVector = highway::LoadU(doubleTag, lithosphereData + index);
+                    weightedTemperatureAccumulator.accumulate(highway::Mul(solidAngleVector, surfaceTemperatureVector));
+                    weightedMantleTemperatureAccumulator.accumulate(
+                        highway::Mul(solidAngleVector, mantleTemperatureVector));
+                    weightedSolidAngleAccumulator.accumulate(solidAngleVector);
+
+                    const auto inverseAreaVector = highway::Div(
+                        oneVector, highway::Max(highway::LoadU(doubleTag, cellAreaData + index), oneVector));
+                    const auto crustMassVector =
+                        highway::Add(highway::Add(highway::LoadU(doubleTag, basaltMassData + index),
+                                                  highway::LoadU(doubleTag, felsicMassData + index)),
+                                     highway::LoadU(doubleTag, surfaceIronMassData + index));
+                    minimumCrustVector =
+                        highway::Min(minimumCrustVector, highway::Mul(crustMassVector, inverseAreaVector));
+                    minimumMantleVector = highway::Min(
+                        minimumMantleVector,
+                        highway::Mul(highway::LoadU(doubleTag, mantleMassData + index), inverseAreaVector));
+
+                    const auto accessibleMask =
+                        highway::Or(highway::Gt(surfaceTemperatureVector, fluidLidTemperatureVector),
+                                    highway::Lt(lithosphereVector, fluidLidThicknessVector));
+                    const auto finiteAccessibleMask =
+                        highway::And(accessibleMask, highway::And(highway::IsFinite(surfaceTemperatureVector),
+                                                                  highway::And(highway::IsFinite(surfaceLiquidVector),
+                                                                               highway::IsFinite(lithosphereVector))));
+                    const auto accessibleMeltVector = highway::IfThenElseZero(
+                        finiteAccessibleMask, highway::Clamp(surfaceLiquidVector, zeroVector, oneVector));
+                    if (!highway::AllFalse(doubleTag, highway::Lt(accessibleMeltVector, zeroCompetenceSafetyVector))) {
+                        allZeroCompetence = 0U;
+                        allDeepMolten = 0U;
+                    } else if (!highway::AllFalse(doubleTag,
+                                                  highway::Lt(accessibleMeltVector, zeroCompetenceHighVector))) {
+                        allDeepMolten = 0U;
+                    }
+                    if (!highway::AllFalse(doubleTag, highway::Gt(surfaceTemperatureVector, hotRockRainVector))) {
+                        anyHotSilicateSurface = 1U;
+                    }
+                    const auto percolatingMeltMask =
+                        highway::And(accessibleMask, highway::Gt(surfaceLiquidVector, percolationThresholdVector));
+                    const auto thinLidMask =
+                        highway::Or(highway::Lt(lithosphereVector, thinLidVector), percolatingMeltMask);
+                    thinLidCount += static_cast<std::uint32_t>(highway::CountTrue(doubleTag, thinLidMask));
+
+                    const auto candidateFluidLidMask =
+                        highway::Or(highway::Gt(surfaceTemperatureVector, basaltSolidusVector),
+                                    highway::And(accessibleMask, highway::Gt(surfaceLiquidVector, zeroVector)));
+                    if (!highway::AllFalse(doubleTag, candidateFluidLidMask)) {
+                        for (std::size_t lane = 0U; lane < laneCount; ++lane) {
+                            const std::uint32_t columnIndex = static_cast<std::uint32_t>(index + lane);
+                            if (planetColumns::hasSurfaceAccessibleFluidLidMelt(surfaceTemperatureData[columnIndex],
+                                                                                surfaceLiquidData[columnIndex],
+                                                                                lithosphereData[columnIndex]) &&
+                                columnImpacts::computeColumnSolidCrustCompetence(columns, columnIndex) < 0.99) {
+                                ++fluidLidCount;
+                            }
+                        }
+                    }
+                    if (needAtmosphereColumnScan && anySurfaceWaterOrHotCrust == 0U) {
+                        const auto activeAtmosphereMask =
+                            highway::Or(highway::Gt(highway::LoadU(doubleTag, waterMassData + index), zeroVector),
+                                        highway::Or(highway::Gt(surfaceTemperatureVector, hotRockRainVector),
+                                                    highway::Gt(highway::LoadU(doubleTag, crustTemperatureData + index),
+                                                                hotRockRainVector)));
+                        if (!highway::AllFalse(doubleTag, activeAtmosphereMask)) {
+                            anySurfaceWaterOrHotCrust = 1U;
+                        }
+                    }
+                }
+                weightedTemperatureAccumulator.flushInto(weightedTemperatureSum);
+                weightedMantleTemperatureAccumulator.flushInto(weightedMantleTemperatureSum);
+                weightedSolidAngleAccumulator.flushInto(weightedSolidAngleSum);
+                minimumCrustMassPerArea =
+                    std::min(minimumCrustMassPerArea, highway::ReduceMin(doubleTag, minimumCrustVector));
+                minimumMantleMassPerArea =
+                    std::min(minimumMantleMassPerArea, highway::ReduceMin(doubleTag, minimumMantleVector));
+            }
+
+            for (; index < endIndex; ++index) {
                 const std::uint32_t columnIndex = static_cast<std::uint32_t>(index);
-                const double solidAngle = grid.cellSolidAnglesSteradians[columnIndex];
-                const double surfaceTemperature = columns.surfaceTemperatureKelvin[columnIndex];
-                const double surfaceLiquid = columns.surfaceLiquidFraction[columnIndex];
-                const double lithosphereThickness = columns.lithosphereThicknessMeters[columnIndex];
+                const double solidAngle = solidAngleData[columnIndex];
+                const double surfaceTemperature = surfaceTemperatureData[columnIndex];
+                const double surfaceLiquid = surfaceLiquidData[columnIndex];
+                const double lithosphereThickness = lithosphereData[columnIndex];
                 world::accumulate(weightedTemperatureSum, solidAngle * surfaceTemperature);
-                world::accumulate(weightedMantleTemperatureSum,
-                                  solidAngle * columns.mantleTemperatureKelvin[columnIndex]);
+                world::accumulate(weightedMantleTemperatureSum, solidAngle * mantleTemperatureData[columnIndex]);
                 world::accumulate(weightedSolidAngleSum, solidAngle);
 
-                const double inverseArea = 1.0 / std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+                const double inverseArea = 1.0 / std::max(cellAreaData[columnIndex], 1.0);
                 const double crustMassPerArea =
-                    (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex] +
-                     columns.surfaceIronMassKilograms[columnIndex]) *
+                    (basaltMassData[columnIndex] + felsicMassData[columnIndex] + surfaceIronMassData[columnIndex]) *
                     inverseArea;
-                const double mantleMassPerArea = columns.mantleMassKilograms[columnIndex] * inverseArea;
+                const double mantleMassPerArea = mantleMassData[columnIndex] * inverseArea;
                 minimumCrustMassPerArea = std::min(minimumCrustMassPerArea, crustMassPerArea);
                 minimumMantleMassPerArea = std::min(minimumMantleMassPerArea, mantleMassPerArea);
 
@@ -148,9 +269,9 @@ PlanetCoolingRegimeSummary evaluatePlanetCoolingRegimeSummary(const planetColumn
                     ++thinLidCount;
                 }
                 if (needAtmosphereColumnScan &&
-                    (columns.waterMassKilograms[columnIndex] > 0.0 ||
+                    (waterMassData[columnIndex] > 0.0 ||
                      surfaceTemperature > hotSilicateRockRainTemperatureThresholdKelvin ||
-                     columns.crustTemperatureKelvin[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin)) {
+                     crustTemperatureData[columnIndex] > hotSilicateRockRainTemperatureThresholdKelvin)) {
                     anySurfaceWaterOrHotCrust = 1U;
                 }
             }

@@ -1,8 +1,12 @@
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
+#include "planet-columns/fn/HighwayCompensatedReduction.hpp"
+
+#include <hwy/highway.h>
 
 #include <algorithm>
+#include <cstddef>
 
 namespace derivean::simulation::planetColumns {
 
@@ -31,13 +35,33 @@ double computeSolidAngleWeightedMean(std::span<const double> cellSolidAnglesSter
     DeterministicChunkBuffer<double> chunkSolidAngle(chunkCount, 0.0);
     double* weightedSumPointer = chunkWeightedSum.data();
     double* solidAnglePointer = chunkSolidAngle.data();
+    const double* solidAngleData = cellSolidAnglesSteradians.data();
+    const double* valueData = values.data();
+
     dispatchDeterministicChunks(cellCount, chunkSize, workQueue,
                                 [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+                                    namespace highway = hwy::HWY_NAMESPACE;
+                                    const highway::ScalableTag<double> doubleTag;
+                                    const std::size_t laneCount = highway::Lanes(doubleTag);
                                     world::CompensatedSum localWeighted{};
                                     world::CompensatedSum localSolidAngle{};
-                                    for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
-                                        const double solidAngle = cellSolidAnglesSteradians[cellIndex];
-                                        world::accumulate(localWeighted, solidAngle * values[cellIndex]);
+                                    std::size_t cellIndex = beginIndex;
+                                    if (laneCount <= 16U) {
+                                        HighwayCompensatedAccumulator weightedAccumulator(doubleTag);
+                                        HighwayCompensatedAccumulator solidAngleAccumulator(doubleTag);
+                                        for (; cellIndex + laneCount <= endIndex; cellIndex += laneCount) {
+                                            const auto solidAngleVector =
+                                                highway::LoadU(doubleTag, solidAngleData + cellIndex);
+                                            const auto valueVector = highway::LoadU(doubleTag, valueData + cellIndex);
+                                            weightedAccumulator.accumulate(highway::Mul(solidAngleVector, valueVector));
+                                            solidAngleAccumulator.accumulate(solidAngleVector);
+                                        }
+                                        weightedAccumulator.flushInto(localWeighted);
+                                        solidAngleAccumulator.flushInto(localSolidAngle);
+                                    }
+                                    for (; cellIndex < endIndex; ++cellIndex) {
+                                        const double solidAngle = solidAngleData[cellIndex];
+                                        world::accumulate(localWeighted, solidAngle * valueData[cellIndex]);
                                         world::accumulate(localSolidAngle, solidAngle);
                                     }
                                     weightedSumPointer[chunkIndex] = world::combined(localWeighted);
