@@ -50,7 +50,7 @@ void printPlanetGenerationUsage(std::FILE* outputStream) {
         "  derivean --generate-planet --inspect <file.drvplanet> [--verify-step <step>] [--no-verify-load]\n\n"
         "Generation options:\n"
         "  --seed <uint64>                Planetary seed (default: 42)\n"
-        "  --refinements <1..7>           Icosahedral Voronoi subdivision level (default: 6 -> 40,962 columns)\n"
+        "  --refinements <1..9>           Icosahedral Voronoi subdivision level (default: 6 -> 40,962 columns)\n"
         "  --step-count <uint64>          Total Deep Time steps (default: 4568 -> 4.568 Gyr)\n"
         "  --target-step <uint64>         Final generated step (default: equals --step-count)\n"
         "  --checkpoint-myr <uint64>      Periodic Deep Time checkpoint interval in Myr, 0=final only (default: 250)\n"

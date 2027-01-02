@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <limits>
 
 namespace derivean::world::voronoiSphere {
 
@@ -20,17 +21,27 @@ struct DelaunayWalkResult {
     return candidateDot > bestDot || (candidateDot == bestDot && candidateCell < bestCell);
 }
 
+constexpr std::uint32_t hintWalkStepBudget = 24U;
+
+[[nodiscard]] std::uint32_t computeHierarchyWalkStepBudget(std::uint32_t subdivisionLevel) noexcept {
+    // Scale the Delaunay walk budget with 2^subdivisionLevel so L8/L9 boundary queries converge
+    // without falling back to an O(triangles) linear scan across millions of triangles.
+    const std::uint32_t clampedLevel = std::min(subdivisionLevel, 12U);
+    return std::max(hintWalkStepBudget, 4U * (1U << clampedLevel));
+}
+
 DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& grid,
                                                     const core::Vector3Double& unitDirection,
-                                                    std::uint32_t startingTriangleIndex,
+                                                    std::uint32_t startingTriangleIndex, std::uint32_t maximumWalkSteps,
                                                     bool computeNearestCell = true) noexcept {
     std::uint32_t currentTriangleIndex = startingTriangleIndex;
+    std::uint32_t previousTriangleIndex = std::numeric_limits<std::uint32_t>::max();
     double signedVolume0 = 0.0;
     double signedVolume1 = 0.0;
     double signedVolume2 = 0.0;
     bool converged = false;
 
-    for (std::uint32_t walkStep = 0; walkStep < 24U; ++walkStep) {
+    for (std::uint32_t walkStep = 0; walkStep < maximumWalkSteps; ++walkStep) {
         const DelaunayTriangle& triangle = grid.triangles[currentTriangleIndex];
         const core::Vector3Double& vertex0 = grid.cellDirections[triangle.vertexIndices[0]];
         const core::Vector3Double& vertex1 = grid.cellDirections[triangle.vertexIndices[1]];
@@ -44,13 +55,16 @@ DelaunayWalkResult walkDelaunayFromStartingTriangle(const VoronoiSphereGrid& gri
             converged = true;
             break;
         }
-        if (signedVolume0 <= signedVolume1 && signedVolume0 <= signedVolume2) {
-            currentTriangleIndex = triangle.neighborTriangleIndices[0];
-        } else if (signedVolume1 <= signedVolume2) {
-            currentTriangleIndex = triangle.neighborTriangleIndices[1];
-        } else {
-            currentTriangleIndex = triangle.neighborTriangleIndices[2];
+        const std::uint32_t nextTriangleIndex =
+            (signedVolume0 <= signedVolume1 && signedVolume0 <= signedVolume2)
+                ? triangle.neighborTriangleIndices[0]
+                : (signedVolume1 <= signedVolume2 ? triangle.neighborTriangleIndices[1]
+                                                  : triangle.neighborTriangleIndices[2]);
+        if (nextTriangleIndex == previousTriangleIndex) {
+            break;
         }
+        previousTriangleIndex = currentTriangleIndex;
+        currentTriangleIndex = nextTriangleIndex;
     }
 
     const DelaunayTriangle& matchedTriangle = grid.triangles[currentTriangleIndex];
@@ -154,8 +168,9 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& g
         activeNodeIndex = bestChild;
     }
 
-    const DelaunayWalkResult walk =
-        walkDelaunayFromStartingTriangle(grid, unitDirection, grid.hierarchyNodes[activeNodeIndex].leafTriangleIndex);
+    const std::uint32_t maximumWalkSteps = computeHierarchyWalkStepBudget(grid.subdivisionLevel);
+    const DelaunayWalkResult walk = walkDelaunayFromStartingTriangle(
+        grid, unitDirection, grid.hierarchyNodes[activeNodeIndex].leafTriangleIndex, maximumWalkSteps);
     if (walk.converged || grid.triangles.empty()) {
         return walk.location;
     }
@@ -180,7 +195,7 @@ DelaunayBarycentricLocation locateDelaunayBarycentric(const VoronoiSphereGrid& g
             }
         }
     }
-    return walkDelaunayFromStartingTriangle(grid, unitDirection, bestTriangleIndex).location;
+    return walkDelaunayFromStartingTriangle(grid, unitDirection, bestTriangleIndex, hintWalkStepBudget).location;
 }
 
 DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSphereGrid& grid,
@@ -190,8 +205,8 @@ DelaunayBarycentricLocation locateDelaunayBarycentricWithHint(const VoronoiSpher
     if (hintTriangleIndex < static_cast<std::uint32_t>(grid.triangles.size())) {
         const double alignment = computeDotProduct(unitDirection, grid.triangles[hintTriangleIndex].centroidDirection);
         if (alignment > 0.85) {
-            const DelaunayWalkResult walk =
-                walkDelaunayFromStartingTriangle(grid, unitDirection, hintTriangleIndex, computeNearestCell);
+            const DelaunayWalkResult walk = walkDelaunayFromStartingTriangle(grid, unitDirection, hintTriangleIndex,
+                                                                             hintWalkStepBudget, computeNearestCell);
             if (walk.converged) {
                 hintTriangleIndex = walk.location.triangleIndex;
                 return walk.location;

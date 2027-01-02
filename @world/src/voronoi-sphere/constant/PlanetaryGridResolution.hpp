@@ -6,9 +6,12 @@ namespace derivean::world::voronoiSphere {
 
 // Geodesic icosahedral subdivision levels for Spherical Centroidal Voronoi Tessellation grids
 // (Du, Gunzburger & Ju 2003). Each bisection multiplies triangles and edges by 4 and yields
-// N = 10 * 4^L + 2 Voronoi cells (12 pentagons and N - 12 hexagons).
+// N = 10 * 4^L + 2 Voronoi cells (12 pentagons and N - 12 hexagons):
+//   L7 ->   163,842 cells (~56 km spacing, 327,680 triangles, 491,520 edges)
+//   L8 ->   655,362 cells (~28 km spacing, 1,310,720 triangles, 1,966,080 edges)
+//   L9 -> 2,621,442 cells (~14 km spacing, 5,242,880 triangles, 7,864,320 edges)
 inline constexpr std::uint32_t minimumPlanetarySubdivisionLevel = 1U;
-inline constexpr std::uint32_t maximumPlanetarySubdivisionLevel = 7U;
+inline constexpr std::uint32_t maximumPlanetarySubdivisionLevel = 9U;
 
 // 42 cells — coarse icosahedral grid for fast unit-test fixtures.
 inline constexpr std::uint32_t fixturePlanetarySubdivisionLevel = 1U;

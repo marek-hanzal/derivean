@@ -1,18 +1,30 @@
 #include "voronoi-sphere/construction/fn/BuildIcosahedralSubdivision.hpp"
 
 #include "vector/fn/SphericalGeometry.hpp"
-#include "voronoi-sphere/construction/fn/OrderedVertexPairKey.hpp"
+#include "voronoi-sphere/constant/PlanetaryGridResolution.hpp"
+#include "voronoi-sphere/construction/fn/ParallelChunkDispatch.hpp"
 #include "voronoi-sphere/schema/VoronoiSphereGrid.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
-#include <unordered_map>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
 namespace derivean::world::voronoiSphere {
 
 namespace {
+
+constexpr std::size_t subdivisionParallelChunkSize = 4096U;
+
+// Every vertex in a geodesic icosahedral subdivision has degree 5 (12 base vertices) or 6 (all others),
+// so at most 6 incident edges can share the same minimum endpoint vertex index.
+struct VertexMidpointBucket {
+    std::array<std::uint32_t, 6> partnerVertexIndices{};
+    std::array<std::uint32_t, 6> midpointVertexIndices{};
+    std::uint8_t entryCount = 0U;
+};
 
 void buildBaseIcosahedron(std::vector<core::Vector3Double>& verticesOut,
                           std::vector<std::array<std::uint32_t, 3>>& trianglesOut) {
@@ -33,7 +45,6 @@ void buildBaseIcosahedron(std::vector<core::Vector3Double>& verticesOut,
     }};
 
     verticesOut.clear();
-    verticesOut.reserve(12U);
     for (const core::Vector3Double& vertex : rawVertices) {
         verticesOut.push_back(normalizeVector(vertex));
     }
@@ -61,8 +72,9 @@ void buildBaseIcosahedron(std::vector<core::Vector3Double>& verticesOut,
 
 } // namespace
 
-void buildIcosahedralSubdivision(VoronoiSphereGrid& grid, std::uint32_t refinementPasses) {
+void buildIcosahedralSubdivision(VoronoiSphereGrid& grid, std::uint32_t refinementPasses, core::WorkQueue* workQueue) {
     std::vector<core::Vector3Double> vertices;
+    vertices.reserve(computeIcosahedralCellCount(refinementPasses));
     std::vector<std::array<std::uint32_t, 3>> currentLevelTriangles;
     buildBaseIcosahedron(vertices, currentLevelTriangles);
 
@@ -79,20 +91,26 @@ void buildIcosahedralSubdivision(VoronoiSphereGrid& grid, std::uint32_t refineme
     }
 
     for (std::uint32_t passIndex = 0; passIndex < refinementPasses; ++passIndex) {
-        std::unordered_map<std::uint64_t, std::uint32_t> edgeMidpointCache;
-        edgeMidpointCache.reserve(currentLevelTriangles.size() * 2U);
+        std::vector<VertexMidpointBucket> edgeMidpointBuckets(vertices.size());
 
         auto getOrCreateMidpointVertex = [&](std::uint32_t firstVertex, std::uint32_t secondVertex) -> std::uint32_t {
-            const std::uint64_t key = makeOrderedVertexPairKey(firstVertex, secondVertex);
-            const auto foundIterator = edgeMidpointCache.find(key);
-            if (foundIterator != edgeMidpointCache.end()) {
-                return foundIterator->second;
+            const std::uint32_t minimumVertex = std::min(firstVertex, secondVertex);
+            const std::uint32_t maximumVertex = std::max(firstVertex, secondVertex);
+            VertexMidpointBucket& bucket = edgeMidpointBuckets[minimumVertex];
+            for (std::uint8_t slot = 0U; slot < bucket.entryCount; ++slot) {
+                if (bucket.partnerVertexIndices[slot] == maximumVertex) {
+                    return bucket.midpointVertexIndices[slot];
+                }
             }
             const core::Vector3Double midpointDirection =
                 normalizeVector(addVectors(vertices[firstVertex], vertices[secondVertex]));
             const std::uint32_t midpointIndex = static_cast<std::uint32_t>(vertices.size());
             vertices.push_back(midpointDirection);
-            edgeMidpointCache.emplace(key, midpointIndex);
+            if (bucket.entryCount < 6U) {
+                bucket.partnerVertexIndices[bucket.entryCount] = maximumVertex;
+                bucket.midpointVertexIndices[bucket.entryCount] = midpointIndex;
+                ++bucket.entryCount;
+            }
             return midpointIndex;
         };
 
@@ -133,20 +151,25 @@ void buildIcosahedralSubdivision(VoronoiSphereGrid& grid, std::uint32_t refineme
 
     const std::uint32_t triangleCount = static_cast<std::uint32_t>(currentLevelTriangles.size());
     grid.triangles.resize(triangleCount);
-    for (std::uint32_t triangleIndex = 0; triangleIndex < triangleCount; ++triangleIndex) {
-        DelaunayTriangle& triangle = grid.triangles[triangleIndex];
-        triangle.vertexIndices = currentLevelTriangles[triangleIndex];
-        triangle.circumcenterDirection = computeSphericalCircumcenter(grid.cellDirections[triangle.vertexIndices[0]],
-                                                                      grid.cellDirections[triangle.vertexIndices[1]],
-                                                                      grid.cellDirections[triangle.vertexIndices[2]]);
-        triangle.centroidDirection = normalizeVector(addVectors(
-            addVectors(grid.cellDirections[triangle.vertexIndices[0]], grid.cellDirections[triangle.vertexIndices[1]]),
-            grid.cellDirections[triangle.vertexIndices[2]]));
+    runParallelIndexChunks(
+        workQueue, triangleCount, subdivisionParallelChunkSize, [&](std::size_t beginIndex, std::size_t endIndex) {
+            for (std::size_t triangleSlot = beginIndex; triangleSlot < endIndex; ++triangleSlot) {
+                const auto triangleIndex = static_cast<std::uint32_t>(triangleSlot);
+                DelaunayTriangle& triangle = grid.triangles[triangleIndex];
+                triangle.vertexIndices = currentLevelTriangles[triangleIndex];
+                triangle.circumcenterDirection = computeSphericalCircumcenter(
+                    grid.cellDirections[triangle.vertexIndices[0]], grid.cellDirections[triangle.vertexIndices[1]],
+                    grid.cellDirections[triangle.vertexIndices[2]]);
+                triangle.centroidDirection =
+                    normalizeVector(addVectors(addVectors(grid.cellDirections[triangle.vertexIndices[0]],
+                                                          grid.cellDirections[triangle.vertexIndices[1]]),
+                                               grid.cellDirections[triangle.vertexIndices[2]]));
 
-        TriangleHierarchyNode& leafNode = grid.hierarchyNodes[currentLevelNodeIndices[triangleIndex]];
-        leafNode.isLeafNode = true;
-        leafNode.leafTriangleIndex = triangleIndex;
-    }
+                TriangleHierarchyNode& leafNode = grid.hierarchyNodes[currentLevelNodeIndices[triangleIndex]];
+                leafNode.isLeafNode = true;
+                leafNode.leafTriangleIndex = triangleIndex;
+            }
+        });
 }
 
 } // namespace derivean::world::voronoiSphere

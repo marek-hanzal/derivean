@@ -26,7 +26,7 @@ namespace derivean::simulation::planetColumns {
 std::expected<void, std::string> validatePlanetParameters(const PlanetParameters& parameters) {
     if (parameters.subdivisionLevel < world::voronoiSphere::minimumPlanetarySubdivisionLevel ||
         parameters.subdivisionLevel > world::voronoiSphere::maximumPlanetarySubdivisionLevel) {
-        return std::unexpected("Unsupported subdivision level. Choose between 1 and 7");
+        return std::unexpected("Unsupported subdivision level. Choose between 1 and 9");
     }
     if (!std::isfinite(parameters.totalMassKilograms) || parameters.totalMassKilograms < minimumPlanetMassKilograms ||
         parameters.totalMassKilograms > maximumPlanetMassKilograms) {

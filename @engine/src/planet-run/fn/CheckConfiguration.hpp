@@ -32,7 +32,7 @@ using CommandResult = std::expected<void, std::string>;
     }
     if (configuration.surfaceRefinements < minimumSubdivisionLevel() ||
         configuration.surfaceRefinements > maximumSubdivisionLevel()) {
-        return std::unexpected("Unsupported subdivision level. Choose between 1 and 7");
+        return std::unexpected("Unsupported subdivision level. Choose between 1 and 9");
     }
     return simulation::planetColumns::validatePlanetParameters(toPlanetParameters(configuration));
 }
