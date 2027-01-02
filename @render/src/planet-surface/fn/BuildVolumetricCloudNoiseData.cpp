@@ -98,6 +98,7 @@ namespace {
     const PeriodicNoiseLattice lattice3 = buildPeriodicNoiseLattice(3);
     const PeriodicNoiseLattice lattice6 = buildPeriodicNoiseLattice(6);
     const PeriodicNoiseLattice lattice12 = buildPeriodicNoiseLattice(12);
+    const PeriodicNoiseLattice lattice24 = buildPeriodicNoiseLattice(24);
     const PeriodicNoiseLattice lattice4 = buildPeriodicNoiseLattice(4);
     const PeriodicNoiseLattice lattice8 = buildPeriodicNoiseLattice(8);
     const PeriodicNoiseLattice lattice16 = buildPeriodicNoiseLattice(16);
@@ -124,32 +125,30 @@ namespace {
             for (std::uint32_t columnX = 0U; columnX < shapeSize; ++columnX) {
                 const float normalizedX = (static_cast<float>(columnX) + 0.5f) / static_cast<float>(shapeSize);
                 const float softStratiform = samplePerlinThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice2,
-                                                                      lattice4, lattice8, 1.38f);
+                                                                      lattice4, lattice8, 1.48f);
                 const float mediumPerlin = samplePerlinThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice3,
-                                                                    lattice6, lattice12, 1.20f);
-                // Stretch 3-octave Worley FBM onto full [0, 1] dynamic range so cauliflower domes have crisp rounded
-                // florets (1.0) separated by deep carved crevices (0.0) instead of compressed [0.35, 0.80] mush.
+                                                                    lattice6, lattice12, 1.32f);
                 const float rawWorleyBase =
                     sampleWorleyThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice4, lattice8, lattice16);
-                const float worleyBase = std::clamp((rawWorleyBase - 0.30f) / 0.56f, 0.0f, 1.0f);
+                const float worleyBase = std::clamp((rawWorleyBase - 0.22f) / 0.66f, 0.0f, 1.0f);
                 const float worleyMedium = samplePeriodicLatticeWorley(lattice7, normalizedX, normalizedY, normalizedZ);
-                const float cellularBank = std::clamp(
-                    (softStratiform * 0.46f + worleyBase * 0.54f + (worleyMedium - 0.5f) * 0.14f - 0.06f) / 0.88f, 0.0f,
-                    1.0f);
-                // Schneider & Vos (2015) Perlin-Worley cumulus cauliflower built from lattice3 / lattice4 base
-                // (avoiding period-2 hero blobs that visibly stamp across tiles) while keeping softStratiform in .g.
+                const float cellularBank =
+                    std::clamp(softStratiform * 0.44f + worleyBase * 0.56f + (worleyMedium - 0.5f) * 0.16f, 0.0f, 1.0f);
+                // Schneider & Vos (2015) Perlin-Worley cauliflower cumulus: dilate low-frequency Perlin by Worley FBM
+                // and carve crisp rounded florets with higher-frequency Worley bites while staying strictly
+                // Nyquist-smooth.
                 const float cumulusBasePerlin = samplePerlinThreeOctaves(normalizedX, normalizedY, normalizedZ,
-                                                                         lattice4, lattice8, lattice16, 1.28f);
-                const float macroBase = 0.55f * mediumPerlin + 0.45f * cumulusBasePerlin;
+                                                                         lattice4, lattice8, lattice16, 1.38f);
+                const float macroBase = 0.54f * mediumPerlin + 0.46f * cumulusBasePerlin;
                 const float swollen = worleyBase + macroBase * (1.0f - worleyBase);
                 const float rawBiteWorley =
                     sampleWorleyThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice7, lattice14, lattice28);
-                const float biteWorley = std::clamp((rawBiteWorley - 0.30f) / 0.56f, 0.0f, 1.0f);
-                const float bite = (1.0f - biteWorley) * 0.46f;
-                const float rawCauliflower = std::clamp((swollen - bite) / (1.0f - bite), 0.0f, 1.0f);
-                const float cauliflowerCumulus = std::clamp((rawCauliflower - 0.30f) / 0.56f, 0.0f, 1.0f);
+                const float biteWorley = std::clamp((rawBiteWorley - 0.22f) / 0.66f, 0.0f, 1.0f);
+                const float bite = (1.0f - biteWorley) * 0.40f;
+                const float cauliflowerCumulus =
+                    std::clamp((swollen - bite) / std::max(1.0f - bite, 0.25f), 0.0f, 1.0f);
                 const float decorrelatedMesoscalePerlin = samplePerlinThreeOctaves(
-                    normalizedX, normalizedY, normalizedZ, secondaryLatticeThree, latticeFive, latticeTen, 1.42f);
+                    normalizedX, normalizedY, normalizedZ, secondaryLatticeThree, latticeFive, latticeTen, 1.52f);
 
                 const std::size_t pixelOffset = rowByteOffset + static_cast<std::size_t>(columnX) * 4U;
                 shapeBaseBytes[pixelOffset + 0U] = quantizeNormalizedByte(cauliflowerCumulus);
@@ -168,17 +167,26 @@ namespace {
             for (std::uint32_t columnX = 0U; columnX < detailSize; ++columnX) {
                 const float normalizedX = (static_cast<float>(columnX) + 0.5f) / static_cast<float>(detailSize);
                 const std::size_t pixelOffset = rowByteOffset + static_cast<std::size_t>(columnX) * 4U;
-                // Full-dynamic-range [0, 1] pure Worley cauliflower fractal (lattice 4/8/16 on 64^3 -> strictly below
-                // Nyquist 32, preserving bold rounded convex florets and crisp concave erosion pockets).
-                const float rawWorleyFractal =
+                // Dual-band Nyquist-clean Worley cauliflower fractals on 64^3:
+                //   .r = 4/8/16 bold billowing primary turrets,
+                //   .g = 6/12/24 crisp secondary edge-carving florets (strictly below Nyquist 32),
+                //   .b = 4/8/16 wispy curl/Perlin turbulence for cloud-base tendrils,
+                //   .a = 3/6/12 cellular relief for undulating overcast undersides.
+                const float rawPrimaryWorley =
                     sampleWorleyThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice4, lattice8, lattice16);
-                const float cauliflowerWorleyFractal = std::clamp((rawWorleyFractal - 0.30f) / 0.56f, 0.0f, 1.0f);
+                const float primaryWorleyFractal = std::clamp((rawPrimaryWorley - 0.22f) / 0.64f, 0.0f, 1.0f);
+                const float rawFineWorley =
+                    sampleWorleyThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice6, lattice12, lattice24);
+                const float fineWorleyFractal = std::clamp((rawFineWorley - 0.22f) / 0.64f, 0.0f, 1.0f);
                 const float wispyPerlin = samplePerlinThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice4,
-                                                                   lattice8, lattice16, 1.35f);
-                detailBaseBytes[pixelOffset + 0U] = quantizeNormalizedByte(cauliflowerWorleyFractal);
-                detailBaseBytes[pixelOffset + 1U] = 255U; // Reserved channel (shader reads .r cauliflower and .b wisp).
+                                                                   lattice8, lattice16, 1.45f);
+                const float rawCellularRoll =
+                    sampleWorleyThreeOctaves(normalizedX, normalizedY, normalizedZ, lattice3, lattice6, lattice12);
+                const float cellularRoll = std::clamp((rawCellularRoll - 0.20f) / 0.66f, 0.0f, 1.0f);
+                detailBaseBytes[pixelOffset + 0U] = quantizeNormalizedByte(primaryWorleyFractal);
+                detailBaseBytes[pixelOffset + 1U] = quantizeNormalizedByte(fineWorleyFractal);
                 detailBaseBytes[pixelOffset + 2U] = quantizeNormalizedByte(wispyPerlin);
-                detailBaseBytes[pixelOffset + 3U] = 255U;
+                detailBaseBytes[pixelOffset + 3U] = quantizeNormalizedByte(cellularRoll);
             }
         }
     };

@@ -1,4 +1,4 @@
-// Cohesion note (269 lines): slice-bounded 3D volumetric cumulus and cirrus cloud deck integration for
+// Cohesion note (275 lines): slice-bounded 3D volumetric cumulus and cirrus cloud deck integration for
 // BakeAerialPerspectiveFroxels.comp.slang. Evaluates exact planetary-world cloud spans once per froxel ray and
 // integrates slice-local optical depth and Wrenninge multi-scattering incrementally alongside the 6-band spectral
 // atmospheric shell.
@@ -58,12 +58,16 @@ FroxelCloudRayState prepareFroxelCloudRayState(
     const float solarLuminosityScale = max(bakeUniforms.localCameraRightAndSolarLuminosity.w, 0.0);
     const float solarAngularRadiusRadians = max(bakeUniforms.localObserverAndSolarRadiusRadians.w, 0.0);
 
+    const float cloudWindDriftSeconds = bakeUniforms.chartEastWorldAndReserved.w;
+    const float windDriftAngleRadians =
+        computeVolumetricCloudWindDriftAngleRadians(cloudWindDriftSeconds, planetRadiusMeters);
+
     // Fold high-altitude freezing-tropopause ice cirrus crossings into the froxel volume once per ray so terrain
     // viewed from above cirrus altitude stays on the fast froxel LUT without per-pixel fallback raymarching.
     state.cirrusSample = evaluateHighCirrusCloudSheet(
         worldViewUnit, worldSunUnit, solarLuminosityScale, worldObserverMeters, planetRadiusMeters,
         safeScaleHeightMeters, solarAngularRadiusRadians, bakeUniforms.atmosphericOptics, (EclipseGeometry)0, false,
-        maximumDistanceMeters);
+        maximumDistanceMeters, cloudWindDriftSeconds);
 
     const float cloudBaseAltitudeMeters = bakeUniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.x;
     const float cloudThicknessMeters = bakeUniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.y;
@@ -93,7 +97,8 @@ FroxelCloudRayState prepareFroxelCloudRayState(
     const ActiveCloudSpanState firstSpanState = buildActiveCloudSpanState(
         worldRayFrame.closestPointMeters, worldViewUnit, spans.firstEntryMeters, spans.firstExitMeters,
         planetRadiusMeters, rayCoverageThreshold, solarLuminosityScale, worldSunUnit, solarAngularRadiusRadians,
-        atmosphereRadiusMeters, safeScaleHeightMeters, inverseScaleHeight, inverseMieScaleHeight, unpackedOptics
+        atmosphereRadiusMeters, safeScaleHeightMeters, inverseScaleHeight, inverseMieScaleHeight, unpackedOptics,
+        windDriftAngleRadians
     );
     const bool secondSpanReachable = spans.hasSecondSpan &&
         max(0.0, spans.secondEntryMeters - worldRayFrame.observerProjectionMeters) < maximumDistanceMeters;
@@ -101,7 +106,8 @@ FroxelCloudRayState prepareFroxelCloudRayState(
         ? buildActiveCloudSpanState(
               worldRayFrame.closestPointMeters, worldViewUnit, spans.secondEntryMeters, spans.secondExitMeters,
               planetRadiusMeters, rayCoverageThreshold, solarLuminosityScale, worldSunUnit, solarAngularRadiusRadians,
-              atmosphereRadiusMeters, safeScaleHeightMeters, inverseScaleHeight, inverseMieScaleHeight, unpackedOptics
+              atmosphereRadiusMeters, safeScaleHeightMeters, inverseScaleHeight, inverseMieScaleHeight, unpackedOptics,
+              windDriftAngleRadians
           )
         : (ActiveCloudSpanState)0;
     if (!firstSpanState.hasPossibleClouds && !secondSpanState.hasPossibleClouds) {
@@ -207,7 +213,7 @@ void integrateFroxelCloudSpanInterval(
                 state.cloudThicknessMeters, state.inverseThickness, state.cloudCoverage, state.rayCoverageThreshold,
                 state.peakExtinctionPerMeter, pixelFootprintMeters, substepMeters, stepState, cumulativeTransmittance,
                 undersideRelief, state.lightingContext.powderStrength, state.lightingContext.sunWrenningePhases,
-                stepSunlight);
+                stepSunlight, unpackedOptics.multiScatterWeight);
         }
         if (state.lightingContext.enableMoonlitClouds && stepSunEnergy < 0.08) {
             directScattering += evaluateVolumetricCloudLunarScattering(

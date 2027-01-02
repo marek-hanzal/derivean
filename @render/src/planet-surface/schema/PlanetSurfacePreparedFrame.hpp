@@ -14,6 +14,7 @@ namespace derivean::render::world {
 struct PlanetSurfacePreparedFrame {
     double displayTimeSeconds = 0.0;
     double planetRadiusMeters = 0.0;
+    double highestReliefElevationMeters = 0.0;
     std::uint64_t planetSeed = 0U;
     std::uint64_t sourceRunIdentity = 0U;
     std::uint64_t sourceMatterRevision = 0U;

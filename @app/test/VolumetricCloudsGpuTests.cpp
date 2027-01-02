@@ -1,11 +1,13 @@
-// Cohesive headless Metal GPU contract verification suite (682 lines) for the chained volumetric cloud & optics
+// Cohesive headless Metal GPU contract verification suite (952 lines) for the chained volumetric cloud & optics
 // architecture: #811 (HG + Draine analytical Mie phase quadrature, forward silver lining, 90-deg trough, 180-deg
 // glory), #807 (64x64 Terrain-to-Cloud Bounce Radiance Map Ice Blink vs dark ocean Water Sky, golden desert tint,
 // nocturnal glowing volcanic plume underglow, and 32 KiB VRAM budget), #805 (2-channel Beer Volumetric Shadow Maps
 // overcast direct-sun extinction with Eddington diffuse sky, VolumetricPlume shadow casting under both clear and
-// cloudy skies, and <= 540 KiB VRAM), and #624 (multi-layer clouds, interactive 3D cloud advection impulses, 4x4 Bayer
-// temporal convergence & 1440p GPU speedup, frame-0 cancellation rollback safety, <= 32 MiB VRAM budget, and zero
-// vacuum memory overhead).
+// cloudy skies, and <= 540 KiB VRAM), #624 (multi-layer clouds, interactive 3D cloud advection impulses, dispersed-dot
+// Bayer temporal convergence & 1440p GPU speedup, frame-0 cancellation rollback safety, <= 32 MiB VRAM budget, and
+// zero vacuum memory overhead), and #873 (live HG+Draine silver-lining rim boost, 2x2 Bayer moving-camera stability
+// with zero checkerboard/horizontal banding, dappled broken-cumulus Beer shadows on sunlit terrain, and Alpine Low 3D
+// peak wrapping / fly-through continuity).
 #include "GpuContractTests.hpp"
 #include "SurfaceLightingFixtures.hpp"
 
@@ -180,6 +182,134 @@ constexpr double volumetricCloudTestPlanetRadiusMeters = 6'371'000.0;
         }
     }
     return channelSampleCount > 0U ? (absoluteDifferenceSum / static_cast<double>(channelSampleCount)) : 255.0;
+}
+
+struct SkyRegionQualityMetrics {
+    double meanLuminance = 0.0;
+    double percentile95Luminance = 0.0;
+    double laplacianRootMeanSquare = 0.0;
+    double horizontalBandingRootMeanSquare = 0.0;
+    double maximumVerticalRowJump = 0.0;
+};
+
+[[nodiscard]] SkyRegionQualityMetrics computeSkyRegionQualityMetrics(const SDL_Surface& surface, int startX, int startY,
+                                                                     int patchWidth, int patchHeight) {
+    SkyRegionQualityMetrics metrics{};
+    const int clampedStartX = std::max(0, startX);
+    const int clampedStartY = std::max(0, startY);
+    const int clampedEndX = std::min(startX + patchWidth, surface.w);
+    const int clampedEndY = std::min(startY + patchHeight, surface.h);
+    const int clampedWidth = clampedEndX - clampedStartX;
+    const int clampedHeight = clampedEndY - clampedStartY;
+    if (clampedWidth <= 2 || clampedHeight <= 2) {
+        return metrics;
+    }
+
+    std::vector<double> luminanceGrid(static_cast<std::size_t>(clampedWidth) * static_cast<std::size_t>(clampedHeight),
+                                      0.0);
+    std::vector<double> rowMeans(static_cast<std::size_t>(clampedHeight), 0.0);
+    double luminanceSum = 0.0;
+    for (int localRow = 0; localRow < clampedHeight; ++localRow) {
+        const auto* rowPixels =
+            static_cast<const std::uint8_t*>(surface.pixels) + (clampedStartY + localRow) * surface.pitch;
+        double rowSum = 0.0;
+        for (int localColumn = 0; localColumn < clampedWidth; ++localColumn) {
+            const int pixelOffset = (clampedStartX + localColumn) * 3;
+            const double luminance = 0.2126 * static_cast<double>(rowPixels[pixelOffset]) +
+                                     0.7152 * static_cast<double>(rowPixels[pixelOffset + 1]) +
+                                     0.0722 * static_cast<double>(rowPixels[pixelOffset + 2]);
+            luminanceGrid[static_cast<std::size_t>(localRow) * static_cast<std::size_t>(clampedWidth) +
+                          static_cast<std::size_t>(localColumn)] = luminance;
+            rowSum += luminance;
+        }
+        rowMeans[static_cast<std::size_t>(localRow)] = rowSum / static_cast<double>(clampedWidth);
+        luminanceSum += rowSum;
+    }
+
+    double laplacianSquaredSum = 0.0;
+    std::size_t laplacianSampleCount = 0U;
+    for (int localRow = 1; localRow + 1 < clampedHeight; ++localRow) {
+        for (int localColumn = 1; localColumn + 1 < clampedWidth; ++localColumn) {
+            const std::size_t centerIndex =
+                static_cast<std::size_t>(localRow) * static_cast<std::size_t>(clampedWidth) +
+                static_cast<std::size_t>(localColumn);
+            const double laplacian = luminanceGrid[centerIndex] -
+                                     0.25 * (luminanceGrid[centerIndex - 1U] + luminanceGrid[centerIndex + 1U] +
+                                             luminanceGrid[centerIndex - static_cast<std::size_t>(clampedWidth)] +
+                                             luminanceGrid[centerIndex + static_cast<std::size_t>(clampedWidth)]);
+            laplacianSquaredSum += laplacian * laplacian;
+            ++laplacianSampleCount;
+        }
+    }
+
+    double bandingSquaredSum = 0.0;
+    for (std::size_t rowIndex = 1U; rowIndex + 1U < rowMeans.size(); ++rowIndex) {
+        const double secondDifference = rowMeans[rowIndex] - 0.5 * (rowMeans[rowIndex - 1U] + rowMeans[rowIndex + 1U]);
+        bandingSquaredSum += secondDifference * secondDifference;
+    }
+    for (std::size_t rowIndex = 1U; rowIndex < rowMeans.size(); ++rowIndex) {
+        metrics.maximumVerticalRowJump =
+            std::max(metrics.maximumVerticalRowJump, std::abs(rowMeans[rowIndex] - rowMeans[rowIndex - 1U]));
+    }
+
+    metrics.meanLuminance = luminanceSum / static_cast<double>(luminanceGrid.size());
+    metrics.laplacianRootMeanSquare =
+        std::sqrt(laplacianSquaredSum / static_cast<double>(std::max<std::size_t>(laplacianSampleCount, 1U)));
+    metrics.horizontalBandingRootMeanSquare =
+        std::sqrt(bandingSquaredSum / static_cast<double>(std::max<std::size_t>(rowMeans.size() - 2U, 1U)));
+    const std::size_t percentileIndex =
+        std::min(luminanceGrid.size() - 1U, static_cast<std::size_t>(0.95 * static_cast<double>(luminanceGrid.size())));
+    std::nth_element(luminanceGrid.begin(), luminanceGrid.begin() + static_cast<std::ptrdiff_t>(percentileIndex),
+                     luminanceGrid.end());
+    metrics.percentile95Luminance = luminanceGrid[percentileIndex];
+    return metrics;
+}
+
+struct TerrainTileContrastMetrics {
+    double minimumTileLuminance = 0.0;
+    double maximumTileLuminance = 0.0;
+    double tileLuminanceRange = 0.0;
+    double tileStandardDeviation = 0.0;
+};
+
+[[nodiscard]] TerrainTileContrastMetrics computeTerrainTileContrastMetrics(const SDL_Surface& surface, int startX,
+                                                                           int startY, int patchWidth, int patchHeight,
+                                                                           int tileColumns, int tileRows) {
+    TerrainTileContrastMetrics metrics{};
+    if (tileColumns <= 0 || tileRows <= 0 || patchWidth <= 0 || patchHeight <= 0) {
+        return metrics;
+    }
+    const int tileWidth = patchWidth / tileColumns;
+    const int tileHeight = patchHeight / tileRows;
+    if (tileWidth <= 0 || tileHeight <= 0) {
+        return metrics;
+    }
+    std::vector<double> tileLuminances;
+    tileLuminances.reserve(static_cast<std::size_t>(tileColumns) * static_cast<std::size_t>(tileRows));
+    double tileSum = 0.0;
+    double minimumTile = std::numeric_limits<double>::infinity();
+    double maximumTile = -std::numeric_limits<double>::infinity();
+    for (int tileRow = 0; tileRow < tileRows; ++tileRow) {
+        for (int tileColumn = 0; tileColumn < tileColumns; ++tileColumn) {
+            const auto tileStatistics = measureSurfacePatchColor(surface, startX + tileColumn * tileWidth,
+                                                                 startY + tileRow * tileHeight, tileWidth, tileHeight);
+            tileLuminances.push_back(tileStatistics.meanLuminance);
+            tileSum += tileStatistics.meanLuminance;
+            minimumTile = std::min(minimumTile, tileStatistics.meanLuminance);
+            maximumTile = std::max(maximumTile, tileStatistics.meanLuminance);
+        }
+    }
+    const double tileMean = tileSum / static_cast<double>(tileLuminances.size());
+    double varianceSum = 0.0;
+    for (const double tileValue : tileLuminances) {
+        const double deviation = tileValue - tileMean;
+        varianceSum += deviation * deviation;
+    }
+    metrics.minimumTileLuminance = minimumTile;
+    metrics.maximumTileLuminance = maximumTile;
+    metrics.tileLuminanceRange = maximumTile - minimumTile;
+    metrics.tileStandardDeviation = std::sqrt(varianceSum / static_cast<double>(tileLuminances.size()));
+    return metrics;
 }
 
 [[nodiscard]] double integratePhaseFunctionSphericalNormalization(auto&& phaseEvaluator) noexcept {
@@ -596,12 +726,110 @@ bool verifyVolumetricCloudsGpu(render::device::GraphicsDevice&) {
                 activeMemory.volumetricBeerShadowMapBytes + activeMemory.planetSurfaceSkyBytes;
             constexpr std::size_t thirtyTwoMebibytes = 32U * 1024U * 1024U;
 
+            // 7. #873 Volumetric Cloud Visual-Audit Regression Guards:
+            //    (a) Live HG+Draine silver-lining rim boost near a low 14-deg Sun vs. 90-deg orthogonal sky azimuth;
+            //    (b) 2x2 Bayer moving-camera temporal stability facing the 14-deg Sun (zero checkerboard/banding);
+            //    (c) Dappled broken-cumulus Beer cloud-shadow spatial contrast across sunlit terrain;
+            //    (d) Alpine Low 3D terrain-cloud wrapping & fly-through continuity across a 520 m peak.
+            auto cumulusHighOptics = modernOptics;
+            cumulusHighOptics.cloudDeckAltitudeCoverageAndExtinction = {1500.0f, 2200.0f, 0.45f, 0.0155f};
+            cumulusHighOptics.cloudAlbedoAndPhaseAsymmetry = {0.97f, 0.985f, 1.00f, 0.85f};
+            const auto lowFourteenDegreeSunLayout =
+                buildVolumetricCloudTestSkyLayout(glm::normalize(glm::dvec3{0.9703, 0.2419, 0.0}), false);
+
+            const auto silverLiningForwardExplorer =
+                makeTestSurfaceExplorer(true, 725.0, 0.5 * std::numbers::pi + 0.14, 0.24, {180'000.0, 180'000.0});
+            const auto silverLiningSideExplorer =
+                makeTestSurfaceExplorer(true, 725.0, 0.0, 0.24, {180'000.0, 180'000.0});
+            surfaceRenderer.resetVolumetricCloudTemporalState();
+            const auto silverLiningForwardFrame = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, silverLiningForwardExplorer, nullptr,
+                lowFourteenDegreeSunLayout, modernAtmosphere, cumulusHighOptics, false, 320U, 200U);
+            const auto silverLiningSideFrame = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, silverLiningSideExplorer, nullptr,
+                lowFourteenDegreeSunLayout, modernAtmosphere, cumulusHighOptics, false, 320U, 200U);
+
+            auto movingCameraExplorer =
+                makeTestSurfaceExplorer(true, 725.0, 0.5 * std::numbers::pi + 0.14, 0.16, {180'000.0, 180'000.0});
+            surfaceRenderer.resetVolumetricCloudTemporalState();
+            PresentedFrame::Surface movingCameraFinalFrame{nullptr, SDL_DestroySurface};
+            bool movingTemporalReprojectionEngaged = false;
+            for (int frameIndex = 0; frameIndex < 6; ++frameIndex) {
+                movingCameraFinalFrame = renderVolumetricCloudProbeFrame(
+                    headlessDevice, surfaceRenderer, skyTextures, movingCameraExplorer, nullptr,
+                    lowFourteenDegreeSunLayout, modernAtmosphere, cumulusHighOptics, true, 640U, 360U, {}, {},
+                    static_cast<double>(frameIndex) * 0.016);
+                movingTemporalReprojectionEngaged |=
+                    surfaceRenderer.planetSurfaceSkyRenderer().lastFrameUsedTemporalReprojection();
+                movingCameraExplorer.yawRadians += 0.014;
+                movingCameraExplorer.chartMeters.x += 5.0;
+                movingCameraExplorer.chartMeters.y += 2.0;
+            }
+
+            const auto shadowOverviewExplorer = makeTestSurfaceExplorer(true, 1200.0, 0.40, -0.08, {0.0, 0.0});
+            const auto clearOverviewWarmup = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, shadowOverviewExplorer, &snowRelief, daySunLayout,
+                modernAtmosphere, clearOptics, false, 320U, 200U);
+            const auto clearOverviewFrame = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, shadowOverviewExplorer, &snowRelief, daySunLayout,
+                modernAtmosphere, clearOptics, false, 320U, 200U);
+            const auto cumulusOverviewFrame = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, shadowOverviewExplorer, &snowRelief, daySunLayout,
+                modernAtmosphere, cumulusHighOptics, false, 320U, 200U);
+
+            const auto alpinePeakExplorer = makeTestSurfaceExplorer(true, 260.0, 0.0, 0.04, {0.0, 0.0});
+            const auto alpinePeakRelief = buildSyntheticSurfaceRelief(
+                alpinePeakExplorer, volumetricCloudTestPlanetRadiusMeters, 40.0, 128U, 8731U,
+                [](double eastMeters, double southMeters, double& elevationMetersOut, float& temperatureKelvinOut,
+                   glm::vec3& matteAlbedoOut) {
+                    const double ridgeOffsetSouth = southMeters + 1200.0;
+                    const double radialSquared = eastMeters * eastMeters + ridgeOffsetSouth * ridgeOffsetSouth;
+                    elevationMetersOut = 520.0 * std::exp(-radialSquared / (450.0 * 450.0));
+                    temperatureKelvinOut = 278.0f;
+                    matteAlbedoOut = {0.36f, 0.34f, 0.32f};
+                });
+            auto alpineLowOptics = modernOptics;
+            alpineLowOptics.cloudDeckAltitudeCoverageAndExtinction = {180.0f, 920.0f, 0.45f, 0.0125f};
+            alpineLowOptics.rayleighOpticalDepthAndMieAsymmetry.w = 0.85f;
+            surfaceRenderer.resetVolumetricCloudTemporalState();
+            const auto alpineClearFrame = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, alpinePeakExplorer, &alpinePeakRelief, daySunLayout,
+                modernAtmosphere, clearOptics, false, 320U, 200U);
+            surfaceRenderer.resetVolumetricCloudTemporalState();
+            const auto alpineCloudWarmup = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, alpinePeakExplorer, &alpinePeakRelief, daySunLayout,
+                modernAtmosphere, alpineLowOptics, true, 320U, 200U, {}, {}, 0.0);
+            const auto alpineCloudFlythroughFrame = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, alpinePeakExplorer, &alpinePeakRelief, daySunLayout,
+                modernAtmosphere, alpineLowOptics, true, 320U, 200U, {}, {}, 0.016);
+
+            // (e) Wind-drift temporal parallax tracking on a stationary equatorial camera looking North across
+            //     Alpine Low clouds while advancing wind time by 1.75 s (24.5 m tangential cloud drift).
+            auto equatorialDriftExplorer = makeTestSurfaceExplorer(true, 40.0, 0.0, 0.55, {0.0, 0.0});
+            equatorialDriftExplorer.up = {1.0, 0.0, 0.0};
+            equatorialDriftExplorer.east = {0.0, 0.0, 1.0};
+            equatorialDriftExplorer.south = {0.0, -1.0, 0.0};
+            surfaceRenderer.resetVolumetricCloudTemporalState();
+            PresentedFrame::Surface windDriftTemporalFrame{nullptr, SDL_DestroySurface};
+            for (int frameIndex = 0; frameIndex < 8; ++frameIndex) {
+                windDriftTemporalFrame = renderVolumetricCloudProbeFrame(
+                    headlessDevice, surfaceRenderer, skyTextures, equatorialDriftExplorer, nullptr, daySunLayout,
+                    modernAtmosphere, alpineLowOptics, true, 320U, 200U, {}, {},
+                    static_cast<double>(frameIndex) * 0.25);
+            }
+            surfaceRenderer.resetVolumetricCloudTemporalState();
+            const auto windDriftReferenceFrame = renderVolumetricCloudProbeFrame(
+                headlessDevice, surfaceRenderer, skyTextures, equatorialDriftExplorer, nullptr, daySunLayout,
+                modernAtmosphere, alpineLowOptics, false, 320U, 200U, {}, {}, 7.0 * 0.25);
+
             if (vacuumFrame && snowWarmup && snowCloudFrame && oceanWarmup && oceanCloudFrame && desertWarmup &&
                 desertCloudFrame && nightNoPlumeFrame && nightLavaPlumeFrame && clearGroundWarmup && clearGroundFrame &&
                 overcastGroundFrame && plumeShadowGroundFrame && brokenCloudGroundFrame &&
                 brokenCloudPlumeShadowFrame && flightBaselineFrame && flightPuffStepZero && flightPuffFrame &&
                 overcastBaselineFrame && overcastCarvedStepZero && overcastCarvedFrame && nonTemporalReferenceFrame &&
-                temporalConvergedFrame) {
+                temporalConvergedFrame && silverLiningForwardFrame && silverLiningSideFrame && movingCameraFinalFrame &&
+                clearOverviewWarmup && clearOverviewFrame && cumulusOverviewFrame && alpineClearFrame &&
+                alpineCloudWarmup && alpineCloudFlythroughFrame && windDriftTemporalFrame && windDriftReferenceFrame) {
                 const auto snowPatch = measureSurfacePatchColor(*snowCloudFrame, 40, 20, 240, 80);
                 const auto oceanPatch = measureSurfacePatchColor(*oceanCloudFrame, 40, 20, 240, 80);
                 const auto desertPatch = measureSurfacePatchColor(*desertCloudFrame, 40, 20, 240, 80);
@@ -625,6 +853,26 @@ bool verifyVolumetricCloudsGpu(render::device::GraphicsDevice&) {
                 const double snowRedOverBlue = snowPatch.meanRed / std::max(snowPatch.meanBlue, 1.0);
                 const double desertRedOverBlue = desertPatch.meanRed / std::max(desertPatch.meanBlue, 1.0);
 
+                // #873 quality & interaction metrics:
+                // Patch [156..266] sits ~6..33 deg from the Sun (well clear of the 0.27-deg solar disc at x~134)
+                // to isolate the forward HG+Draine diffraction silver-lining rim vs. 90-deg orthogonal side scattering.
+                const auto forwardSilverLiningMetrics =
+                    computeSkyRegionQualityMetrics(*silverLiningForwardFrame, 156, 16, 110, 100);
+                const auto sideScatterCloudMetrics =
+                    computeSkyRegionQualityMetrics(*silverLiningSideFrame, 156, 16, 110, 100);
+                const auto movingCameraSkyMetrics =
+                    computeSkyRegionQualityMetrics(*movingCameraFinalFrame, 64, 18, 512, 160);
+                const auto clearTerrainContrast =
+                    computeTerrainTileContrastMetrics(*clearOverviewFrame, 20, 96, 280, 96, 8, 4);
+                const auto cumulusTerrainContrast =
+                    computeTerrainTileContrastMetrics(*cumulusOverviewFrame, 20, 96, 280, 96, 8, 4);
+                const double alpineCloudSignalDelta =
+                    computeMeanAbsoluteRgbDifference(*alpineClearFrame, *alpineCloudFlythroughFrame, 40, 20, 240, 140);
+                const auto alpineFlythroughSkyMetrics =
+                    computeSkyRegionQualityMetrics(*alpineCloudFlythroughFrame, 40, 20, 240, 140);
+                const double windDriftTemporalError = computeMeanAbsoluteRgbDifference(
+                    *windDriftReferenceFrame, *windDriftTemporalFrame, 32, 16, 256, 120);
+
                 std::printf("[volumetric-clouds] #811 mie=(exactErr=%.2e regErr=%.2e minGlory/90=%.2fx) "
                             "#807 bounce=(snowL=%.1f oceanL=%.1f desertR/B=%.3f snowR/B=%.3f nightBaseR=%.1f "
                             "nightLava=(R=%.1f,B=%.1f) vram=%zuB) "
@@ -632,7 +880,10 @@ bool verifyVolumetricCloudsGpu(render::device::GraphicsDevice&) {
                             "cloudyBaseL=%.1f cloudyPlumeL=%.1f vram=%zuB) "
                             "#624 clouds=(puffDelta=%.2f carveDelta=%.2f rollbackOk=%d temporalEngaged=%d "
                             "temporalErr=%.2f gpu1440=(full=%.3fms temporal=%.3fms clear=%.3fms delta=%.3fms) "
-                            "vram=(vacuum=%zuB active=%.2fMiB))\n",
+                            "vram=(vacuum=%zuB active=%.2fMiB)) "
+                            "#873 polish=(silverP95=(fwd=%.1f side=%.1f) moving=(engaged=%d luma=%.1f lapRms=%.2f "
+                            "bandRms=%.3f) dappled=(clrRange=%.1f cumRange=%.1f clrStd=%.2f cumStd=%.2f) "
+                            "alpine=(delta=%.2f maxRowJump=%.2f) windDriftErr=%.2f)\n",
                             worstExactNormalizationError, worstRegularizedNormalizationError, minimumGloryToSideRatio,
                             snowPatch.meanLuminance, oceanPatch.meanLuminance, desertRedOverBlue, snowRedOverBlue,
                             nightBasePatch.meanRed, nightLavaPatch.meanRed, nightLavaPatch.meanBlue,
@@ -643,7 +894,15 @@ bool verifyVolumetricCloudsGpu(render::device::GraphicsDevice&) {
                             cancelRollbackPassed ? 1 : 0, temporalReprojectionEngaged ? 1 : 0, temporalConvergenceError,
                             fullResolution1440Milliseconds, temporal1440Milliseconds, clearSky1440Milliseconds,
                             cloudSystem1440DeltaMilliseconds, vacuumNewCloudSystemBytes,
-                            static_cast<double>(activeNewCloudSystemBytes) / (1024.0 * 1024.0));
+                            static_cast<double>(activeNewCloudSystemBytes) / (1024.0 * 1024.0),
+                            forwardSilverLiningMetrics.percentile95Luminance,
+                            sideScatterCloudMetrics.percentile95Luminance, movingTemporalReprojectionEngaged ? 1 : 0,
+                            movingCameraSkyMetrics.meanLuminance, movingCameraSkyMetrics.laplacianRootMeanSquare,
+                            movingCameraSkyMetrics.horizontalBandingRootMeanSquare,
+                            clearTerrainContrast.tileLuminanceRange, cumulusTerrainContrast.tileLuminanceRange,
+                            clearTerrainContrast.tileStandardDeviation, cumulusTerrainContrast.tileStandardDeviation,
+                            alpineCloudSignalDelta, alpineFlythroughSkyMetrics.maximumVerticalRowJump,
+                            windDriftTemporalError);
 
                 const bool terrainBouncePassed = (activeMemory.terrainBounceRadianceMapBytes >= 32'768U) &&
                                                  (activeMemory.terrainBounceRadianceMapBytes <= 64U * 1024U) &&
@@ -668,8 +927,19 @@ bool verifyVolumetricCloudsGpu(render::device::GraphicsDevice&) {
                     (temporal1440Milliseconds < fullResolution1440Milliseconds) &&
                     (cloudSystem1440DeltaMilliseconds <= 1.6);
 
+                const bool cloudPolishAuditPassed =
+                    (forwardSilverLiningMetrics.percentile95Luminance >
+                     sideScatterCloudMetrics.percentile95Luminance * 1.15) &&
+                    movingTemporalReprojectionEngaged && (movingCameraSkyMetrics.meanLuminance > 30.0) &&
+                    (movingCameraSkyMetrics.laplacianRootMeanSquare < 4.5) &&
+                    (movingCameraSkyMetrics.horizontalBandingRootMeanSquare < 0.70) &&
+                    (cumulusTerrainContrast.tileLuminanceRange > clearTerrainContrast.tileLuminanceRange + 6.0) &&
+                    (cumulusTerrainContrast.tileStandardDeviation > clearTerrainContrast.tileStandardDeviation + 1.5) &&
+                    (alpineCloudSignalDelta > 3.0) && (alpineFlythroughSkyMetrics.maximumVerticalRowJump < 16.0) &&
+                    (windDriftTemporalError < 4.5);
+
                 passed = miePhaseAnalyticalPassed && terrainBouncePassed && beerShadowMapPassed &&
-                         multiLayerCloudsAndTemporalPassed;
+                         multiLayerCloudsAndTemporalPassed && cloudPolishAuditPassed;
             }
         }
         skyTextures.release();

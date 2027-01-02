@@ -1,6 +1,6 @@
-// Depth-bounded foreground 3D volumetric cloud and high-cirrus aerial perspective for chart-space terrain pixels.
-// Uses an exact convex-ball early-out (zero cloud cost when observer and terrain both sit below cloud base) and
-// transforms chart vectors into planetary world space so foreground clouds match PlanetSurfaceSky seamlessly.
+// Cohesive depth-bounded foreground 3D volumetric cloud and high-cirrus aerial perspective for chart-space terrain
+// pixels (252 lines). Uses an exact convex-ball early-out (zero cloud cost when observer and terrain both sit below
+// cloud base) and transforms chart vectors into planetary world space so foreground clouds match PlanetSurfaceSky.
 #pragma once
 
 #include "planet-surface/AtmosphereLookupUniforms.slang"
@@ -106,7 +106,7 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0,
     float precomputedViewDistanceMeters = -1.0, float precomputedSurfaceRadiusMeters = -1.0,
     float3 precomputedRadialUpUnit = float3(0.0, 0.0, 0.0), float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0),
-    bool deferNearFieldToVolumetricFog = false
+    bool deferNearFieldToVolumetricFog = false, float cloudWindDriftSeconds = 0.0
 ) {
     airTransmittanceOut = float3(1.0, 1.0, 1.0);
     airInscatterOut = float3(0.0, 0.0, 0.0);
@@ -127,10 +127,10 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         localObserverPositionMeters, surfacePointMeters, planetRadiusMeters, optics,
         mayIntersectCumulus, mayIntersectCirrus
     );
-    // The 64x36x32 aerial perspective froxel volume integrates 6-band spectral air continuously for ground-level rays
-    // below cloud decks, while rays intersecting mountain-wrapping cumulus or high-altitude cirrus take the exact
-    // depth-clipped per-pixel path so mountain silhouettes piercing clouds and high horizons stay razor crisp.
-    if (!enableLunarEclipse && !mayIntersectCumulus && !mayIntersectCirrus &&
+    // The 64x36x32 aerial perspective froxel volume integrates 6-band spectral air and thin high-altitude cirrus
+    // continuously, while rays intersecting mountain-wrapping 3D cumulus take the exact depth-clipped per-pixel path
+    // so mountain silhouettes piercing volumetric clouds stay razor crisp.
+    if (!enableLunarEclipse && !mayIntersectCumulus &&
         lookupUniforms.aerialRangeAndLookupFlags.z > 0.5) {
         sampleAerialPerspectiveFroxelVolumeWithHorizonTail(
             aerialInscatterVolume, aerialOpticalDepthVolume, lookupUniforms, clipPositionPixels, viewDistanceMeters,
@@ -185,7 +185,7 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
                 solarLuminosityScale, worldMoonDirectionUnit, lunarIrradianceScale, worldObserverPositionMeters,
                 planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians, optics, clipPositionPixels,
                 midLayerSample, worldEclipseGeometry, enableLunarEclipse, viewDistanceMeters, lunarEclipseUmbraWeight,
-                terrainBounceRadianceRgb
+                terrainBounceRadianceRgb, cloudWindDriftSeconds
             );
         }
 
@@ -196,7 +196,7 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
             rawCirrusSample = evaluateHighCirrusCloudSheet(
                 worldViewDirectionUnit, worldSunDirectionUnit, solarLuminosityScale, worldObserverPositionMeters,
                 planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians, optics, worldEclipseGeometry,
-                enableLunarEclipse, viewDistanceMeters
+                enableLunarEclipse, viewDistanceMeters, cloudWindDriftSeconds
             );
         }
         const HighCirrusDualCrossingSample cirrusSample =
@@ -228,7 +228,8 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     bool enableLunarEclipse, float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld,
     float2 clipPositionPixels, float lunarEclipseUmbraDepth = 0.0,
     float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0,
-    float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0), bool deferNearFieldToVolumetricFog = false
+    float3 terrainBounceRadianceRgb = float3(0.0, 0.0, 0.0), bool deferNearFieldToVolumetricFog = false,
+    float cloudWindDriftSeconds = 0.0
 ) {
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     float3 airInscatter = float3(0.0, 0.0, 0.0);
@@ -239,7 +240,8 @@ float3 applySurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         densityScaleHeightMeters, atmospherePressureScale, solarAngularRadiusRadians, optics, localEclipseGeometry,
         enableLunarEclipse, chartEastWorld, chartUpWorld, chartSouthWorld, clipPositionPixels,
         airTransmittance, airInscatter, lunarEclipseUmbraDepth, valleyHazeParameters, precomputedNormalizedEyeHeight,
-        -1.0, -1.0, float3(0.0, 0.0, 0.0), terrainBounceRadianceRgb, deferNearFieldToVolumetricFog
+        -1.0, -1.0, float3(0.0, 0.0, 0.0), terrainBounceRadianceRgb, deferNearFieldToVolumetricFog,
+        cloudWindDriftSeconds
     );
     const half3 safeSurfaceRadiance = clampLinearRadianceToSafeHalf3(surfaceRadiance);
     const half3 safeTransmittance = half3(saturate(airTransmittance));

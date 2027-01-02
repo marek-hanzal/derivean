@@ -19,7 +19,7 @@ VolumetricCloudSample evaluateHighCirrusShellCrossing(
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale, float planetRadiusMeters,
     float densityScaleHeightMeters, float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics,
     float cirrusOpticalDepthPeak, float cirrusCoverage, float cirrusPhase, EclipseGeometry eclipseGeometry,
-    bool enableLunarEclipse
+    bool enableLunarEclipse, float windDriftAngleRadians = 0.0
 ) {
     VolumetricCloudSample sample;
     sample.radiance = float3(0.0, 0.0, 0.0);
@@ -43,8 +43,9 @@ VolumetricCloudSample evaluateHighCirrusShellCrossing(
     const float hitRadiusMeters = sqrt(max(hitRadiusSquared, 1.0));
     const float3 hitUnitDirection = hitPosition / hitRadiusMeters;
 
-    // Anisotropic jet-stream sheared fibrous cirrus streaks + Rossby wave meander + band-limited wavelets.
-    const float3 sheared = applyCloudCoriolisShear(hitUnitDirection);
+    // Anisotropic jet-stream sheared fibrous cirrus streaks + Rossby wave meander + crisp band-limited mare's-tail
+    // filaments at realistic 4-22 km visible sky scales (foreshortening-aware footprint band-limits grazing horizons).
+    const float3 sheared = applyCloudCoriolisShear(hitUnitDirection, windDriftAngleRadians * 1.85);
     const float rossbyWave = evaluateCloudValueNoise3D(sheared * 5.2 + float3(3.1, 1.7, 6.4));
     const float3 jetWarp = float3(rossbyWave - 0.5, 0.30 * (rossbyWave - 0.5), 0.5 - rossbyWave);
     const float3 warped = sheared + 0.055 * jetWarp;
@@ -54,14 +55,26 @@ VolumetricCloudSample evaluateHighCirrusShellCrossing(
     const float cirrusStreak = evaluateCloudValueNoise3D(
         float3(warped.x * 54.0, warped.y * 148.0, warped.z * 54.0) + float3(9.1, 3.4, 1.9)
     );
+    const float grazingSlopeCosine = max(abs(dot(hitUnitDirection, viewDirectionUnit)), 0.12);
     const float pixelFootprintMeters = hitDistanceFromObserver * 0.0012;
-    const float waveletWeight = 1.0 - smoothstep(1800.0, 6500.0, pixelFootprintMeters);
+    const float foreshortenedFootprintMeters = pixelFootprintMeters / grazingSlopeCosine;
+    const float waveletWeight = 1.0 - smoothstep(1400.0, 4800.0, foreshortenedFootprintMeters);
+    const float fineFilamentWeight = (1.0 - smoothstep(15.0, 40.0, pixelFootprintMeters)) *
+        (1.0 - smoothstep(10000.0, 20000.0, hitDistanceFromObserver));
     float cirrusField = 0.56 * cirrusBand + 0.44 * cirrusStreak;
     if (waveletWeight > 0.01) {
         const float cirrocumulusRipple = evaluateCloudValueNoise3D(
             float3(warped.x * 240.0, warped.y * 420.0, warped.z * 240.0) + float3(5.6, 1.2, 7.8)
         );
         cirrusField = lerp(cirrusField, 0.80 * cirrusField + 0.20 * cirrocumulusRipple, waveletWeight);
+    }
+    if (fineFilamentWeight > 0.01) {
+        const float3 windSweptCoordinates = float3(warped.x * 540.0, warped.y * 1280.0, warped.z * 540.0);
+        const float filamentWarp = evaluateCloudValueNoise3D(windSweptCoordinates * 0.35 + float3(1.4, 6.2, 3.7)) - 0.5;
+        const float maresTailStreak = evaluateCloudValueNoise3D(
+            windSweptCoordinates + float3(filamentWarp * 2.0, filamentWarp * 0.7, -filamentWarp * 2.0) + float3(11.3, 4.8, 2.7)
+        );
+        cirrusField = saturate(cirrusField + (maresTailStreak - 0.5) * (0.16 * fineFilamentWeight));
     }
 
     const float threshold = lerp(0.85, 0.40, cirrusCoverage);
@@ -125,7 +138,7 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     float3 observerPositionMeters, float planetRadiusMeters, float densityScaleHeightMeters,
     float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false,
-    float maximumSurfaceDistanceMeters = -1.0
+    float maximumSurfaceDistanceMeters = -1.0, float cloudWindDriftSeconds = 0.0
 ) {
     HighCirrusDualCrossingSample result;
     result.nearCrossing = makeEmptyVolumetricCloudSample();
@@ -189,21 +202,34 @@ HighCirrusDualCrossingSample evaluateHighCirrusCloudSheet(
     );
     const float cirrusPhase = lerp(atmosphericInverseFourPi, directionalCirrusPhase, 0.62);
 
+    const float windDriftAngleRadians =
+        computeVolumetricCloudWindDriftAngleRadians(cloudWindDriftSeconds, planetRadiusMeters);
     if (clippedFirstSpanMeters > 1.0e-3) {
-        result.nearCrossing = evaluateHighCirrusShellCrossing(
+        const VolumetricCloudSample firstCirrusSample = evaluateHighCirrusShellCrossing(
             0.5 * (firstEntryMeters + firstExitMeters), firstPathFactor, rayFrame.observerProjectionMeters,
             rayFrame.closestPointMeters, viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, planetRadiusMeters,
             densityScaleHeightMeters, solarAngularRadiusRadians, optics, cirrusOpticalDepthPeak, cirrusCoverage,
-            cirrusPhase, eclipseGeometry, enableLunarEclipse
+            cirrusPhase, eclipseGeometry, enableLunarEclipse, windDriftAngleRadians
         );
+        // Route crossings strictly by closest-approach half-chord (s <= 0 vs s > 0) matching VolumetricCloudMidLayerCore
+        // so pitch=0 grazing rays below the shell route ascending-half crossings cleanly without flipping straddling
+        // inner-tangent chords at high altitude.
+        const bool firstOnAscendingHalf = (rayFrame.observerProjectionMeters < 0.0) && (firstEntryMeters >= 0.0);
+        if (firstOnAscendingHalf) {
+            result.farCrossing = firstCirrusSample;
+        } else {
+            result.nearCrossing = firstCirrusSample;
+        }
     }
     if (clippedSecondSpanMeters > 1.0e-3) {
-        result.farCrossing = evaluateHighCirrusShellCrossing(
+        const VolumetricCloudSample secondCirrusSample = evaluateHighCirrusShellCrossing(
             0.5 * (secondEntryMeters + secondExitMeters), secondPathFactor,
             rayFrame.observerProjectionMeters, rayFrame.closestPointMeters, viewDirectionUnit, sunDirectionUnit,
             solarLuminosityScale, planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians, optics,
-            cirrusOpticalDepthPeak, cirrusCoverage, cirrusPhase, eclipseGeometry, enableLunarEclipse
+            cirrusOpticalDepthPeak, cirrusCoverage, cirrusPhase, eclipseGeometry, enableLunarEclipse,
+            windDriftAngleRadians
         );
+        result.farCrossing = compositeTwoVolumetricCloudSamples(result.farCrossing, secondCirrusSample);
     }
     return result;
 }

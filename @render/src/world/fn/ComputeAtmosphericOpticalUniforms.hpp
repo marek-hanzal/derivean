@@ -167,7 +167,7 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         const double silicateCloudShare = cloudSum > 0.0 ? std::clamp(silicateCloudCoverage / cloudSum, 0.0, 1.0) : 0.0;
         const double waterBaseAltitude = std::clamp(0.22 * scaleHeightMeters, 1500.0, 12'000.0);
         const double waterThickness = std::clamp((0.28 + 0.35 * denseSteamBoost) * scaleHeightMeters, 1600.0, 18'000.0);
-        const double waterExtinction = (0.0042 + 0.0088 * denseSteamBoost) * (2500.0 / waterThickness);
+        const double waterExtinction = (0.0049 + 0.0112 * denseSteamBoost) * (2500.0 / waterThickness);
         const double silicateBaseAltitude = std::clamp(0.65 * scaleHeightMeters, 8000.0, 60'000.0);
         const double silicateThickness = std::clamp(0.55 * scaleHeightMeters, 6000.0, 45'000.0);
         const double silicateExtinction = 0.0018 * (10'000.0 / silicateThickness);
@@ -182,7 +182,7 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
             cloudCoverageFade);
         cloudAlbedo = glm::mix(glm::vec3{0.96f, 0.98f, 1.00f}, glm::vec3{1.00f, 0.62f, 0.34f},
                                static_cast<float>(silicateCloudShare));
-        cloudPhaseAsymmetry = static_cast<float>(0.76 - 0.14 * silicateCloudShare);
+        cloudPhaseAsymmetry = static_cast<float>(0.80 - 0.16 * silicateCloudShare);
     }
 
     // High-altitude freezing-tropopause ice-crystal cirrus sheets (~7-11 km on temperate humid planets).

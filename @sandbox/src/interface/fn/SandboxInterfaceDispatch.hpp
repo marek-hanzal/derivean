@@ -3,6 +3,7 @@
 #include "interface/schema/SandboxInterfaceCallbacks.hpp"
 #include "scene/constant/SandboxSceneCatalog.hpp"
 #include "scene/schema/SandboxLightingPreset.hpp"
+#include "scene/schema/SandboxWeatherPreset.hpp"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -14,6 +15,7 @@ namespace derivean::sandbox::detail {
 
 inline constexpr std::string_view sceneButtonPrefix = "scene_";
 inline constexpr std::string_view lightingButtonPrefix = "lighting_";
+inline constexpr std::string_view weatherButtonPrefix = "weather_";
 
 inline void assignElementText(Rml::ElementDocument& document, const std::string& elementIdentifier,
                               const std::string& text) {
@@ -59,6 +61,13 @@ inline void routeSandboxInterfaceClick(Rml::Event& event, const SandboxInterface
         const auto preset = parseSandboxLightingPreset(identifier.substr(lightingButtonPrefix.size()));
         if (preset && callbacks.onSelectLightingPreset) {
             callbacks.onSelectLightingPreset(*preset);
+        }
+        return;
+    }
+    if (identifier.starts_with(weatherButtonPrefix)) {
+        const auto preset = parseSandboxWeatherPreset(identifier.substr(weatherButtonPrefix.size()));
+        if (preset && callbacks.onSelectWeatherPreset) {
+            callbacks.onSelectWeatherPreset(*preset);
         }
         return;
     }

@@ -20,9 +20,10 @@ VolumetricCloudSample marchMultiLayerLowCloudSingleSpan(
     ActiveCloudSpanState activeSpan, float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale,
     float planetRadiusMeters, float spanEntryMeters, float spanLengthMeters, float spanOffsetBaseMeters,
     VolumetricCloudDualSpanGrid grid, int startStepIndex, int endStepIndex, float priorTransmittance,
-    float maximumSurfaceDistanceMeters, bool advectionActive
+    float maximumSurfaceDistanceMeters, bool advectionActive, float windDriftAngleRadians,
+    float pixelAngularRadians
 ) {
-    static const int totalStepCount = 24;
+    static const int totalStepCount = 36;
     const float inverseThickness = 1.0 / context.cloudThicknessMeters;
     const float inverseSpanMeters = 1.0 / max(spanLengthMeters, 1.0e-3);
     const float spanOffsetLimitMeters = spanOffsetBaseMeters + spanLengthMeters;
@@ -49,7 +50,8 @@ VolumetricCloudSample marchMultiLayerLowCloudSingleSpan(
         const VolumetricCloudStepGeometry stepGeometry = evaluateLowCloudStepGeometry(
             context.rayFrame, activeSpan, viewDirectionUnit, context.innerRadiusMeters, inverseThickness,
             inverseSpanMeters, spanEntryMeters, spanOffsetBaseMeters, rawStepMeters, clampedStartMeters,
-            localStepMeters, context.ditherFraction, context.hasSurfaceDistanceLimit, maximumSurfaceDistanceMeters
+            localStepMeters, context.ditherFraction, context.hasSurfaceDistanceLimit, maximumSurfaceDistanceMeters,
+            pixelAngularRadians
         );
         if (stepGeometry.hitSurfaceLimit) {
             break;
@@ -107,7 +109,7 @@ VolumetricCloudSample marchMultiLayerLowCloudSingleSpan(
             float externalShadowOpticalDepth = context.midGeometry.active
                 ? evaluateMidLayerShadowOpticalDepthOntoLowCloud(
                       cloudShapeVolume, stepGeometry.samplePosition, sunDirectionUnit, planetRadiusMeters,
-                      context.midGeometry)
+                      context.midGeometry, windDriftAngleRadians, context.unpackedOptics.multiScatterWeight)
                 : 0.0;
             if (hasActivePlumeShadows && stepGeometry.clampedDistanceFromObserver < 48000.0) {
                 const VolumetricBeerShadowEvaluation beerShadow = evaluateVolumetricBeerShadowAtWorldPosition(
@@ -158,7 +160,8 @@ VolumetricCloudDualCrossingSample evaluateMultiLayerVolumetricClouds3D(
     float solarAngularRadiusRadians, AtmosphericOpticalUniforms optics, float2 clipPositionPixels,
     out VolumetricCloudDualCrossingSample midLayerSampleOut,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false,
-    float maximumSurfaceDistanceMeters = -1.0, float lunarEclipseUmbraWeight = 0.0
+    float maximumSurfaceDistanceMeters = -1.0, float lunarEclipseUmbraWeight = 0.0, float cloudWindDriftSeconds = 0.0,
+    float temporalDitherPhaseOffset = 0.0, float pixelAngularRadians = 0.0015
 ) {
     VolumetricCloudDualCrossingSample result;
     result.nearCrossing = makeEmptyVolumetricCloudSample();
@@ -170,18 +173,21 @@ VolumetricCloudDualCrossingSample evaluateMultiLayerVolumetricClouds3D(
     const VolumetricCloudRaySetupContext context = prepareVolumetricCloudRaySetupContext(
         viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, moonDirectionUnit, lunarIrradianceScale,
         observerPositionMeters, planetRadiusMeters, densityScaleHeightMeters, optics, clipPositionPixels,
-        eclipseGeometry, enableLunarEclipse, maximumSurfaceDistanceMeters, lunarEclipseUmbraWeight, advectionActive
+        eclipseGeometry, enableLunarEclipse, maximumSurfaceDistanceMeters, lunarEclipseUmbraWeight, advectionActive,
+        temporalDitherPhaseOffset
     );
     if (!context.anyLayerActive) {
         return result;
     }
 
+    const float windDriftAngleRadians =
+        computeVolumetricCloudWindDriftAngleRadians(cloudWindDriftSeconds, planetRadiusMeters);
     if (context.lowSpanReachable) {
-        static const int stepCount = 24;
+        static const int stepCount = 36;
         const VolumetricCloudDualSpanGrid grid = buildVolumetricCloudDualSpanGrid(context.spans, stepCount);
         const ActiveCloudSpanState firstSpanState = buildCloudSpanStateForContext(
             context, viewDirectionUnit, sunDirectionUnit, planetRadiusMeters, solarAngularRadiusRadians,
-            context.spans.firstEntryMeters, context.spans.firstExitMeters
+            context.spans.firstEntryMeters, context.spans.firstExitMeters, windDriftAngleRadians
         );
         const bool secondSpanReachable = isSecondCloudSpanReachable(context, maximumSurfaceDistanceMeters);
         if (firstSpanState.hasPossibleClouds || (advectionActive && context.entryDistanceFromObserver < 28000.0)) {
@@ -191,14 +197,14 @@ VolumetricCloudDualCrossingSample evaluateMultiLayerVolumetricClouds3D(
                 viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, planetRadiusMeters,
                 context.spans.firstEntryMeters, context.spans.firstSpanMeters, 0.0, grid, 0,
                 context.spans.hasSecondSpan ? (grid.splitStepIndex + 1) : stepCount, 1.0, maximumSurfaceDistanceMeters,
-                advectionActive
+                advectionActive, windDriftAngleRadians, pixelAngularRadians
             );
         }
         const float untaperedNearTransmittance = result.nearCrossing.transmittance;
         if (secondSpanReachable && untaperedNearTransmittance >= context.transmittanceEarlyOutThreshold) {
             const ActiveCloudSpanState secondSpanState = buildCloudSpanStateForContext(
                 context, viewDirectionUnit, sunDirectionUnit, planetRadiusMeters, solarAngularRadiusRadians,
-                context.spans.secondEntryMeters, context.spans.secondExitMeters
+                context.spans.secondEntryMeters, context.spans.secondExitMeters, windDriftAngleRadians
             );
             if (secondSpanState.hasPossibleClouds) {
                 result.farCrossing = marchMultiLayerLowCloudSingleSpan(
@@ -207,7 +213,7 @@ VolumetricCloudDualCrossingSample evaluateMultiLayerVolumetricClouds3D(
                     secondSpanState, viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, planetRadiusMeters,
                     context.spans.secondEntryMeters, context.spans.secondSpanMeters, context.spans.firstSpanMeters,
                     grid, grid.splitStepIndex, stepCount, untaperedNearTransmittance, maximumSurfaceDistanceMeters,
-                    advectionActive
+                    advectionActive, windDriftAngleRadians, pixelAngularRadians
                 );
             }
         }
@@ -227,7 +233,7 @@ VolumetricCloudDualCrossingSample evaluateMultiLayerVolumetricClouds3D(
         context.lightingContext, context.unpackedOptics, viewDirectionUnit, sunDirectionUnit, context.solarGain,
         planetRadiusMeters, context.cloudBaseAltitudeMeters, densityScaleHeightMeters, solarAngularRadiusRadians,
         context.ditherFraction, maximumSurfaceDistanceMeters, context.nearBrightCelestialDisc,
-        context.transmittanceEarlyOutThreshold, result
+        context.transmittanceEarlyOutThreshold, result, windDriftAngleRadians, pixelAngularRadians
     );
     return result;
 }

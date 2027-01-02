@@ -31,7 +31,7 @@ inline constexpr std::uint32_t volumetricCloudAdvectionThreadGroupSizeY = 8U;
 inline constexpr std::uint32_t volumetricCloudAdvectionThreadGroupSizeZ = 1U;
 
 inline constexpr std::uint32_t volumetricCloudRaymarchThreadGroupSize = 8U;
-inline constexpr std::uint32_t volumetricCloudTemporalBlockSizePixels = 4U;
+inline constexpr std::uint32_t volumetricCloudTemporalBlockSizePixels = 2U;
 inline constexpr std::uint32_t volumetricCloudTemporalCycleFrames =
     volumetricCloudTemporalBlockSizePixels * volumetricCloudTemporalBlockSizePixels;
 

@@ -1,4 +1,4 @@
-// 24-step geometrically-spaced 3D spherical volumetric cloud deck orchestrator for terrain foreground aerial
+// 36-step geometrically-spaced 3D spherical volumetric cloud deck orchestrator for terrain foreground aerial
 // perspective (reuses prepareVolumetricCloudRaySetupContext and compositeMidLayerIntoDualCrossing with zero clones).
 // References: Wrenninge (2012, 2013); Hoskins (2014); Schneider & Vos (2015); Schneider (2017, 2023) (docs/credits.md).
 #pragma once
@@ -14,7 +14,7 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
     out VolumetricCloudDualCrossingSample midLayerSampleOut,
     EclipseGeometry eclipseGeometry = (EclipseGeometry)0, bool enableLunarEclipse = false,
     float maximumSurfaceDistanceMeters = -1.0, float lunarEclipseUmbraWeight = 0.0,
-    float3 scalarTerrainBounceRadianceRgb = float3(0.0, 0.0, 0.0)
+    float3 scalarTerrainBounceRadianceRgb = float3(0.0, 0.0, 0.0), float cloudWindDriftSeconds = 0.0
 ) {
     VolumetricCloudDualCrossingSample result;
     result.nearCrossing = makeEmptyVolumetricCloudSample();
@@ -30,12 +30,14 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
         return result;
     }
 
+    const float windDriftAngleRadians =
+        computeVolumetricCloudWindDriftAngleRadians(cloudWindDriftSeconds, planetRadiusMeters);
     if (context.lowSpanReachable) {
-        static const int stepCount = 24;
+        static const int stepCount = 36;
         const VolumetricCloudDualSpanGrid grid = buildVolumetricCloudDualSpanGrid(context.spans, stepCount);
         const ActiveCloudSpanState firstSpanState = buildCloudSpanStateForContext(
             context, viewDirectionUnit, sunDirectionUnit, planetRadiusMeters, solarAngularRadiusRadians,
-            context.spans.firstEntryMeters, context.spans.firstExitMeters
+            context.spans.firstEntryMeters, context.spans.firstExitMeters, windDriftAngleRadians
         );
         const bool secondSpanReachable = isSecondCloudSpanReachable(context, maximumSurfaceDistanceMeters);
         if (firstSpanState.hasPossibleClouds) {
@@ -48,14 +50,14 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
                 grid.inverseExponentialSpan, grid.stepRatio, context.ditherFraction, 0,
                 context.spans.hasSecondSpan ? (grid.splitStepIndex + 1) : stepCount, 1.0, maximumSurfaceDistanceMeters,
                 context.nearBrightCelestialDisc, context.midGeometry, planetRadiusMeters,
-                scalarTerrainBounceRadianceRgb
+                scalarTerrainBounceRadianceRgb, windDriftAngleRadians
             );
         }
         const float untaperedNearTransmittance = result.nearCrossing.transmittance;
         if (secondSpanReachable && untaperedNearTransmittance >= context.transmittanceEarlyOutThreshold) {
             const ActiveCloudSpanState secondSpanState = buildCloudSpanStateForContext(
                 context, viewDirectionUnit, sunDirectionUnit, planetRadiusMeters, solarAngularRadiusRadians,
-                context.spans.secondEntryMeters, context.spans.secondExitMeters
+                context.spans.secondEntryMeters, context.spans.secondExitMeters, windDriftAngleRadians
             );
             if (secondSpanState.hasPossibleClouds) {
                 result.farCrossing = marchVolumetricCloudSingleSpan(
@@ -67,7 +69,7 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
                     grid.stretchRate, grid.inverseExponentialSpan, grid.stepRatio, context.ditherFraction,
                     grid.splitStepIndex, stepCount, untaperedNearTransmittance, maximumSurfaceDistanceMeters,
                     context.nearBrightCelestialDisc, context.midGeometry, planetRadiusMeters,
-                    scalarTerrainBounceRadianceRgb
+                    scalarTerrainBounceRadianceRgb, windDriftAngleRadians
                 );
             }
         }
@@ -79,7 +81,7 @@ VolumetricCloudDualCrossingSample evaluateVolumetricCloudDeck3D(
         context.rayFrame, context.midGeometry, context.lightingContext, context.unpackedOptics, viewDirectionUnit,
         sunDirectionUnit, context.solarGain, planetRadiusMeters, context.cloudBaseAltitudeMeters,
         densityScaleHeightMeters, solarAngularRadiusRadians, context.ditherFraction, maximumSurfaceDistanceMeters,
-        context.nearBrightCelestialDisc, context.transmittanceEarlyOutThreshold, result
+        context.nearBrightCelestialDisc, context.transmittanceEarlyOutThreshold, result, windDriftAngleRadians
     );
     return result;
 }

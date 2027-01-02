@@ -20,6 +20,14 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
+namespace world {
+class VolumetricCloudNoiseTextures;
+} // namespace world
+
+namespace terrainBounce {
+class TerrainBounceRadianceMap;
+} // namespace terrainBounce
+
 namespace horizonPanorama {
 
 // RAII owner for the amortized 50-250 km panoramic horizon cache (2048x192 RGBA16F linear HDR radiance + R32_FLOAT
@@ -36,15 +44,14 @@ class HorizonPanoramaRenderer final {
     void finishSubmission(bool wasSubmitted) noexcept;
     void pollCompletedReadbacks() noexcept;
 
-    [[nodiscard]] bool prepareAndUpdateSlices(SDL_GPUCommandBuffer* commandBuffer,
-                                              const world::PlanetSurfaceUniforms& surfaceUniforms,
-                                              const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms,
-                                              SDL_GPUBuffer* columnContextClipmapBuffer,
-                                              SDL_GPUTexture* atmosphereDirectTransmittanceTexture,
-                                              const world::AtmosphereLookupSamplingUniforms& atmosphereLookupUniforms,
-                                              const world::SurfaceFrameIdentity& frameIdentity,
-                                              std::uint32_t dirtyClipmapRingMask,
-                                              bool allowProgressiveSliceStreaming) noexcept;
+    [[nodiscard]] bool prepareAndUpdateSlices(
+        SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
+        SDL_GPUTexture* atmosphereDirectTransmittanceTexture,
+        const world::AtmosphereLookupSamplingUniforms& atmosphereLookupUniforms,
+        const world::SurfaceFrameIdentity& frameIdentity, std::uint32_t dirtyClipmapRingMask,
+        bool allowProgressiveSliceStreaming, const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr,
+        const terrainBounce::TerrainBounceRadianceMap* terrainBounceRadianceMap = nullptr) noexcept;
 
     void drawComposite(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,

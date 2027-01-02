@@ -1,6 +1,7 @@
-// Cohesive cloud ray-span macro weather/sunlight initialization and branchless 2-tap solar & lunar light-marching
-// helper (~282 lines) with 1-tap Worley cauliflower detail relief, 4-octave Wrenninge phase, and Beer-Powder scattering.
-// References: Wrenninge (2012, 2013); Schneider & Vos (2015) (docs/credits.md).
+// Cohesive cloud ray-span macro weather/sunlight initialization and 5-tap solar + 2-tap lunar light-marching
+// helper (327 lines) with 1-tap Worley cauliflower detail relief, forward-unclamped HG+Draine silver lining,
+// distant inter-cloud neighbor shadowing, and Beer-Powder multi-scattering contrast.
+// References: Wrenninge (2012, 2013); Schneider & Vos (2015); Schneider (2017, 2023 Nubis) (docs/credits.md).
 #pragma once
 
 #include "world/AtmosphericScatteringCommon.slang"
@@ -43,10 +44,12 @@ VolumetricCloudLightingContext prepareVolumetricCloudLightingContext(
         exp(-midpointAltitudeMeters / unpackedOptics.groundFogScaleHeightMeters), max(midpointSolarZenith, 0.0)
     );
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
-    const float forwardAsymmetry = clamp(optics.cloudAlbedoAndPhaseAsymmetry.w, 0.45, 0.84);
+    const float forwardAsymmetry = clamp(optics.cloudAlbedoAndPhaseAsymmetry.w, 0.45, 0.88);
     context.sunWrenningePhases = half4(clamp(
         evaluateWrenningeCloudPhases(cosineScatteringAngle, forwardAsymmetry), float4(0.0), float4(65000.0)));
-    context.powderStrength = half(lerp(0.76, 0.54, smoothstep(-0.30, 0.50, cosineScatteringAngle)));
+    // Schneider & Vos (2015) Beer-Powder effect creates deep sculpted crevices when looking away/sideways from the Sun,
+    // fading cleanly to 0.0 in the forward hemisphere so thin sunlit cloud edges blaze at 100% HG+Draine silver lining.
+    context.powderStrength = half(lerp(0.86, 0.0, smoothstep(-0.15, 0.55, cosineScatteringAngle)));
     context.lowSunUndersideFactor = half(1.0 - smoothstep(0.0, 0.20, midpointSolarZenith));
     context.diffuseSolarVisibility = smoothstep(-0.14, 0.24, midpointSolarZenith) * lunarSolarVisibility;
 
@@ -102,7 +105,8 @@ ActiveCloudSpanState buildActiveCloudSpanState(
     float3 closestPointMeters, float3 viewDirectionUnit, float spanEntryRayMeters, float spanExitRayMeters,
     float planetRadiusMeters, float rayCoverageThreshold, float solarGain, float3 sunDirectionUnit,
     float solarAngularRadiusRadians, float atmosphereRadiusMeters, float safeScaleHeightMeters,
-    float inverseScaleHeight, float inverseMieScaleHeight, UnpackedAtmosphericOptics unpackedOptics
+    float inverseScaleHeight, float inverseMieScaleHeight, UnpackedAtmosphericOptics unpackedOptics,
+    float windDriftAngleRadians = 0.0
 ) {
     ActiveCloudSpanState spanState;
     spanState.startSunlight = float3(0.0, 0.0, 0.0);
@@ -124,8 +128,8 @@ ActiveCloudSpanState buildActiveCloudSpanState(
     const float3 startUnitDirection = startPosition / max(startRadiusMeters, 1.0);
     const float3 midpointUnitDirection = midpointPosition / max(midpointRadiusMeters, 1.0);
     const float3 endUnitDirection = endPosition / max(endRadiusMeters, 1.0);
-    const float startShearAngle = 0.16 * sin(startUnitDirection.y * 5.2);
-    const float endShearAngle = 0.16 * sin(endUnitDirection.y * 5.2);
+    const float startShearAngle = 0.16 * sin(startUnitDirection.y * 5.2) + windDriftAngleRadians;
+    const float endShearAngle = 0.16 * sin(endUnitDirection.y * 5.2) + windDriftAngleRadians;
     spanState.startShearRotation = float2(cos(startShearAngle), sin(startShearAngle));
     spanState.endShearRotation = float2(cos(endShearAngle), sin(endShearAngle));
     const float2 midpointShearRotation = normalize(spanState.startShearRotation + spanState.endShearRotation);
@@ -133,8 +137,8 @@ ActiveCloudSpanState buildActiveCloudSpanState(
     spanState.macroMidpoint = sampleCloudMacroField(rotateDirectionAroundSpinAxis(midpointUnitDirection, midpointShearRotation.x, midpointShearRotation.y));
     spanState.macroEnd = sampleCloudMacroField(rotateDirectionAroundSpinAxis(endUnitDirection, spanState.endShearRotation.x, spanState.endShearRotation.y));
     const float maximumMacroField = max(max(spanState.macroStart, spanState.macroMidpoint), spanState.macroEnd);
-    // Exact upper bound (shapeCharacter <= 1.0 -> max combinedField <= 0.60 * macro + 0.40).
-    spanState.hasPossibleClouds = (0.60 * maximumMacroField + 0.40 > rayCoverageThreshold);
+    // Exact upper bound (shapeCharacter <= 1.0 -> max combinedField <= 0.48 * macro + 0.52).
+    spanState.hasPossibleClouds = (0.48 * maximumMacroField + 0.52 > rayCoverageThreshold);
 
     if (spanState.hasPossibleClouds && solarGain > 0.0) {
         const float startAltitudeMeters = max(0.0, startRadiusMeters - planetRadiusMeters);
@@ -200,6 +204,40 @@ float marchVolumetricCloudMacroShadowOpticalDepth(
     return shadowOpticalDepth;
 }
 
+// 4-tap exponential sun light-march capturing local turret self-shadowing (taps 0..1), cloud body attenuation
+// (tap 2), and distant inter-cloud neighbor shadowing up to ~1.7 cloud thicknesses away (tap 3).
+float marchVolumetricCloudSolarShadowOpticalDepth(
+    Sampler3D<half4> cloudShapeVolume, float3 sampleShearedPosition, float3 sampleShearedUpDirection,
+    float3 shearedLightDirection, float lightHeightSlope, float sampleMacroField, float heightFraction,
+    float localDensity, float cloudThicknessMeters, float cloudCoverage, float rayCoverageThreshold,
+    float pixelFootprintMeters, float localStepMeters, float baseShadowMipLevel, float3 mesoscaleWarpMeters,
+    half mesoscaleEnvelope
+) {
+    static const float tapFractions[4] = {0.07, 0.20, 0.48, 1.25};
+    static const float tapWeights[4] = {0.08, 0.15, 0.25, 0.30};
+    static const float tapMipOffsets[4] = {0.35, 0.85, 1.45, 2.15};
+
+    float shadowOpticalDepth = localDensity * (0.06 * cloudThicknessMeters);
+    [unroll]
+    for (int tapIndex = 0; tapIndex < 4; ++tapIndex) {
+        const float tapDistanceMeters = tapFractions[tapIndex] * cloudThicknessMeters;
+        const float shadowHeight = heightFraction + lightHeightSlope * tapDistanceMeters;
+        if (shadowHeight <= 1.0e-4 || shadowHeight >= 0.9999) {
+            continue;
+        }
+        const float tapFootprintMeters =
+            max(pixelFootprintMeters * (1.35 + 0.80 * float(tapIndex)), localStepMeters * 0.80);
+        const float shadowDensity = evaluateVolumetricCloudShadowDensity3D(
+            cloudShapeVolume, sampleShearedPosition + shearedLightDirection * tapDistanceMeters,
+            sampleShearedUpDirection, sampleMacroField, shadowHeight, cloudCoverage, rayCoverageThreshold,
+            tapFootprintMeters, localStepMeters, baseShadowMipLevel + tapMipOffsets[tapIndex], mesoscaleWarpMeters,
+            mesoscaleEnvelope
+        );
+        shadowOpticalDepth += shadowDensity * (tapWeights[tapIndex] * cloudThicknessMeters);
+    }
+    return shadowOpticalDepth;
+}
+
 half3 evaluateVolumetricCloudSolarScattering(
     Sampler3D<half4> cloudShapeVolume, Sampler3D<half4> cloudDetailVolume, float3 sampleShearedPosition,
     float3 sampleShearedUpDirection, float3 sampleUpDirection, float3 sunDirectionUnit, float cosineShear,
@@ -207,29 +245,33 @@ half3 evaluateVolumetricCloudSolarScattering(
     float inverseThickness, float cloudCoverage, float rayCoverageThreshold, float peakExtinctionPerMeter,
     float pixelFootprintMeters, float localStepMeters, VolumetricCloudStepState stepState, float transmittance,
     half undersideShadowRelief, half powderStrength, half4 sunWrenningePhases, float3 stepDirectSunlight,
-    float extraExternalShadowOpticalDepth = 0.0
+    float multiScatterWeight = 0.0, float extraExternalShadowOpticalDepth = 0.0
 ) {
     const float sunHeightSlope = dot(sampleUpDirection, sunDirectionUnit) * inverseThickness;
     const float3 shearedSunDirection = rotateDirectionAroundSpinAxis(sunDirectionUnit, cosineShear, sineShear);
-    float shadowOpticalDepth = marchVolumetricCloudMacroShadowOpticalDepth(
+    float shadowOpticalDepth = marchVolumetricCloudSolarShadowOpticalDepth(
         cloudShapeVolume, sampleShearedPosition, sampleShearedUpDirection, shearedSunDirection, sunHeightSlope,
         sampleMacroField, heightFraction, localDensity, cloudThicknessMeters, cloudCoverage, rayCoverageThreshold,
-        pixelFootprintMeters, localStepMeters, 0.14, 0.24, 3.0, 2.0, 3.8, float(stepState.shapeMipLevel) + 0.9, 0.95,
-        stepState.mesoscaleWarpMeters, stepState.mesoscaleEnvelope
+        pixelFootprintMeters, localStepMeters, float(stepState.shapeMipLevel), stepState.mesoscaleWarpMeters,
+        stepState.mesoscaleEnvelope
     );
     half detailReliefGain = half(1.0h);
-    if (stepState.detailWeight > half(0.05h) && transmittance > 0.08) {
-        // 1-tap L1-cached sunward Worley floret probe matching primary oblique detail rotation + warp (0 extra fetches).
-        const half detailReliefWeight = stepState.detailWeight * half(smoothstep(0.08, 0.24, transmittance));
-        const float3 sunwardDetailCoordinates =
-            mul(cloudDetailRotationMatrix, sampleShearedPosition + shearedSunDirection * 240.0 + stepState.detailWarpMeters) *
-            volumetricCloudDetailInverseRepeatPerMeter;
-        const half sunwardDetailBillow =
-            cloudDetailVolume.SampleLevel(sunwardDetailCoordinates, min(float(stepState.detailMipLevel) + 0.25, 6.0)).r;
-        const half floretFacingSun = stepState.detailBillow - sunwardDetailBillow;
-        shadowOpticalDepth += float(max(half(0.0h), sunwardDetailBillow - half(0.32h)) * detailReliefWeight) *
-            (0.36 * cloudThicknessMeters * localDensity);
-        detailReliefGain = clamp(half(1.0h) + floretFacingSun * (half(0.82h) * detailReliefWeight), half(0.58h), half(1.42h));
+    if (stepState.detailWeight > half(0.05h) && transmittance > 0.06) {
+        // 1-tap L1-cached sunward Worley cauliflower floret probe sculpting sunlit broccoli domes vs dark crevices.
+        const half detailReliefWeight = stepState.detailWeight *
+            half(smoothstep(0.06, 0.22, transmittance) * (1.0 - smoothstep(35.0, 110.0, pixelFootprintMeters)));
+        if (detailReliefWeight > half(0.02h)) {
+            const float3 sunwardDetailCoordinates =
+                mul(cloudDetailRotationMatrix, sampleShearedPosition + shearedSunDirection * 135.0 + stepState.detailWarpMeters) *
+                volumetricCloudDetailInverseRepeatPerMeter;
+            const half2 sunwardDetailSample =
+                cloudDetailVolume.SampleLevel(sunwardDetailCoordinates, min(float(stepState.detailMipLevel) + 0.55, 5.0)).rg;
+            const half sunwardDetailBillow = half(0.75h) * sunwardDetailSample.r + half(0.25h) * sunwardDetailSample.g;
+            const half floretFacingSun = stepState.detailBillow - sunwardDetailBillow;
+            shadowOpticalDepth += float(max(half(0.0h), sunwardDetailBillow - half(0.28h)) * detailReliefWeight) *
+                (0.21 * cloudThicknessMeters * localDensity);
+            detailReliefGain = clamp(half(1.0h) + floretFacingSun * (half(0.64h) * detailReliefWeight), half(0.70h), half(1.30h));
+        }
     }
     const half scaledShadowOpticalDepth = clampScalarToSafeHalf(
         shadowOpticalDepth * peakExtinctionPerMeter * float(undersideShadowRelief) +
@@ -237,17 +279,20 @@ half3 evaluateVolumetricCloudSolarScattering(
         0.0, 32.0
     );
     const half characteristicOpticalDepth =
-        clampScalarToSafeHalf(localDensity * peakExtinctionPerMeter * (0.12 * cloudThicknessMeters), 0.0, 32.0) +
-        half(0.45h) * scaledShadowOpticalDepth;
-    const half powderFactor = half(1.0h) - powderStrength * exp(half(-2.2h) * characteristicOpticalDepth);
-    const half4 octaveTransmittance = exp(-scaledShadowOpticalDepth * half4(1.0h, 0.46h, 0.21h, 0.08h));
-    // Strictly unit-sum Wrenninge octave weights paired with physical solar irradiance E_sun = 1.15 * pi plus
-    // conservative bounded internal diffuse multi-scattering (keeping sunlit tops strictly <= 1.15 white furnace).
-    const half4 octaveWeights = half4(half(0.535h) * powderFactor, half(0.267h), half(0.134h), half(0.064h));
+        clampScalarToSafeHalf(localDensity * peakExtinctionPerMeter * (0.10 * cloudThicknessMeters), 0.0, 32.0) +
+        half(0.42h) * scaledShadowOpticalDepth;
+    const half powderFactor = half(1.0h) - powderStrength * exp(half(-2.4h) * characteristicOpticalDepth);
+    // Physically grounded 4-octave Wrenninge multi-scattering: thin-atmosphere cumulus bellies (multiScatterWeight ~ 0.1)
+    // darken into dramatic sculpted shadows against bright sunlit crowns & blazing HG+Draine silver lining, while
+    // optically thicker >1.5 bar multi-scattering worlds fill shaded undersides smoothly to harmonize with the horizon.
+    const half4 octaveTransmittance = exp(-scaledShadowOpticalDepth * half4(1.0h, 0.42h, 0.18h, 0.06h));
+    const half4 octaveWeights = half4(half(0.58h) * powderFactor, half(0.25h), half(0.11h), half(0.06h));
     const half wrenningeScatter = detailReliefGain * dot(octaveTransmittance * octaveWeights, sunWrenningePhases);
+    const half diffuseMultiScatterScale =
+        lerp(half(0.19h), half(0.74h), half(smoothstep(0.14, 0.34, multiScatterWeight)));
     const half internalDiffuseMultiScatter =
-        half(0.50h) * (half(0.5h) * (octaveTransmittance.z + octaveTransmittance.w)) * powderFactor *
-        (half(0.30h) + half(0.70h) * half(heightFraction));
+        diffuseMultiScatterScale * (half(0.42h) * octaveTransmittance.z + half(0.58h) * octaveTransmittance.w) *
+        powderFactor * (half(0.24h) + half(0.76h) * half(saturate(heightFraction)));
     const float scalarScattering =
         referenceSolarIrradianceScale * float(wrenningeScatter) +
         referenceSolarIrradianceOverPi * float(internalDiffuseMultiScatter);
@@ -271,11 +316,11 @@ half3 evaluateVolumetricCloudLunarScattering(
         stepState.mesoscaleWarpMeters, stepState.mesoscaleEnvelope
     );
     const half scaledMoonShadowDepth =
-        clampScalarToSafeHalf(moonShadowOpticalDepth * peakExtinctionPerMeter * 1.35, 0.0, 32.0);
+        clampScalarToSafeHalf(moonShadowOpticalDepth * peakExtinctionPerMeter * 0.72, 0.0, 32.0);
     const half4 moonOctaveTransmittance = exp(-scaledMoonShadowDepth * half4(1.0h, 0.44h, 0.19h, 0.07h));
-    const half4 moonOctaveWeights = half4(0.50h, 0.28h, 0.15h, 0.07h);
+    const half4 moonOctaveWeights = half4(0.46h, 0.30h, 0.16h, 0.08h);
     const half twilightHandOff = half(1.0 - smoothstep(0.01, 0.08, stepSunEnergy));
-    const half moonAmbientFill = half(0.24h) + half(0.32h) * half(heightFraction);
+    const half moonAmbientFill = half(0.28h) + half(0.36h) * half(heightFraction);
     const half lunarWeight = effectiveLunarGain * twilightHandOff *
         (half(atmosphericPi) * dot(moonOctaveTransmittance * moonOctaveWeights, moonWrenningePhases) + moonAmbientFill);
     return clampLinearRadianceToSafeHalf3(float3(directLunarCloudTint) * float(lunarWeight));

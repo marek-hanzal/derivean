@@ -73,6 +73,13 @@ void SandboxUserInterface::synchronizeWorldState(const SandboxWorldController& w
     detail::assignElementClass(*document, "lighting_golden", "chosen", lighting == SandboxLightingPreset::GoldenHour);
     detail::assignElementClass(*document, "lighting_twilight", "chosen", lighting == SandboxLightingPreset::Twilight);
 
+    const SandboxWeatherPreset weather = world.activeWeatherPreset();
+    detail::assignElementClass(*document, "weather_clear", "chosen", weather == SandboxWeatherPreset::Clear);
+    detail::assignElementClass(*document, "weather_cumulus-high", "chosen",
+                               weather == SandboxWeatherPreset::CumulusHigh);
+    detail::assignElementClass(*document, "weather_alpine-low", "chosen", weather == SandboxWeatherPreset::AlpineLow);
+    detail::assignElementClass(*document, "weather_d6-overcast", "chosen", weather == SandboxWeatherPreset::OvercastD6);
+
     detail::assignElementClass(*document, "action_toggleLiveTime", "chosen", world.liveTimePlaying());
     detail::assignElementText(*document, "action_toggleLiveTime", world.liveTimePlaying() ? "Live: On" : "Live: Off");
 
@@ -106,11 +113,11 @@ void SandboxUserInterface::synchronizeWorldState(const SandboxWorldController& w
     const std::string_view clayModeSuffix = clayMode ? std::string_view{" · CLAY"} : std::string_view{};
     detail::assignElementText(
         *document, "sceneCardMetrics",
-        std::format("{:.2f}°{} {:.2f}°{} · {} · Alt {:.1f} m · {:.0f} m/s · Sun {:.0f}°{}",
+        std::format("{:.2f}°{} {:.2f}°{} · {} · Alt {:.1f} m · {:.0f} m/s · Sun {:.0f}° · {}{}",
                     std::abs(geographic.latitudeDegrees), geographic.latitudeDegrees >= 0.0 ? "N" : "S",
                     std::abs(geographic.longitudeDegrees), geographic.longitudeDegrees >= 0.0 ? "E" : "W",
                     flying ? "FLY" : "WALK", world.explorer().altitudeMeters, world.cruiseMetersPerSecond(), sunDegrees,
-                    clayModeSuffix));
+                    sandboxWeatherPresetLabel(weather), clayModeSuffix));
 }
 
 void SandboxUserInterface::updatePerformanceMetrics(double framesPerSecond, double frameMilliseconds,

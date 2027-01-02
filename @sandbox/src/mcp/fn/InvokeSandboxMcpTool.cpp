@@ -4,6 +4,7 @@
 #include "mcp/fn/SandboxMcpArgumentParsing.hpp"
 #include "scene/constant/SandboxSceneCatalog.hpp"
 #include "scene/schema/SandboxLightingPreset.hpp"
+#include "scene/schema/SandboxWeatherPreset.hpp"
 
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -18,7 +19,8 @@ using nlohmann::json;
 
 json handleSelectScene(const json& arguments, const SandboxMcpTools& tools) {
     static const std::set<std::string_view> allowedKeys{
-        "scene", "lightingPreset", "flying", "altitudeMeters", "yawRadians", "pitchRadians", "clayGeometryMode",
+        "scene",          "lightingPreset", "weatherPreset", "flying",
+        "altitudeMeters", "yawRadians",     "pitchRadians",  "clayGeometryMode",
     };
     std::string errorMessage;
     if (!detail::validateSandboxAllowedKeys(arguments, allowedKeys, errorMessage)) {
@@ -41,6 +43,18 @@ json handleSelectScene(const json& arguments, const SandboxMcpTools& tools) {
         lightingOverride = parseSandboxLightingPreset(arguments.at("lightingPreset").get_ref<const std::string&>());
         if (!lightingOverride) {
             return detail::makeSandboxToolError("Unknown lightingPreset; expected morning, noon, golden, or twilight.");
+        }
+    }
+
+    std::optional<SandboxWeatherPreset> weatherOverride;
+    if (arguments.contains("weatherPreset")) {
+        if (!arguments.at("weatherPreset").is_string()) {
+            return detail::makeSandboxToolError("weatherPreset must be a string.");
+        }
+        weatherOverride = parseSandboxWeatherPreset(arguments.at("weatherPreset").get_ref<const std::string&>());
+        if (!weatherOverride) {
+            return detail::makeSandboxToolError(
+                "Unknown weatherPreset; expected clear, cumulus-high, alpine-low, or d6-overcast.");
         }
     }
 
@@ -69,6 +83,11 @@ json handleSelectScene(const json& arguments, const SandboxMcpTools& tools) {
         tools.world.selectScene(*sceneIndex, lightingOverride, flying, altitudeMeters, yawRadians, pitchRadians);
     if (!outcome) {
         return detail::makeSandboxToolError(outcome.error());
+    }
+    if (weatherOverride) {
+        if (auto weatherOutcome = tools.world.setWeatherPreset(*weatherOverride); !weatherOutcome) {
+            return detail::makeSandboxToolError(weatherOutcome.error());
+        }
     }
     if (clayGeometryMode) {
         if (auto clayOutcome = tools.world.setClayGeometryMode(*clayGeometryMode); !clayOutcome) {

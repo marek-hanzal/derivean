@@ -7,6 +7,7 @@
 #include "scene/schema/SandboxLightingPreset.hpp"
 #include "scene/schema/SandboxRenderStatistics.hpp"
 #include "scene/schema/SandboxRuntimeOptions.hpp"
+#include "scene/schema/SandboxWeatherPreset.hpp"
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-explorer/constant/SurfaceExplorerSettings.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
@@ -50,6 +51,7 @@ class SandboxWorldController final {
                                             std::optional<double> altitudeOverrideMeters = {});
 
     [[nodiscard]] Result setLightingPreset(SandboxLightingPreset preset);
+    [[nodiscard]] Result setWeatherPreset(SandboxWeatherPreset preset);
     [[nodiscard]] Result advanceSolarTimeSeconds(double deltaSeconds);
     void stepLiveTime(double deltaSeconds) noexcept;
 
@@ -109,6 +111,10 @@ class SandboxWorldController final {
 
     [[nodiscard]] SandboxLightingPreset activeLightingPreset() const noexcept {
         return activeLightingPreset_;
+    }
+
+    [[nodiscard]] SandboxWeatherPreset activeWeatherPreset() const noexcept {
+        return activeWeatherPreset_;
     }
 
     [[nodiscard]] double localElapsedSeconds() const noexcept {
@@ -179,6 +185,7 @@ class SandboxWorldController final {
 
   private:
     void refreshGroundReadings() noexcept;
+    void refreshAtmosphericRendering() noexcept;
 
     std::shared_ptr<core::WorkQueue> workQueue_;
     engine::planetRun::Configuration configuration_{};
@@ -188,6 +195,7 @@ class SandboxWorldController final {
     engine::surfaceExplorer::SurfaceExplorer explorer_{};
     std::size_t activeSceneIndex_ = 0U;
     SandboxLightingPreset activeLightingPreset_ = SandboxLightingPreset::Morning;
+    SandboxWeatherPreset activeWeatherPreset_ = SandboxWeatherPreset::CumulusHigh;
     double localElapsedSeconds_ = 0.0;
     bool liveTimePlaying_ = true;
     double cruiseMetersPerSecond_ = engine::surfaceExplorer::flightMetersPerSecond;
@@ -203,6 +211,7 @@ class SandboxWorldController final {
     double surfaceSeaIceFraction_ = 0.0;
     bool thermalCycleActive_ = false;
     engine::surfaceThermalCycle::SurfaceThermalCycleState thermalCycle_{};
+    render::world::PlanetAtmosphericRenderingState baseAtmosphericRendering_{};
     render::world::PlanetAtmosphericRenderingState atmosphericRendering_{};
     SandboxRenderStatistics renderStatistics_{};
 };

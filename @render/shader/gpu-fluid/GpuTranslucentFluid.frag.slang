@@ -252,7 +252,7 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         uniforms.surfaceWeatheringAndValleyHazeParameters, uniforms.flashlightConeAndReferenceDistance.w,
         eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit,
         loadVolumetricBeerShadowTerrainBounceRadiance(volumetricBeerShadowBuffer),
-        (uniforms.regionalGeometry.x & 16u) != 0u);
+        (uniforms.regionalGeometry.x & 16u) != 0u, uniforms.solarIrradianceAndLightingOptions.y);
 
     const float3 cameraLookUnit = normalize(passUniforms.cameraLookChartAndReserved.xyz);
     const WaterRefractionResult refraction = evaluateWaterRefractionAndVolumeRadiance(

@@ -80,7 +80,7 @@ namespace derivean::render::world {
     if (lowestSkyNormalizedDeviceY > 1.0) {
         return 0U;
     }
-    constexpr double bilinearSafetyMarginTexels = 8.0;
+    constexpr double bilinearSafetyMarginTexels = 12.0;
     const double visibleBottomRow =
         std::ceil((0.5 - 0.5 * lowestSkyNormalizedDeviceY) * static_cast<double>(targetHeightPixels)) +
         bilinearSafetyMarginTexels;

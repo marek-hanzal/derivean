@@ -19,6 +19,7 @@ nlohmann::json buildSandboxToolDefinitions() {
     }
 
     const json lightingEnum{{"type", "string"}, {"enum", {"morning", "noon", "golden", "twilight"}}};
+    const json weatherEnum{{"type", "string"}, {"enum", {"clear", "cumulus-high", "alpine-low", "d6-overcast"}}};
     const json flashlightEnum{{"type", "string"}, {"enum", {"off", "pocket", "searchlight", "flood"}}};
     const json axisNumber{{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
 
@@ -49,6 +50,7 @@ nlohmann::json buildSandboxToolDefinitions() {
                  json{
                      {"scene", {{"type", "string"}, {"enum", std::move(sceneIdentifiers)}}},
                      {"lightingPreset", lightingEnum},
+                     {"weatherPreset", weatherEnum},
                      {"flying", {{"type", "boolean"}}},
                      {"altitudeMeters", {{"type", "number"}, {"minimum", 0}}},
                      {"yawRadians", {{"type", "number"}}},
@@ -78,6 +80,7 @@ nlohmann::json buildSandboxToolDefinitions() {
                      {"teleportLatitudeDegrees", {{"type", "number"}, {"minimum", -90}, {"maximum", 90}}},
                      {"teleportLongitudeDegrees", {{"type", "number"}}},
                      {"lightingPreset", lightingEnum},
+                     {"weatherPreset", weatherEnum},
                      {"flashlightMode", flashlightEnum},
                      {"clayGeometryMode", {{"type", "boolean"}}},
                      {"liveTimePlaying", {{"type", "boolean"}}},

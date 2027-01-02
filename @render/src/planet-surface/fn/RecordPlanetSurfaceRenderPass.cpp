@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (1266 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (1278 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup & aurora/airglow updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual
 // Shadow Maps, contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon
 // panorama composite, submerged caustics, translucent fluid, Layer C narrow-range fluid, underwater god rays,
@@ -68,8 +68,8 @@ namespace {
 }
 
 [[nodiscard]] bool selectFastFroxelDeferredShadingPipeline(
-    const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
-    const AtmosphereLookupSamplingUniforms& resolvedLookup) noexcept {
+    const PlanetSurfacePassInputs& inputs, const PlanetSurfacePreparedFrame& preparedFrame,
+    const PlanetSurfaceUniforms& surfaceUniforms, const AtmosphereLookupSamplingUniforms& resolvedLookup) noexcept {
     if (surfaceUniforms.regionalGeometry.y != 0U) {
         return false;
     }
@@ -101,13 +101,18 @@ namespace {
     }
     const float cloudBaseMeters = surfaceUniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.x;
     const float cloudCoverage = surfaceUniforms.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.z;
-    const bool observerAboveCloudBase = cloudCoverage > 1.0e-4f && observerAltitudeMeters > (cloudBaseMeters - 200.0f);
+    // Route to exact per-pixel depth-clipped 3D foreground clouds whenever either the camera OR tall alpine relief
+    // peaks approach or pierce the cloud deck, eliminating coarse 64x36x32 froxel horizontal planes across summits.
+    const bool observerOrTerrainNearOrAboveCloudBase =
+        cloudCoverage > 1.0e-4f &&
+        (observerAltitudeMeters > (cloudBaseMeters - 850.0f) ||
+         preparedFrame.highestReliefElevationMeters > (static_cast<double>(cloudBaseMeters) - 300.0));
     const float cirrusAltitudeMeters =
         surfaceUniforms.atmosphericOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.x;
     const float cirrusCoverage = surfaceUniforms.atmosphericOptics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry.z;
     const bool observerAboveCirrus =
         cirrusCoverage > 1.0e-4f && observerAltitudeMeters > (cirrusAltitudeMeters - 200.0f);
-    return !observerAboveCloudBase && !observerAboveCirrus;
+    return !observerOrTerrainNearOrAboveCloudBase && !observerAboveCirrus;
 }
 
 [[nodiscard]] SurfaceFrameIdentity resolveTemporalSurfaceFrameIdentity(
@@ -343,9 +348,13 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                  inputs.terrainBounceRadianceMap->isActiveForCurrentFrame())
                     ? inputs.terrainBounceRadianceMap->samplingUniforms()
                     : terrainBounce::TerrainBounceSamplingUniforms{};
-            if (!inputs.volumetricShadowMapRenderer->update(targetCommands, preparedFrame, *inputs.volumetricCloudNoise,
-                                                            inputs.volumetricCloudAdvectionGrid, bounceSampling,
-                                                            inputs.volumetricPlumeRenderer, options.clayGeometryMode)) {
+            SDL_GPUTexture* const bounceTexture = (inputs.terrainBounceRadianceMap != nullptr &&
+                                                   inputs.terrainBounceRadianceMap->isActiveForCurrentFrame())
+                                                      ? inputs.terrainBounceRadianceMap->radianceTexture()
+                                                      : nullptr;
+            if (!inputs.volumetricShadowMapRenderer->update(
+                    targetCommands, preparedFrame, *inputs.volumetricCloudNoise, inputs.volumetricCloudAdvectionGrid,
+                    bounceSampling, inputs.volumetricPlumeRenderer, options.clayGeometryMode, bounceTexture)) {
                 return false;
             }
         }
@@ -366,6 +375,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .hasDynamicCloudOrBouncePerturbation = !options.volumetricCloudImpulses.empty() ||
                                                    (inputs.volumetricPlumeRenderer != nullptr &&
                                                     inputs.volumetricPlumeRenderer->uploadedInstanceCount() > 0U),
+            .hasPendingTerrainOrClipmapUpdate = surfaceClipmapHasPendingGpuUpdate,
+            .cloudWindDriftSeconds = preparedFrame.surfaceUniforms.solarIrradianceAndLightingOptions.y,
             .externalInscatterTexture = transientHandles.skyAtmosphereInscatterTexture,
         };
     };
@@ -481,7 +492,8 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             if (!inputs.horizonPanoramaRenderer->prepareAndUpdateSlices(
                     inputs.commandBuffer, unjitteredSurfaceUniforms, sparseSdf.activeGridUniforms(),
                     sparseSdf.columnContextClipmapBuffer(), directTransmittance, sharedAtmosphereLookupUniforms,
-                    sparseSdf.activeFrameIdentity(), horizonDirtyRingMask, options.allowProgressiveChunkStreaming)) {
+                    sparseSdf.activeFrameIdentity(), horizonDirtyRingMask, options.allowProgressiveChunkStreaming,
+                    inputs.volumetricCloudNoise, inputs.terrainBounceRadianceMap)) {
                 return false;
             }
         }
@@ -573,7 +585,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
 
     const bool useFastFroxelPipeline =
         visibilityResolved &&
-        selectFastFroxelDeferredShadingPipeline(inputs, surfaceUniforms, sharedAtmosphereLookupUniforms);
+        selectFastFroxelDeferredShadingPipeline(inputs, preparedFrame, surfaceUniforms, sharedAtmosphereLookupUniforms);
     const bool proceduralPbrCacheReady = inputs.proceduralPbrTextureCache != nullptr &&
                                          inputs.proceduralPbrTextureCache->cacheUniforms().cacheStatusAndCounts.x != 0U;
     const bool variableRateShadingActive = options.enableVariableRateShading && visibilityResolved &&

@@ -6,6 +6,7 @@
 
 #include <SDL3/SDL_gpu.h>
 #include <array>
+#include <cstring>
 #include <utility>
 
 namespace derivean::render::horizonPanorama::detail {
@@ -82,6 +83,7 @@ inline void releaseHorizonPanoramaResources(SDL_GPUDevice* device, HorizonPanora
     releaseHorizonSamplerIfValid(device, resources.panoramaLinearRepeatClampSampler);
     releaseHorizonBufferIfValid(device, resources.fallbackVisibilityDepthBuffer);
     releaseHorizonBufferIfValid(device, resources.columnActivePixelCountsBuffer);
+    releaseHorizonTextureIfValid(device, resources.fallbackCloudNoiseTexture);
     releaseHorizonTextureIfValid(device, resources.fallbackTransmittanceTexture);
     releaseHorizonTextureIfValid(device, resources.radialDistanceTexture);
     releaseHorizonTextureIfValid(device, resources.radianceAndCoverageTexture);
@@ -102,6 +104,18 @@ inline void releaseHorizonPanoramaResources(SDL_GPUDevice* device, HorizonPanora
     resourcesOut.fallbackTransmittanceTexture =
         createHorizonPanoramaTexture2d(device, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1U, 1U,
                                        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET);
+    const SDL_GPUTextureCreateInfo fallbackCloudNoiseDescription{
+        .type = SDL_GPU_TEXTURETYPE_3D,
+        .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
+        .usage = SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        .width = 1U,
+        .height = 1U,
+        .layer_count_or_depth = 1U,
+        .num_levels = 1U,
+        .sample_count = SDL_GPU_SAMPLECOUNT_1,
+        .props = 0U,
+    };
+    resourcesOut.fallbackCloudNoiseTexture = SDL_CreateGPUTexture(device, &fallbackCloudNoiseDescription);
 
     const SDL_GPUBufferCreateInfo countsBufferDescription{
         .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
@@ -156,6 +170,43 @@ inline void releaseHorizonPanoramaResources(SDL_GPUDevice* device, HorizonPanora
         return false;
     }
     SDL_EndGPURenderPass(clearPass);
+
+    const SDL_GPUTransferBufferCreateInfo cloudNoiseTransferInfo{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
+        .size = 4U,
+        .props = 0U,
+    };
+    SDL_GPUTransferBuffer* cloudNoiseTransfer = SDL_CreateGPUTransferBuffer(device, &cloudNoiseTransferInfo);
+    if (cloudNoiseTransfer == nullptr) {
+        return false;
+    }
+    if (void* mapped = SDL_MapGPUTransferBuffer(device, cloudNoiseTransfer, false); mapped != nullptr) {
+        const std::array<std::uint8_t, 4U> neutralTexel{{128U, 128U, 128U, 128U}};
+        std::memcpy(mapped, neutralTexel.data(), neutralTexel.size());
+        SDL_UnmapGPUTransferBuffer(device, cloudNoiseTransfer);
+    } else {
+        SDL_ReleaseGPUTransferBuffer(device, cloudNoiseTransfer);
+        return false;
+    }
+    SDL_GPUCopyPass* cloudNoiseCopyPass = SDL_BeginGPUCopyPass(commandBuffer);
+    if (cloudNoiseCopyPass == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, cloudNoiseTransfer);
+        return false;
+    }
+    const SDL_GPUTextureTransferInfo cloudNoiseSource{
+        .transfer_buffer = cloudNoiseTransfer, .offset = 0U, .pixels_per_row = 1U, .rows_per_layer = 1U};
+    const SDL_GPUTextureRegion cloudNoiseDestination{.texture = resources.fallbackCloudNoiseTexture,
+                                                     .mip_level = 0U,
+                                                     .layer = 0U,
+                                                     .x = 0U,
+                                                     .y = 0U,
+                                                     .z = 0U,
+                                                     .w = 1U,
+                                                     .h = 1U,
+                                                     .d = 1U};
+    SDL_UploadToGPUTexture(cloudNoiseCopyPass, &cloudNoiseSource, &cloudNoiseDestination, false);
+    SDL_EndGPUCopyPass(cloudNoiseCopyPass);
+    SDL_ReleaseGPUTransferBuffer(device, cloudNoiseTransfer);
 
     const std::array<std::pair<SDL_GPUBuffer*, std::uint32_t>, 2U> zeroBuffers{{
         {resources.fallbackVisibilityDepthBuffer, static_cast<std::uint32_t>(sizeof(std::uint32_t))},

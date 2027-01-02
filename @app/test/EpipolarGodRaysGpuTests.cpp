@@ -1,4 +1,4 @@
-// Cohesion note (645 lines): headless real-GPU contract verification suite for Issues #827 & #738 (Yusov SIGGRAPH
+// Cohesion note (646 lines): headless real-GPU contract verification suite for Issues #827 & #738 (Yusov SIGGRAPH
 // 2013 Epipolar Sampling Volumetric God Rays & Twilight Anticrepuscular Rays): verifies embedded shader registration,
 // fixed VRAM zero-reallocation invariance across 100%/75%/60% DRS, low-sun Seed 42 alpine ridge 3D shadowed
 // light-shaft contrast & zero silhouette bleed, < 35% sparse raymarch fraction, off-screen sun, behind-camera daytime
@@ -543,22 +543,23 @@ bool verifyEpipolarGodRaysGpu(render::device::GraphicsDevice& graphicsDevice) {
                          anticrepuscularTelemetry.epipolarRaymarchedSampleFraction < 0.35;
 
     // 4. Total solar eclipse dimming (Moon aligned along observer->Sun ray so parallax places observer in full umbra).
+    const double inversePlanetRadius = 1.0 / epipolarTestPlanetRadiusMeters;
     const glm::dvec3 observerWorldCenterMeters{0.0, epipolarTestPlanetRadiusMeters + 335.0, 0.0};
     const glm::dvec3 sunCenterWorldMeters = observerWorldCenterMeters + lowSunDirectionUnit * 1.496e11;
     const glm::dvec3 moonCenterWorldMeters = observerWorldCenterMeters + lowSunDirectionUnit * 3.84e8;
     render::world::SpaceSkyLayout totalEclipseLayout = lowSunLayout;
     totalEclipseLayout.solarDiscAndEclipseModes.w = 1.0f;
     totalEclipseLayout.eclipseGeometry.sunCenterAndRadius = {
-        static_cast<float>(sunCenterWorldMeters.x),
-        static_cast<float>(sunCenterWorldMeters.y),
-        static_cast<float>(sunCenterWorldMeters.z),
-        6.96e8f,
+        static_cast<float>(sunCenterWorldMeters.x * inversePlanetRadius),
+        static_cast<float>(sunCenterWorldMeters.y * inversePlanetRadius),
+        static_cast<float>(sunCenterWorldMeters.z * inversePlanetRadius),
+        static_cast<float>(6.96e8 * inversePlanetRadius),
     };
     totalEclipseLayout.eclipseGeometry.moonCenterAndRadius = {
-        static_cast<float>(moonCenterWorldMeters.x),
-        static_cast<float>(moonCenterWorldMeters.y),
-        static_cast<float>(moonCenterWorldMeters.z),
-        2.60e6f,
+        static_cast<float>(moonCenterWorldMeters.x * inversePlanetRadius),
+        static_cast<float>(moonCenterWorldMeters.y * inversePlanetRadius),
+        static_cast<float>(moonCenterWorldMeters.z * inversePlanetRadius),
+        static_cast<float>(2.60e6 * inversePlanetRadius),
     };
     LinearHdrImage eclipseOffHdr{};
     LinearHdrImage eclipseOnHdr{};

@@ -56,7 +56,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         if (hasTerrainColumn) {
             terrainSlopeMagnitude = length(terrainSlope);
             columnRidgeBaseWeight = smoothstep(
-                max(cloudBaseAltitudeMeters * 0.55, 650.0), cloudBaseAltitudeMeters * 1.15, terrainElevationMeters
+                max(cloudBaseAltitudeMeters * 0.35, 60.0), max(cloudBaseAltitudeMeters * 1.05, 160.0),
+                terrainElevationMeters
             );
         }
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scene/schema/SandboxLightingPreset.hpp"
+#include "scene/schema/SandboxWeatherPreset.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -10,6 +11,7 @@ namespace derivean::sandbox {
 struct SandboxInterfaceCallbacks {
     std::function<void(std::size_t)> onSelectScene;
     std::function<void(SandboxLightingPreset)> onSelectLightingPreset;
+    std::function<void(SandboxWeatherPreset)> onSelectWeatherPreset;
     std::function<void()> onAdvanceSolarHour;
     std::function<void()> onToggleLiveTime;
     std::function<void()> onToggleFlight;

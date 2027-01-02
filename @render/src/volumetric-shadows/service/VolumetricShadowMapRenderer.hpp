@@ -48,8 +48,8 @@ class VolumetricShadowMapRenderer final {
                               const world::VolumetricCloudNoiseTextures& volumetricCloudNoise,
                               const volumetricClouds::VolumetricCloudAdvectionGrid* advectionGrid,
                               const terrainBounce::TerrainBounceSamplingUniforms& terrainBounceSampling,
-                              const world::VolumetricPlumeRenderer* volumetricPlumeRenderer,
-                              bool clayGeometryMode) noexcept;
+                              const world::VolumetricPlumeRenderer* volumetricPlumeRenderer, bool clayGeometryMode,
+                              SDL_GPUTexture* terrainBounceRadianceTexture = nullptr) noexcept;
 
     [[nodiscard]] SDL_GPUBuffer* shadowMapStorageBuffer() const noexcept {
         return (isActiveForCurrentFrame_ && shadowMapBuffer_ != nullptr) ? shadowMapBuffer_ : fallbackInactiveBuffer_;
@@ -84,6 +84,7 @@ class VolumetricShadowMapRenderer final {
     SDL_GPUBuffer* shadowMapBuffer_ = nullptr;
     SDL_GPUBuffer* fallbackInactiveBuffer_ = nullptr;
     SDL_GPUTexture* fallbackAdvectionVolume_ = nullptr;
+    SDL_GPUTexture* fallbackTerrainBounceTexture_ = nullptr;
     bool fallbackInitialized_ = false;
     bool pendingFallbackInitialization_ = false;
     bool isActiveForCurrentFrame_ = false;

@@ -81,7 +81,7 @@ namespace derivean::render::horizonPanorama {
         .threadCountX = horizonPanoramaShadeThreadGroupWidth,
         .threadCountY = horizonPanoramaShadeThreadGroupHeight,
         .threadCountZ = 1U,
-        .samplerCount = 2U,
+        .samplerCount = 5U,
     });
     pipelines.compositeFallbackColorFormat = graphicsDevice.swapchainFormat();
     pipelines.compositeHdrPipeline = acquireHorizonPanoramaCompositePipeline(

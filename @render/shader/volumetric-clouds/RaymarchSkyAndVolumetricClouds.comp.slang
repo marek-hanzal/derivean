@@ -1,7 +1,8 @@
 // Compute atmospheric shell + multi-layer 3D volumetric cloud raymarcher supporting both full-layer bootstrap
-// (frame 0 / camera cut / optics change) and 4x4 Bayer quarter-resolution (1/16 pixel/frame) steady-state evaluation.
-// Outputs linear HDR inscatter (.rgb) + normalized cloud parallax distance (.a) and spectral optical depth (.rgb) +
-// cloud presence mask (.a) for zero-ghosting temporal reprojection.
+// (frame 0 / camera cut / optics change) and 2x2 Bayer dispersed-dot (1/4 pixel/frame) steady-state evaluation.
+// Outputs linear HDR inscatter (.rgb) + normalized transmittance-weighted cloud parallax distance (.a; 0.0 strictly
+// for solid-planet occlusion, [0.001, 0.995] for hit clouds, 1.0 for clear sky) and spectral optical depth (.rgb) +
+// cloud presence mask (.a) for zero-checkerboard, zero-ghosting temporal reprojection.
 // References: Bayer (1973); Schneider (2017, 2023 Nubis); Jendersie & d'Eon (2023); Warren (2019) (docs/credits.md).
 #include "planet-surface/PlanetSurfaceUniforms.slang"
 #include "planet-surface/SurfaceCloudAerialPerspective.slang"
@@ -53,14 +54,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
 
     const uint targetPixelX = fullResolutionBootstrap
         ? threadIdentifier.x
-        : min(threadIdentifier.x * 4u + temporalUniforms.bayerOffsetBootstrapAndFrameIndex.x, fullWidthPixels - 1u);
+        : min(threadIdentifier.x * 2u + temporalUniforms.bayerOffsetBootstrapAndFrameIndex.x, fullWidthPixels - 1u);
     const uint targetPixelY = fullResolutionBootstrap
         ? threadIdentifier.y
-        : min(threadIdentifier.y * 4u + temporalUniforms.bayerOffsetBootstrapAndFrameIndex.y, fullHeightPixels - 1u);
+        : min(threadIdentifier.y * 2u + temporalUniforms.bayerOffsetBootstrapAndFrameIndex.y, fullHeightPixels - 1u);
 
     const float horizonScissorHeightPixels = temporalUniforms.scissorHistoryAndBlendParameters.x;
     if (horizonScissorHeightPixels > 0.5 && float(targetPixelY) >= horizonScissorHeightPixels) {
-        inscatterOutputTexture.Store(threadIdentifier.xy, float4(0.0, 0.0, 0.0, 0.0));
+        inscatterOutputTexture.Store(threadIdentifier.xy, float4(0.0, 0.0, 0.0, -1.0));
         opticalDepthOutputTexture.Store(threadIdentifier.xy, float4(32.0, 32.0, 32.0, 0.0));
         return;
     }
@@ -87,7 +88,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
     float3 totalTransmittance = float3(1.0, 1.0, 1.0);
     float3 totalInscatter = float3(0.0, 0.0, 0.0);
-    float normalizedParallaxDistance = occludedBySolidPlanet ? 0.0 : 1.0;
+    float normalizedParallaxDistance = deeplyOccludedBySolidPlanet ? -1.0 : (occludedBySolidPlanet ? 0.0 : 1.0);
     float cloudPresenceMask = 0.0;
 
     if (atmospherePressureScale > 0.0 && !deeplyOccludedBySolidPlanet) {
@@ -98,6 +99,13 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         const bool enableLunarEclipse = uniforms.layout.solarDiscAndEclipseModes.w > 0.5;
         const float lunarEclipseUmbraWeight = uniforms.worldUp.w * smoothstep(0.0, 0.25, atmospherePressureScale);
         const float2 ditherPixelPosition = float2(float(targetPixelX), float(targetPixelY));
+        const float cloudWindDriftSeconds = temporalUniforms.previousWorldLookAndReserved.w;
+        const float temporalDitherPhaseOffset = (temporalUniforms.previousWorldUpAndReserved.w > 0.5)
+            ? frac(float(temporalUniforms.bayerOffsetBootstrapAndFrameIndex.w & 63u) * 0.61803398875)
+            : 0.0;
+        // Match terrain foreground volumetric cloud angular footprint (0.0015 rad) identically so sky and mountain
+        // silhouettes share exact MIP selection with zero horizon seam across any viewport resolution.
+        static const float pixelAngularRadians = 0.0015;
 
         VolumetricCloudDualCrossingSample midLayerSample;
         const VolumetricCloudDualCrossingSample cloudSample = evaluateMultiLayerVolumetricClouds3D(
@@ -107,12 +115,14 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             uniforms.layout.moonDirectionAndAngularRadius.xyz, uniforms.worldRight.w,
             observerPositionMeters, planetRadiusMeters, densityScaleHeightMeters,
             solarAngularRadiusRadians, uniforms.atmosphericOptics, ditherPixelPosition, midLayerSample,
-            uniforms.layout.eclipseGeometry, enableLunarEclipse, -1.0, lunarEclipseUmbraWeight
+            uniforms.layout.eclipseGeometry, enableLunarEclipse, -1.0, lunarEclipseUmbraWeight,
+            cloudWindDriftSeconds, temporalDitherPhaseOffset, pixelAngularRadians
         );
         const HighCirrusDualCrossingSample rawCirrusSample = evaluateHighCirrusCloudSheet(
             viewDirectionUnit, sunDirectionUnit, solarLuminosityScale, observerPositionMeters,
             planetRadiusMeters, densityScaleHeightMeters, solarAngularRadiusRadians,
-            uniforms.atmosphericOptics, uniforms.layout.eclipseGeometry, enableLunarEclipse
+            uniforms.atmosphericOptics, uniforms.layout.eclipseGeometry, enableLunarEclipse, -1.0,
+            cloudWindDriftSeconds
         );
         const HighCirrusDualCrossingSample cirrusSample =
             mergeMidLayerAndCirrusCrossings(midLayerSample, rawCirrusSample);
@@ -131,12 +141,40 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             cirrusSample.farCrossing.transmittance;
         cloudPresenceMask = saturate(1.0 - cloudCombinedTransmittance);
         if (!occludedBySolidPlanet) {
+            // Compute true transmittance-weighted parallax cloud hit distance across all layers (near/far low cumulus,
+            // mid altocumulus, and high cirrus) so temporal motion vectors never snap to infinity on thin cloud rims.
+            float weightedDistanceSum = 0.0;
+            float distanceWeightSum = 0.0;
+            float remainingTransmittance = 1.0;
             if (cloudSample.nearCrossing.hitCloudDeck && cloudSample.nearCrossing.meanHitDistanceMeters > 0.0) {
+                const float layerWeight = remainingTransmittance * saturate(1.0 - cloudSample.nearCrossing.transmittance);
+                weightedDistanceSum += layerWeight * cloudSample.nearCrossing.meanHitDistanceMeters;
+                distanceWeightSum += layerWeight;
+                remainingTransmittance *= cloudSample.nearCrossing.transmittance;
+            }
+            if (cloudSample.farCrossing.hitCloudDeck && cloudSample.farCrossing.meanHitDistanceMeters > 0.0) {
+                const float layerWeight = remainingTransmittance * saturate(1.0 - cloudSample.farCrossing.transmittance);
+                weightedDistanceSum += layerWeight * cloudSample.farCrossing.meanHitDistanceMeters;
+                distanceWeightSum += layerWeight;
+                remainingTransmittance *= cloudSample.farCrossing.transmittance;
+            }
+            if (cirrusSample.nearCrossing.hitCloudDeck && cirrusSample.nearCrossing.meanHitDistanceMeters > 0.0) {
+                const float layerWeight = remainingTransmittance * saturate(1.0 - cirrusSample.nearCrossing.transmittance);
+                weightedDistanceSum += layerWeight * cirrusSample.nearCrossing.meanHitDistanceMeters;
+                distanceWeightSum += layerWeight;
+                remainingTransmittance *= cirrusSample.nearCrossing.transmittance;
+            }
+            if (cirrusSample.farCrossing.hitCloudDeck && cirrusSample.farCrossing.meanHitDistanceMeters > 0.0) {
+                const float layerWeight = remainingTransmittance * saturate(1.0 - cirrusSample.farCrossing.transmittance);
+                weightedDistanceSum += layerWeight * cirrusSample.farCrossing.meanHitDistanceMeters;
+                distanceWeightSum += layerWeight;
+            }
+            if (distanceWeightSum > 1.0e-4) {
+                const float meanCloudDistanceMeters = weightedDistanceSum / distanceWeightSum;
                 normalizedParallaxDistance =
-                    saturate(cloudSample.nearCrossing.meanHitDistanceMeters / volumetricCloudParallaxDistanceScaleMeters);
-            } else if (cirrusSample.nearCrossing.hitCloudDeck && cirrusSample.nearCrossing.meanHitDistanceMeters > 0.0) {
-                normalizedParallaxDistance =
-                    saturate(cirrusSample.nearCrossing.meanHitDistanceMeters / volumetricCloudParallaxDistanceScaleMeters);
+                    clamp(meanCloudDistanceMeters / volumetricCloudParallaxDistanceScaleMeters, 0.001, 0.995);
+            } else {
+                normalizedParallaxDistance = 1.0;
             }
         }
     }

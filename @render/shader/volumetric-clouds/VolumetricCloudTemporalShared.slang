@@ -1,15 +1,18 @@
-// Shared uniform layout and Bayer 4x4 dispersed-dot coordinate helpers for temporal volumetric sky & cloud rendering.
-// References: Bayer (1973); Schneider (2017, 2023 Nubis) (docs/credits.md).
+// Shared uniform layout and Bayer 2x2 dispersed-dot coordinate helpers for temporal volumetric sky & cloud rendering.
+// References: Bayer (1973); Schneider (2017, 2023 Nubis); Salvi (2016) (docs/credits.md).
 #pragma once
 
 struct VolumetricCloudTemporalUniforms {
-    // x = fullLayerWidthPixels, y = fullLayerHeightPixels, z = quarterWidthPixels, w = quarterHeightPixels.
+    // x = fullLayerWidthPixels, y = fullLayerHeightPixels, z = subgridWidthPixels, w = subgridHeightPixels.
     uint4 layerAndQuarterDimensions;
-    // x = bayerOffsetX [0..3], y = bayerOffsetY [0..3], z = fullResolutionBootstrapFlag (0 or 1), w = frameIndex.
+    // x = bayerOffsetX [0..1], y = bayerOffsetY [0..1], z = fullResolutionBootstrapFlag (0 or 1), w = frameIndex.
     uint4 bayerOffsetBootstrapAndFrameIndex;
-    // x = horizonScissorHeightPixels, y = temporalHistoryValidFlag (0 or 1), z = reprojectionBlendWeight, w = reserved.
+    // x = horizonScissorHeightPixels, y = temporalHistoryValidFlag (0 or 1), z = reprojectionBlendWeight,
+    // w = staticPreserveGate (1.0 on stationary unchanged scene, 0.0 when moving/drifting/advecting).
     float4 scissorHistoryAndBlendParameters;
     // Previous frame world-space sky camera basis for parallax-aware temporal ray reprojection:
+    // look.w = currentCloudWindDriftSeconds, right.w = deltaWindDriftAngleRadians,
+    // up.w = enableTemporalStepJitterFlag (> 0.5 during motion/dynamic evolution), observer.w = reserved.
     float4 previousWorldLookAndReserved;
     float4 previousWorldRightAndReserved;
     float4 previousWorldUpAndReserved;

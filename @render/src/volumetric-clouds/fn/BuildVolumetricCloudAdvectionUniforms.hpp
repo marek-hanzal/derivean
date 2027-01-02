@@ -1,4 +1,4 @@
-// Cohesion (~257 lines): single pure builder packing toroidal advection uniforms, impulse sorting, and scroll deltas.
+// Cohesion (261 lines): single pure builder packing toroidal advection uniforms, impulse sorting, and scroll deltas.
 #pragma once
 
 #include "planet-surface/schema/PlanetSurfaceDrawOptions.hpp"
@@ -84,8 +84,10 @@ inline void buildVolumetricCloudAdvectionUniforms(
     const float originJumpMeters = trackingInOut.initialized
                                        ? glm::length(currentOriginChartMeters - trackingInOut.lastOriginChartMeters)
                                        : 1.0e9f;
-    const bool requiresBootstrap =
-        identityChanged || originJumpMeters > (0.5f * volumetricCloudGridFullExtentHorizontalMeters);
+    const bool baseAltitudeJumped =
+        trackingInOut.initialized && std::abs(baseAltitudeMeters - trackingInOut.lastBaseAltitudeMeters) > 250.0f;
+    const bool requiresBootstrap = identityChanged || baseAltitudeJumped ||
+                                   originJumpMeters > (0.5f * volumetricCloudGridFullExtentHorizontalMeters);
 
     double rawDeltaSeconds = 0.016;
     if (trackingInOut.initialized && !requiresBootstrap) {

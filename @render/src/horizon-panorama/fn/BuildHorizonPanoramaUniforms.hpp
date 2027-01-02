@@ -163,8 +163,8 @@ struct HorizonPanoramaObserverFrame {
 }
 
 [[nodiscard]] inline HorizonPanoramaUpdateUniforms buildHorizonPanoramaUpdateUniforms(
-    const HorizonPanoramaCacheState& cacheState, std::uint32_t startColumnIndex,
-    std::uint32_t endColumnIndex) noexcept {
+    const HorizonPanoramaCacheState& cacheState, std::uint32_t startColumnIndex, std::uint32_t endColumnIndex,
+    const terrainBounce::TerrainBounceSamplingUniforms& terrainBounce = {}) noexcept {
     const float elevationSpanRadians =
         std::max(cacheState.cachedMaximumElevationRadians - cacheState.cachedMinimumElevationRadians, 1.0e-4f);
     return HorizonPanoramaUpdateUniforms{
@@ -189,6 +189,7 @@ struct HorizonPanoramaObserverFrame {
                 horizonPanoramaWidthTexels,
                 horizonPanoramaHeightTexels,
             },
+        .terrainBounce = terrainBounce,
     };
 }
 

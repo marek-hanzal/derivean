@@ -48,6 +48,18 @@
         </div>
 
         <div class="controlGroup">
+            <div class="groupHeading">CLOUD / WEATHER</div>
+            <div class="buttonRow">
+                <button id="weather_clear" class="actionChip">Clear</button>
+                <button id="weather_cumulus-high" class="actionChip chosen">Cumulus High</button>
+            </div>
+            <div class="buttonRow">
+                <button id="weather_alpine-low" class="actionChip">Alpine Low</button>
+                <button id="weather_d6-overcast" class="actionChip">D6 Overcast</button>
+            </div>
+        </div>
+
+        <div class="controlGroup">
             <div class="groupHeading">EXPLORER</div>
             <div class="buttonRow">
                 <button id="action_toggleFlight" class="actionChip chosen">Fly Mode</button>

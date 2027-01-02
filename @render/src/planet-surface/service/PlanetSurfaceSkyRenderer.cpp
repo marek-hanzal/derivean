@@ -1,7 +1,7 @@
-// Cohesive RAII atmospheric sky and multi-layer volumetric cloud renderer (667 lines): owns compute raymarch +
-// 4x4 Bayer temporal reprojection pipelines, lazy RGBA16F ping-pong history and quarter-resolution scratch targets,
+// Cohesive RAII atmospheric sky and multi-layer volumetric cloud renderer (702 lines): owns compute raymarch +
+// 2x2 Bayer temporal reprojection pipelines, lazy RGBA16F ping-pong history and subgrid scratch targets,
 // RenderGraph transient copy synchronization, rollback-safe frame submission, and space-sky + aurora compositing.
-// References: Bayer (1973); Schneider (2017, 2023 Nubis) (docs/credits.md).
+// References: Bayer (1973); Schneider (2017, 2023 Nubis); Salvi (2016) (docs/credits.md).
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -36,26 +36,16 @@ constexpr std::uint32_t fallbackSkyLayerHeightPixels = 360U;
 constexpr std::uint32_t minimumFallbackSkyLayerWidthPixels = 256U;
 constexpr std::uint32_t maximumFallbackSkyLayerWidthPixels = 1024U;
 
-// Classic Bayer (1973) 4x4 dispersed-dot visiting order: every 4 frames form a uniform 2x2 lattice and all 16 frames
-// visit every sub-pixel once without horizontal scanlines or checkerboard clustering.
-constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 16U> bayerFourByFourOffsets{{
+// Dispersed-dot 2x2 Bayer visiting order: visits all 4 sub-pixels in 4 frames (66 ms at 60 FPS) with zero scanline
+// clustering, eliminating coarse 4x4 checkerboard breakup during camera motion and live cloud advection.
+constexpr std::array<std::pair<std::uint32_t, std::uint32_t>, 4U> bayerTwoByTwoOffsets{{
     {0U, 0U},
-    {2U, 2U},
-    {0U, 2U},
-    {2U, 0U},
     {1U, 1U},
-    {3U, 3U},
-    {1U, 3U},
-    {3U, 1U},
     {0U, 1U},
-    {2U, 3U},
-    {0U, 3U},
-    {2U, 1U},
     {1U, 0U},
-    {3U, 2U},
-    {1U, 2U},
-    {3U, 0U},
 }};
+
+constexpr float volumetricCloudWindDriftSpeedMetersPerSecond = 14.0f;
 
 [[nodiscard]] std::uint32_t resolveFallbackSkyLayerWidthPixels(const PlanetSurfaceSkyUniforms& skyUniforms,
                                                                std::uint32_t fallbackHeightPixels) noexcept {
@@ -122,6 +112,7 @@ void releaseSkyTextureIfValid(SDL_GPUDevice* device, SDL_GPUTexture*& texture) n
     mixVectorFour(optics.highCirrusAltitudeOpticalDepthCoverageAndAsymmetry);
     mixVectorFour(optics.lowerBoundaryThermalSpectralShort);
     mixVectorFour(optics.lowerBoundaryThermalSpectralLong);
+    mixVectorFour(optics.stratosphericOzoneAndUpperAtmosphere);
     return hash;
 }
 
@@ -224,6 +215,10 @@ void PlanetSurfaceSkyRenderer::resetTemporalHistory() noexcept {
     hasCommittedTemporalHistory_ = false;
     committedFrameIndex_ = 0U;
     committedHistoryReadIndex_ = 0U;
+    committedCloudWindDriftSeconds_ = 0.0f;
+    committedAdvectionElapsedSeconds_ = 0.0f;
+    committedWasClipmapPending_ = false;
+    committedTerrainBounceFallback_ = {0.0f, 0.0f, 0.0f, 0.0f};
     hasPendingFrame_ = false;
     lastFrameUsedTemporalReprojection_ = false;
 }
@@ -287,6 +282,10 @@ void PlanetSurfaceSkyRenderer::finishSubmission(bool wasSubmitted) noexcept {
         committedMoonDirectionAndIrradiance_ = pendingMoonDirectionAndIrradiance_;
         committedEclipseEnabled_ = pendingEclipseEnabled_;
         committedLunarUmbraWeight_ = pendingLunarUmbraWeight_;
+        committedCloudWindDriftSeconds_ = pendingCloudWindDriftSeconds_;
+        committedAdvectionElapsedSeconds_ = pendingAdvectionElapsedSeconds_;
+        committedWasClipmapPending_ = pendingWasClipmapPending_;
+        committedTerrainBounceFallback_ = pendingTerrainBounceFallback_;
         committedCompositeInscatterTexture_ = activeCompositeInscatterTexture_;
         committedCompositeOpticalDepthTexture_ = activeCompositeOpticalDepthTexture_;
         committedLastFrameUsedTemporalReprojection_ = lastFrameUsedTemporalReprojection_;
@@ -461,39 +460,6 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(const PlanetSurfaceSkyAtmo
         return false;
     }
 
-    const std::uint64_t currentOpticsHash = hashSkyOpticsState(skyUniforms);
-    const bool invalidateHistory =
-        !inputs.enableTemporalCloudReprojection ||
-        shouldInvalidateTemporalHistory(skyUniforms, currentOpticsHash, hasCommittedTemporalHistory_,
-                                        committedOpticsStateHash_, committedWorldLook_, committedWorldRight_,
-                                        committedWorldUp_, committedObserverPositionMeters_,
-                                        committedSunDirectionAndIrradiance_, committedMoonDirectionAndIrradiance_,
-                                        committedEclipseEnabled_, committedLunarUmbraWeight_);
-    const bool fullResolutionBootstrap = invalidateHistory;
-    const std::uint32_t activeFrameIndex = fullResolutionBootstrap ? 0U : committedFrameIndex_;
-    const std::uint32_t readIndex = committedHistoryReadIndex_;
-    const std::uint32_t writeIndex = fullResolutionBootstrap ? 0U : (1U - readIndex);
-    const auto [bayerOffsetX, bayerOffsetY] = bayerFourByFourOffsets[activeFrameIndex & 15U];
-
-    const std::uint32_t horizonScissorHeight =
-        computeSkyAtmosphereHorizonScissorHeightPixels(skyUniforms, targetHeight, inputs.hasOpaquePlanetSurface);
-
-    const volumetricClouds::VolumetricCloudTemporalUniforms temporalUniforms{
-        .layerAndQuarterDimensions = {layerWidthPixels_, layerHeightPixels_, quarterWidthPixels_, quarterHeightPixels_},
-        .bayerOffsetBootstrapAndFrameIndex = {bayerOffsetX, bayerOffsetY, fullResolutionBootstrap ? 1U : 0U,
-                                              activeFrameIndex},
-        .scissorHistoryAndBlendParameters = {horizonScissorHeight < layerHeightPixels_
-                                                 ? static_cast<float>(horizonScissorHeight)
-                                                 : 0.0f,
-                                             (!fullResolutionBootstrap && hasCommittedTemporalHistory_) ? 1.0f : 0.0f,
-                                             inputs.hasDynamicCloudOrBouncePerturbation ? 0.72f : 0.94f,
-                                             inputs.hasDynamicCloudOrBouncePerturbation ? 0.0f : 1.0f},
-        .previousWorldLookAndReserved = committedWorldLook_,
-        .previousWorldRightAndReserved = committedWorldRight_,
-        .previousWorldUpAndReserved = committedWorldUp_,
-        .previousObserverPositionMetersAndReserved = committedObserverPositionMeters_,
-    };
-
     const terrainBounce::TerrainBounceSamplingUniforms bounceUniforms =
         (inputs.terrainBounceRadianceMap != nullptr && inputs.terrainBounceRadianceMap->isActiveForCurrentFrame())
             ? inputs.terrainBounceRadianceMap->samplingUniforms()
@@ -513,12 +479,77 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(const PlanetSurfaceSkyAtmo
                                                  ? inputs.volumetricCloudAdvectionGrid->currentDensityVolume()
                                                  : fallbackAdvectionDensityTexture_;
 
+    const float currentCloudWindDriftSeconds =
+        (std::isfinite(inputs.cloudWindDriftSeconds) && inputs.cloudWindDriftSeconds > 0.0f)
+            ? inputs.cloudWindDriftSeconds
+            : 0.0f;
+    const float currentAdvectionElapsedSeconds = advectionUniforms.chartSouthWorldAndElapsedSeconds.w;
+    const glm::vec4 currentTerrainBounceFallback = bounceUniforms.fallbackBounceRadianceAndCloudBaseMeters;
+    const bool clipmapJustSettled = committedWasClipmapPending_ && !inputs.hasPendingTerrainOrClipmapUpdate;
+    const float terrainBounceDelta =
+        glm::length(glm::vec3(currentTerrainBounceFallback) - glm::vec3(committedTerrainBounceFallback_));
+    const float windDriftDeltaSeconds =
+        hasCommittedTemporalHistory_ ? std::abs(currentCloudWindDriftSeconds - committedCloudWindDriftSeconds_) : 0.0f;
+    const bool windDriftChanged = windDriftDeltaSeconds > 1.0e-4f;
+    const bool windDriftJumped = windDriftDeltaSeconds > 60.0f;
+    const bool advectionChanged = hasCommittedTemporalHistory_ && std::abs(currentAdvectionElapsedSeconds -
+                                                                           committedAdvectionElapsedSeconds_) > 1.0e-4f;
+    const bool significantBounceShift = hasCommittedTemporalHistory_ && terrainBounceDelta > 0.08f;
+
+    const std::uint64_t currentOpticsHash = hashSkyOpticsState(skyUniforms);
+    const bool invalidateHistory =
+        !inputs.enableTemporalCloudReprojection || clipmapJustSettled || significantBounceShift || windDriftJumped ||
+        shouldInvalidateTemporalHistory(skyUniforms, currentOpticsHash, hasCommittedTemporalHistory_,
+                                        committedOpticsStateHash_, committedWorldLook_, committedWorldRight_,
+                                        committedWorldUp_, committedObserverPositionMeters_,
+                                        committedSunDirectionAndIrradiance_, committedMoonDirectionAndIrradiance_,
+                                        committedEclipseEnabled_, committedLunarUmbraWeight_);
+    const bool fullResolutionBootstrap = invalidateHistory;
+    const std::uint32_t activeFrameIndex = fullResolutionBootstrap ? 0U : committedFrameIndex_;
+    const std::uint32_t readIndex = committedHistoryReadIndex_;
+    const std::uint32_t writeIndex = fullResolutionBootstrap ? 0U : (1U - readIndex);
+    const auto [bayerOffsetX, bayerOffsetY] = bayerTwoByTwoOffsets[activeFrameIndex & 3U];
+
+    const std::uint32_t horizonScissorHeight =
+        computeSkyAtmosphereHorizonScissorHeightPixels(skyUniforms, targetHeight, inputs.hasOpaquePlanetSurface);
+    const float planetRadiusMeters = std::max(skyUniforms.atmosphericShellParameters.z, 1.0f);
+    const float deltaWindDriftSeconds =
+        fullResolutionBootstrap ? 0.0f : (currentCloudWindDriftSeconds - committedCloudWindDriftSeconds_);
+    const float deltaWindDriftAngleRadians =
+        (std::abs(deltaWindDriftSeconds) < 3600.0f)
+            ? (deltaWindDriftSeconds * (volumetricCloudWindDriftSpeedMetersPerSecond / planetRadiusMeters))
+            : 0.0f;
+    const bool hasDynamicEvolution = inputs.hasDynamicCloudOrBouncePerturbation ||
+                                     inputs.hasPendingTerrainOrClipmapUpdate || windDriftChanged || advectionChanged ||
+                                     terrainBounceDelta > 1.0e-3f;
+    const float staticPreserveGate = hasDynamicEvolution ? 0.0f : 1.0f;
+    const float reprojectionBlendWeight = hasDynamicEvolution ? 0.84f : 0.92f;
+    const float enableTemporalStepJitter = hasDynamicEvolution ? 1.0f : 0.0f;
+
+    const volumetricClouds::VolumetricCloudTemporalUniforms temporalUniforms{
+        .layerAndQuarterDimensions = {layerWidthPixels_, layerHeightPixels_, quarterWidthPixels_, quarterHeightPixels_},
+        .bayerOffsetBootstrapAndFrameIndex = {bayerOffsetX, bayerOffsetY, fullResolutionBootstrap ? 1U : 0U,
+                                              activeFrameIndex},
+        .scissorHistoryAndBlendParameters = {horizonScissorHeight < layerHeightPixels_
+                                                 ? static_cast<float>(horizonScissorHeight)
+                                                 : 0.0f,
+                                             (!fullResolutionBootstrap && hasCommittedTemporalHistory_) ? 1.0f : 0.0f,
+                                             reprojectionBlendWeight, staticPreserveGate},
+        .previousWorldLookAndReserved = {committedWorldLook_.x, committedWorldLook_.y, committedWorldLook_.z,
+                                         currentCloudWindDriftSeconds},
+        .previousWorldRightAndReserved = {committedWorldRight_.x, committedWorldRight_.y, committedWorldRight_.z,
+                                          deltaWindDriftAngleRadians},
+        .previousWorldUpAndReserved = {committedWorldUp_.x, committedWorldUp_.y, committedWorldUp_.z,
+                                       enableTemporalStepJitter},
+        .previousObserverPositionMetersAndReserved = committedObserverPositionMeters_,
+    };
+
     SDL_GPUBuffer* const beerShadowBuffer = (inputs.volumetricShadowMapRenderer != nullptr &&
                                              inputs.volumetricShadowMapRenderer->shadowMapStorageBuffer() != nullptr)
                                                 ? inputs.volumetricShadowMapRenderer->shadowMapStorageBuffer()
                                                 : fallbackBeerShadowBuffer_;
 
-    // Pass 1: Compute Raymarch (full half-res on bootstrap, 1/16 4x4 Bayer quarter-res on steady-state frames).
+    // Pass 1: Compute Raymarch (full half-res on bootstrap, 1/4 2x2 Bayer subgrid on steady-state frames).
     SDL_GPUTexture* const raymarchInscatterTarget =
         fullResolutionBootstrap ? inscatterHistoryTextures_[writeIndex] : quarterInscatterTexture_;
     SDL_GPUTexture* const raymarchOpticalDepthTarget =
@@ -613,6 +644,10 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(const PlanetSurfaceSkyAtmo
                                           skyUniforms.worldRight.w};
     pendingEclipseEnabled_ = skyUniforms.layout.solarDiscAndEclipseModes.w > 0.5f;
     pendingLunarUmbraWeight_ = skyUniforms.worldUp.w;
+    pendingCloudWindDriftSeconds_ = currentCloudWindDriftSeconds;
+    pendingAdvectionElapsedSeconds_ = currentAdvectionElapsedSeconds;
+    pendingWasClipmapPending_ = inputs.hasPendingTerrainOrClipmapUpdate;
+    pendingTerrainBounceFallback_ = currentTerrainBounceFallback;
     hasPendingFrame_ = true;
     return true;
 }

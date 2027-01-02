@@ -1,4 +1,4 @@
-// Cohesive SandboxApplication lifecycle and subsystem orchestration (272 lines): owns signal registration,
+// Cohesive SandboxApplication lifecycle and subsystem orchestration (281 lines): owns signal registration,
 // GPU/window/UI/renderer initialization, top-level run dispatch, and deterministic teardown.
 #include "application/service/SandboxApplication.hpp"
 
@@ -109,6 +109,14 @@ bool SandboxApplication::initializeUserInterface(std::uint32_t viewportWidthPixe
             showToast(outcome.error(), true);
         } else {
             synchronizeInterface();
+        }
+    };
+    callbacks.onSelectWeatherPreset = [this](SandboxWeatherPreset preset) {
+        if (auto outcome = world_.setWeatherPreset(preset); !outcome) {
+            showToast(outcome.error(), true);
+        } else {
+            synchronizeInterface();
+            showToast("Weather: " + std::string(sandboxWeatherPresetLabel(preset)));
         }
     };
     callbacks.onAdvanceSolarHour = [this]() {

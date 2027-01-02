@@ -1,5 +1,5 @@
 // Cohesive shared 3D volumetric cloud ray setup, exponential dual-span step geometry, scattering & transmittance
-// accumulation, and terrain-ray single-span marcher (466 lines; reused identically by VolumetricCloudRaymarch and
+// accumulation, and terrain-ray single-span marcher (471 lines; reused identically by VolumetricCloudRaymarch and
 // VolumetricCloudMultiLayerRaymarch with zero code duplication).
 // References: Wrenninge (2012, 2013); Hoskins (2014); Schneider & Vos (2015) (docs/credits.md).
 #pragma once
@@ -80,7 +80,7 @@ bool isViewNearBrightCelestialDisc(
 
 VolumetricCloudDualSpanGrid buildVolumetricCloudDualSpanGrid(ConcentricShellRaySpans spans, int stepCount) {
     VolumetricCloudDualSpanGrid grid;
-    grid.stretchRate = clamp(spans.totalSpanMeters / 28000.0, 0.01, 2.4);
+    grid.stretchRate = clamp(spans.totalSpanMeters / 16000.0, 0.01, 2.75);
     grid.exponentialSpan = exp(grid.stretchRate) - 1.0;
     grid.inverseExponentialSpan = 1.0 / grid.exponentialSpan;
     grid.stepRatio = exp(grid.stretchRate / float(stepCount));
@@ -98,7 +98,8 @@ VolumetricCloudRaySetupContext prepareVolumetricCloudRaySetupContext(
     float3 viewDirectionUnit, float3 sunDirectionUnit, float solarLuminosityScale, float3 moonDirectionUnit,
     float lunarIrradianceScale, float3 observerPositionMeters, float planetRadiusMeters, float densityScaleHeightMeters,
     AtmosphericOpticalUniforms optics, float2 clipPositionPixels, EclipseGeometry eclipseGeometry,
-    bool enableLunarEclipse, float maximumSurfaceDistanceMeters, float lunarEclipseUmbraWeight, bool advectionActive
+    bool enableLunarEclipse, float maximumSurfaceDistanceMeters, float lunarEclipseUmbraWeight, bool advectionActive,
+    float temporalDitherPhaseOffset = 0.0
 ) {
     VolumetricCloudRaySetupContext context = (VolumetricCloudRaySetupContext)0;
     context.cloudBaseAltitudeMeters = optics.cloudDeckAltitudeCoverageAndExtinction.x;
@@ -134,7 +135,11 @@ VolumetricCloudRaySetupContext prepareVolumetricCloudRaySetupContext(
     context.unpackedOptics = unpackAtmosphericOptics(optics);
     context.inverseMieScaleHeight = context.inverseScaleHeight / context.unpackedOptics.mieScaleHeightRatio;
     context.rayCoverageThreshold = evaluateCloudCoverageThreshold(context.cloudCoverage);
-    context.ditherFraction = evaluateIsotropicCloudDither(clipPositionPixels);
+    // Pre-baked panorama caches pass negative coordinates to request deterministic midpoint integration (0.5)
+    // rather than baking high-frequency screen-space dither noise into bilinearly sampled texels.
+    context.ditherFraction = (clipPositionPixels.x < 0.0)
+        ? 0.5
+        : frac(evaluateIsotropicCloudDither(clipPositionPixels) + temporalDitherPhaseOffset);
 
     context.midpointPosition = observerPositionMeters + viewDirectionUnit * 4000.0;
     float midpointRadiusMeters = length(context.midpointPosition);
@@ -163,13 +168,13 @@ VolumetricCloudRaySetupContext prepareVolumetricCloudRaySetupContext(
 
 ActiveCloudSpanState buildCloudSpanStateForContext(
     VolumetricCloudRaySetupContext context, float3 viewDirectionUnit, float3 sunDirectionUnit, float planetRadiusMeters,
-    float solarAngularRadiusRadians, float spanEntryMeters, float spanExitMeters
+    float solarAngularRadiusRadians, float spanEntryMeters, float spanExitMeters, float windDriftAngleRadians = 0.0
 ) {
     return buildActiveCloudSpanState(
         context.rayFrame.closestPointMeters, viewDirectionUnit, spanEntryMeters, spanExitMeters, planetRadiusMeters,
         context.rayCoverageThreshold, context.solarGain, sunDirectionUnit, solarAngularRadiusRadians,
         context.atmosphereRadiusMeters, context.safeScaleHeightMeters, context.inverseScaleHeight,
-        context.inverseMieScaleHeight, context.unpackedOptics
+        context.inverseMieScaleHeight, context.unpackedOptics, windDriftAngleRadians
     );
 }
 
@@ -250,14 +255,16 @@ VolumetricCloudStepGeometry evaluateLowCloudStepGeometry(
     PlanetaryRayFrame rayFrame, ActiveCloudSpanState activeSpan, float3 viewDirectionUnit, float innerRadiusMeters,
     float inverseThickness, float inverseSpanMeters, float spanEntryMeters, float spanOffsetBaseMeters,
     float rawStepMeters, float clampedStartMeters, float localStepMeters, float ditherFraction,
-    bool hasSurfaceDistanceLimit, float maximumSurfaceDistanceMeters
+    bool hasSurfaceDistanceLimit, float maximumSurfaceDistanceMeters, float pixelAngularRadians = 0.0015
 ) {
     VolumetricCloudStepGeometry stepGeometry = (VolumetricCloudStepGeometry)0;
     const float stepStartRayMeters = spanEntryMeters + (clampedStartMeters - spanOffsetBaseMeters);
     const float approximateDistanceMeters =
         max(1.0, (stepStartRayMeters + 0.5 * localStepMeters) - rayFrame.observerProjectionMeters);
-    const float ditherAmplitude = lerp(0.24, 1.0, smoothstep(200.0, 500.0, rawStepMeters)) *
-        (1.0 - smoothstep(85000.0, 185000.0, approximateDistanceMeters));
+    // Full stratified step jitter on near/mid spans completely eliminates horizontal wood-grain shell slicing when
+    // looking into the low Sun (where forward Mie silver lining amplifies any residual step periodicity), smoothly
+    // tapering toward zero past 45 km so far horizon clouds stay noise-free.
+    const float ditherAmplitude = 0.85 * (1.0 - smoothstep(45000.0, 115000.0, approximateDistanceMeters));
     const float localDitherFraction = 0.5 + ditherAmplitude * (ditherFraction - 0.5);
 
     float effectiveStepMeters = localStepMeters;
@@ -296,7 +303,7 @@ VolumetricCloudStepGeometry evaluateLowCloudStepGeometry(
     stepGeometry.sampleRadiusMeters = sampleRadiusMeters;
     stepGeometry.sampleUpDirection = sampleUpDirection;
     stepGeometry.heightFraction = saturate((sampleRadiusMeters - innerRadiusMeters) * inverseThickness);
-    stepGeometry.pixelFootprintMeters = clampedDistanceFromObserver * 0.0012;
+    stepGeometry.pixelFootprintMeters = clampedDistanceFromObserver * pixelAngularRadians;
     stepGeometry.spanFraction = spanFraction;
     stepGeometry.interpolatedShearRotation = interpolatedShearRotation;
     stepGeometry.sampleShearedPosition =
@@ -337,7 +344,7 @@ void accumulateLowCloudStepScattering(
             inverseThickness, cloudCoverage, rayCoverageThreshold, peakExtinctionPerMeter,
             stepGeometry.pixelFootprintMeters, rawStepMeters, stepState, cumulativeTransmittance, undersideShadowRelief,
             lightingContext.powderStrength, lightingContext.sunWrenningePhases, stepDirectSunlight,
-            externalShadowOpticalDepth
+            unpackedOptics.multiScatterWeight, externalShadowOpticalDepth
         );
     }
     if (lightingContext.enableMoonlitClouds && stepSunEnergy < 0.08) {
@@ -351,14 +358,11 @@ void accumulateLowCloudStepScattering(
             lightingContext.effectiveLunarGain, stepSunEnergy, lightingContext.effectiveLunarCloudTint
         );
     }
-    const float coolShadowTintWeight =
-        saturate(externalShadowOpticalDepth * 0.32) * (1.0 - unpackedOptics.multiScatterWeight);
-    const float3 coolShadowAmbientTint = lerp(float3(1.0, 1.0, 1.0), float3(0.84, 0.93, 1.08), coolShadowTintWeight);
     const float3 baseDiffuseAndThermal = evaluateVolumetricCloudDiffuseAndThermalScattering(
-        unpackedOptics.multiScatterTint * coolShadowAmbientTint, lightingContext.cloudTopDownPenetration,
+        unpackedOptics.multiScatterTint, lightingContext.cloudTopDownPenetration,
         lightingContext.cloudTwilightWarmth, unpackedOptics.multiScatterWeight, lightingContext.diffuseSolarVisibility,
         solarLuminosityScale, stepGeometry.heightFraction, lightingContext.hasThermalUnderglow,
-        unpackedOptics.lowerThermalRadiance
+        unpackedOptics.lowerThermalRadiance, externalShadowOpticalDepth
     );
     const half3 diffuseBounceAndThermal =
         clampLinearRadianceToSafeHalf3(baseDiffuseAndThermal + terrainBounceScatteringRgb);
@@ -378,9 +382,9 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
     float stepRatio, float ditherFraction, int startStepIndex, int endStepIndex, float priorTransmittance,
     float maximumSurfaceDistanceMeters, bool nearBrightCelestialDisc,
     MidLayerCloudShellGeometry midGeometry = (MidLayerCloudShellGeometry)0, float planetRadiusMeters = 6371000.0,
-    float3 scalarTerrainBounceRadianceRgb = float3(0.0, 0.0, 0.0)
+    float3 scalarTerrainBounceRadianceRgb = float3(0.0, 0.0, 0.0), float windDriftAngleRadians = 0.0
 ) {
-    static const int totalStepCount = 24;
+    static const int totalStepCount = 36;
     const float inverseThickness = 1.0 / cloudThicknessMeters;
     const float inverseSpanMeters = 1.0 / max(spanLengthMeters, 1.0e-3);
     const float spanOffsetLimitMeters = spanOffsetBaseMeters + spanLengthMeters;
@@ -437,7 +441,8 @@ VolumetricCloudSample marchVolumetricCloudSingleSpan(
         if (cumulativeTransmittance >= 0.004) {
             const float externalShadowOpticalDepth = midGeometry.active
                 ? evaluateMidLayerShadowOpticalDepthOntoLowCloud(
-                      cloudShapeVolume, stepGeometry.samplePosition, sunDirectionUnit, planetRadiusMeters, midGeometry)
+                      cloudShapeVolume, stepGeometry.samplePosition, sunDirectionUnit, planetRadiusMeters, midGeometry,
+                      windDriftAngleRadians, unpackedOptics.multiScatterWeight)
                 : 0.0;
             const float localOpticalDepthFromBase =
                 localDensity * peakExtinctionPerMeter * (stepGeometry.heightFraction * cloudThicknessMeters * 0.45);

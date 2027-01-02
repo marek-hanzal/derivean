@@ -7,7 +7,9 @@
 #include "horizon-panorama/schema/HorizonPanoramaResources.hpp"
 #include "planet-surface/schema/AtmosphereLookupUniforms.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
+#include "planet-surface/service/VolumetricCloudNoiseTextures.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
+#include "terrain-bounce/service/TerrainBounceRadianceMap.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
@@ -24,14 +26,19 @@ namespace derivean::render::horizonPanorama::detail {
     const terrain::sparseSdf::SparseSdfGridUniforms& gridUniforms, SDL_GPUBuffer* columnContextClipmapBuffer,
     SDL_GPUTexture* atmosphereDirectTransmittanceTexture,
     const world::AtmosphereLookupSamplingUniforms& atmosphereLookupUniforms, std::uint32_t startColumnIndex,
-    std::uint32_t endColumnIndex) noexcept {
+    std::uint32_t endColumnIndex, const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr,
+    const terrainBounce::TerrainBounceRadianceMap* terrainBounceRadianceMap = nullptr) noexcept {
     const std::uint32_t columnCount = endColumnIndex > startColumnIndex ? (endColumnIndex - startColumnIndex) : 0U;
     if (columnCount == 0U) {
         return true;
     }
 
+    const terrainBounce::TerrainBounceSamplingUniforms terrainBounceUniforms =
+        (terrainBounceRadianceMap != nullptr && terrainBounceRadianceMap->isActiveForCurrentFrame())
+            ? terrainBounceRadianceMap->samplingUniforms()
+            : terrainBounce::TerrainBounceSamplingUniforms{};
     const HorizonPanoramaUpdateUniforms updateUniforms =
-        buildHorizonPanoramaUpdateUniforms(activeCacheState, startColumnIndex, endColumnIndex);
+        buildHorizonPanoramaUpdateUniforms(activeCacheState, startColumnIndex, endColumnIndex, terrainBounceUniforms);
 
     // Pass 1: 1D front-to-back height sweep per azimuth column (tiny register footprint, writes radial distance +
     // counts).
@@ -79,11 +86,23 @@ namespace derivean::render::horizonPanorama::detail {
     if (shadePass == nullptr) {
         return false;
     }
-    const std::array<SDL_GPUTextureSamplerBinding, 2U> shadeSamplers{{
+    const bool hasCloudNoise =
+        volumetricCloudNoise != nullptr && volumetricCloudNoise->shapeVolumeTexture() != nullptr &&
+        volumetricCloudNoise->detailVolumeTexture() != nullptr && volumetricCloudNoise->volumeSampler() != nullptr;
+    SDL_GPUTexture* const bounceTexture =
+        (terrainBounceRadianceMap != nullptr && terrainBounceRadianceMap->radianceTexture() != nullptr)
+            ? terrainBounceRadianceMap->radianceTexture()
+            : resources.fallbackTransmittanceTexture;
+    const std::array<SDL_GPUTextureSamplerBinding, 5U> shadeSamplers{{
         {atmosphereDirectTransmittanceTexture != nullptr ? atmosphereDirectTransmittanceTexture
                                                          : resources.fallbackTransmittanceTexture,
          linearClampSampler},
         {resources.radialDistanceTexture, resources.panoramaNearestRepeatClampSampler},
+        {hasCloudNoise ? volumetricCloudNoise->shapeVolumeTexture() : resources.fallbackCloudNoiseTexture,
+         hasCloudNoise ? volumetricCloudNoise->volumeSampler() : linearClampSampler},
+        {hasCloudNoise ? volumetricCloudNoise->detailVolumeTexture() : resources.fallbackCloudNoiseTexture,
+         hasCloudNoise ? volumetricCloudNoise->volumeSampler() : linearClampSampler},
+        {bounceTexture, linearClampSampler},
     }};
     SDL_BindGPUComputePipeline(shadePass, pipelines.shadeSlicePipeline);
     SDL_BindGPUComputeSamplers(shadePass, 0U, shadeSamplers.data(), static_cast<std::uint32_t>(shadeSamplers.size()));

@@ -56,6 +56,7 @@ nlohmann::json describeSandboxState(const SandboxMcpTools& tools) {
         {"voronoiColumnCount", columnCount},
         {"activeScene", describeSandboxSceneDescriptor(world.activeSceneDescriptor())},
         {"lightingPreset", sandboxLightingPresetIdentifier(world.activeLightingPreset())},
+        {"weatherPreset", sandboxWeatherPresetIdentifier(world.activeWeatherPreset())},
         {"sidebarVisible", tools.isSidebarVisible ? tools.isSidebarVisible() : false},
         {"clayGeometryMode", world.clayGeometryMode()},
     };

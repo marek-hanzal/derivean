@@ -240,7 +240,7 @@ constexpr std::array<ComputePrewarmRow, 99U> canonicalComputePrewarmTable{{
      false,
      2U},
     {{"shader/horizon-panorama/ShadeHorizonPanoramaSlice.comp", 1U, 0U, 0U, 1U, 4U, panoramaShadeGroupWidth,
-      panoramaShadeGroupHeight, 1U, 2U},
+      panoramaShadeGroupHeight, 1U, 5U},
      false,
      2U},
     {{"shader/gpu-meshlets/BuildGpuTerrainMeshlets.comp", 1U, 3U, 0U, 0U, 3U, 8U, 8U, 1U, 1U}, false, 2U},

@@ -36,13 +36,17 @@ bool VolumetricShadowMapRenderer::initialize(const device::GraphicsDevice& graph
     fallbackInactiveBuffer_ = SDL_CreateGPUBuffer(device_, &fallbackBufferDescription);
     fallbackAdvectionVolume_ =
         device::createFallbackTexture3d(device_, volumetricClouds::volumetricCloudDensityGridFormat);
+    fallbackTerrainBounceTexture_ =
+        device::createTexture2d(device_, 1U, 1U, device::fallbackHdrColorTextureFormat,
+                                SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
     fallbackInitialized_ = false;
     pendingFallbackInitialization_ = false;
     isActiveForCurrentFrame_ = false;
     committedActiveForCurrentFrame_ = false;
     hasPendingFrame_ = false;
     lastBakeEncodeMilliseconds_ = 0.0;
-    if (bakePipeline_ == nullptr || fallbackInactiveBuffer_ == nullptr || fallbackAdvectionVolume_ == nullptr) {
+    if (bakePipeline_ == nullptr || fallbackInactiveBuffer_ == nullptr || fallbackAdvectionVolume_ == nullptr ||
+        fallbackTerrainBounceTexture_ == nullptr) {
         release();
         return false;
     }
@@ -59,6 +63,7 @@ void VolumetricShadowMapRenderer::release() noexcept {
         }
     }
     device::releaseTextureIfValid(device_, fallbackAdvectionVolume_);
+    device::releaseTextureIfValid(device_, fallbackTerrainBounceTexture_);
     device_ = nullptr;
     bakePipeline_ = nullptr;
     linearClampSampler_ = nullptr;
@@ -111,10 +116,11 @@ bool VolumetricShadowMapRenderer::ensureFallbackInitialized(SDL_GPUCommandBuffer
         return true;
     }
     if (device_ == nullptr || commandBuffer == nullptr || fallbackInactiveBuffer_ == nullptr ||
-        fallbackAdvectionVolume_ == nullptr) {
+        fallbackAdvectionVolume_ == nullptr || fallbackTerrainBounceTexture_ == nullptr) {
         return false;
     }
     if (!device::clearSinglePixelFallbackTexture(commandBuffer, fallbackAdvectionVolume_, 0.0f) ||
+        !device::clearSinglePixelFallbackTexture(commandBuffer, fallbackTerrainBounceTexture_, 0.0f) ||
         !device::uploadZeroedFallbackStorageBuffer(device_, commandBuffer, fallbackInactiveBuffer_,
                                                    volumetricBeerShadowFallbackBufferByteSize)) {
         return false;
@@ -129,7 +135,7 @@ bool VolumetricShadowMapRenderer::update(SDL_GPUCommandBuffer* commandBuffer,
                                          const volumetricClouds::VolumetricCloudAdvectionGrid* advectionGrid,
                                          const terrainBounce::TerrainBounceSamplingUniforms& terrainBounceSampling,
                                          const world::VolumetricPlumeRenderer* volumetricPlumeRenderer,
-                                         bool clayGeometryMode) noexcept {
+                                         bool clayGeometryMode, SDL_GPUTexture* terrainBounceRadianceTexture) noexcept {
     lastBakeEncodeMilliseconds_ = 0.0;
     isActiveForCurrentFrame_ = false;
     hasPendingFrame_ = true;
@@ -145,7 +151,8 @@ bool VolumetricShadowMapRenderer::update(SDL_GPUCommandBuffer* commandBuffer,
                                  : volumetricClouds::VolumetricCloudAdvectionSamplingUniforms{};
     VolumetricBeerShadowBakeUniforms bakeUniforms{};
     buildVolumetricBeerShadowBakeUniforms(preparedFrame, advectionSampling, terrainBounceSampling,
-                                          volumetricPlumeRenderer, clayGeometryMode, bakeUniforms);
+                                          volumetricPlumeRenderer, clayGeometryMode, bakeUniforms,
+                                          terrainBounceRadianceTexture != nullptr);
     if (bakeUniforms.header.lightDirectionWorldAndActiveFlag.w <= 0.5f) {
         return true;
     }
@@ -163,14 +170,16 @@ bool VolumetricShadowMapRenderer::update(SDL_GPUCommandBuffer* commandBuffer,
         return false;
     }
     SDL_BindGPUComputePipeline(computePass, bakePipeline_);
-    // Slot 0: VolumetricCloudNoise shape 3D texture, Slot 1: 3D GPU advection density volume.
+    // Slot 0: VolumetricCloudNoise shape 3D texture, Slot 1: 3D GPU advection density volume, Slot 2: 64x64 bounce map.
     volumetricCloudNoise.bindComputeShapeOnly(computePass, 0U);
-    const SDL_GPUTextureSamplerBinding advectionBinding{
-        (advectionGrid != nullptr && advectionGrid->isActiveForCurrentFrame()) ? advectionGrid->currentDensityVolume()
-                                                                               : fallbackAdvectionVolume_,
-        linearClampSampler_,
-    };
-    SDL_BindGPUComputeSamplers(computePass, 1U, &advectionBinding, 1U);
+    const std::array<SDL_GPUTextureSamplerBinding, 2U> extraBindings{{
+        {(advectionGrid != nullptr && advectionGrid->isActiveForCurrentFrame()) ? advectionGrid->currentDensityVolume()
+                                                                                : fallbackAdvectionVolume_,
+         linearClampSampler_},
+        {terrainBounceRadianceTexture != nullptr ? terrainBounceRadianceTexture : fallbackTerrainBounceTexture_,
+         linearClampSampler_},
+    }};
+    SDL_BindGPUComputeSamplers(computePass, 1U, extraBindings.data(), static_cast<std::uint32_t>(extraBindings.size()));
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &bakeUniforms, sizeof(bakeUniforms));
     constexpr std::uint32_t groupCount = volumetricBeerShadowResolutionTexels / volumetricBeerShadowThreadGroupSize;
     SDL_DispatchGPUCompute(computePass, groupCount, groupCount, volumetricBeerShadowCascadeCount);

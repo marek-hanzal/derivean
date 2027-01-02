@@ -2,6 +2,7 @@
 #include "mcp/fn/SandboxMcpArgumentParsing.hpp"
 #include "planet-surface/fn/SurfaceFlashlightSettings.hpp"
 #include "scene/schema/SandboxLightingPreset.hpp"
+#include "scene/schema/SandboxWeatherPreset.hpp"
 
 #include <nlohmann/json.hpp>
 #include <set>
@@ -28,6 +29,7 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
         "teleportLatitudeDegrees",
         "teleportLongitudeDegrees",
         "lightingPreset",
+        "weatherPreset",
         "flashlightMode",
         "clayGeometryMode",
         "liveTimePlaying",
@@ -125,6 +127,19 @@ nlohmann::json handleSandboxMoveSurfaceMcp(const nlohmann::json& arguments, cons
             return makeSandboxToolError("Unknown lightingPreset; expected morning, noon, golden, or twilight.");
         }
         if (auto outcome = tools.world.setLightingPreset(*parsed); !outcome) {
+            return makeSandboxToolError(outcome.error());
+        }
+    }
+    if (arguments.contains("weatherPreset")) {
+        if (!arguments.at("weatherPreset").is_string()) {
+            return makeSandboxToolError("weatherPreset must be a string.");
+        }
+        const auto parsed = parseSandboxWeatherPreset(arguments.at("weatherPreset").get_ref<const std::string&>());
+        if (!parsed) {
+            return makeSandboxToolError(
+                "Unknown weatherPreset; expected clear, cumulus-high, alpine-low, or d6-overcast.");
+        }
+        if (auto outcome = tools.world.setWeatherPreset(*parsed); !outcome) {
             return makeSandboxToolError(outcome.error());
         }
     }

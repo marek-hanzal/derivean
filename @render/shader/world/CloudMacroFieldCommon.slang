@@ -2,7 +2,7 @@
 // vertical cumulus profiles, isotropic Hoskins step dither, and 4-octave Wrenninge HG + Draine Mie phase.
 // References: Perlin (2002); Worley (1996); Henyey & Greenstein (1941); Draine (2003); Jendersie & d'Eon (2023);
 // Wrenninge (2012, 2013); Hoskins (2014); Jarzynski & Olano (2020) (docs/credits.md).
-// Cohesion (~288 lines): single shared macro cloud weather/phase header included by orbital, horizon, and surface paths.
+// Cohesion (316 lines): single shared macro cloud weather/phase header included by orbital, horizon, and surface paths.
 #pragma once
 
 #include "world/AtmosphericScatteringCommon.slang"
@@ -41,22 +41,35 @@ VolumetricCloudSample finalizeVolumetricCloudSample(
     return sample;
 }
 
-// Couples cloud-base diffuse ambient to the atmosphere's Eddington multiple-scattering dome so horizon cloud bases
-// on >1.5 bar planets harmonize with sunlit air while preserving 1-bar Earth cumulus contrast and night invariance.
+// Couples cloud-base diffuse ambient to Rayleigh skylight, vertical cloud ambient occlusion, and inter-cloud shadow
+// darkening so shadowed cumulus bellies drop into dramatic cool blue-slate tones against bright white sunlit crowns
+// while preserving dense >1.5 bar multi-scattering harmony and exact night invariance.
 float3 evaluateVolumetricCloudDiffuseAndThermalScattering(
     float3 multiScatterTint, float3 cloudTopDownPenetration, float3 cloudTwilightWarmth, float multiScatterWeight,
     float diffuseSolarVisibility, float solarLuminosityScale, float heightFraction, bool hasThermalUnderglow,
-    float3 lowerThermalRadiance
+    float3 lowerThermalRadiance, float externalShadowOpticalDepth = 0.0
 ) {
-    const float atmosphericDiffuseCloudFill = multiScatterWeight * 0.26 * (1.0 - 0.35 * heightFraction);
     const float clampedHeightFraction = saturate(heightFraction);
-    const float heightAmbientFactor =
-        0.045 + atmosphericDiffuseCloudFill +
-        0.14 * (clampedHeightFraction > 1.0e-6 ? pow(clampedHeightFraction, 0.92) : 0.0);
-    float3 scattering = (multiScatterTint * cloudTopDownPenetration * cloudTwilightWarmth) *
-        (heightAmbientFactor * diffuseSolarVisibility * referenceSolarIrradianceOverPi * solarLuminosityScale);
+    const float thinAtmosphereFactor = 1.0 - smoothstep(0.14, 0.34, multiScatterWeight);
+    const float atmosphericDiffuseCloudFill = multiScatterWeight * 0.28 * (1.0 - 0.35 * clampedHeightFraction);
+    const float baseAmbientFloor = lerp(0.048, 0.022, thinAtmosphereFactor);
+    const float verticalSkyOcclusion =
+        baseAmbientFloor + atmosphericDiffuseCloudFill +
+        0.135 * (clampedHeightFraction > 1.0e-6 ? pow(clampedHeightFraction, lerp(0.95, 1.18, thinAtmosphereFactor)) : 0.0);
+    // Cool Rayleigh sky-dome ambient dominates shaded cloud undersides on thin 1-bar atmospheres while dense >1.5 bar
+    // multi-scattering worlds keep their bright planetary multiScatterTint; external overhead cloud shadows deepen
+    // and cool lower cloud decks so adjacent clouds display distinct lighting and hue.
+    const float undersideCoolWeight = (1.0 - 0.68 * clampedHeightFraction) * thinAtmosphereFactor;
+    const float3 rayleighBlueShadowTint = lerp(float3(1.0, 1.0, 1.0), float3(0.50, 0.72, 1.18), undersideCoolWeight);
+    const float externalShadowAttenuation = exp(-max(externalShadowOpticalDepth, 0.0) * 0.28);
+    const float externalCoolShift = saturate(externalShadowOpticalDepth * 0.34) * thinAtmosphereFactor;
+    const float3 combinedAmbientTint = multiScatterTint * rayleighBlueShadowTint *
+        lerp(float3(1.0, 1.0, 1.0), float3(0.68, 0.82, 1.14), externalCoolShift);
+    float3 scattering = (combinedAmbientTint * cloudTopDownPenetration * cloudTwilightWarmth) *
+        (verticalSkyOcclusion * lerp(lerp(0.78, 0.48, thinAtmosphereFactor), 1.0, externalShadowAttenuation) *
+         diffuseSolarVisibility * referenceSolarIrradianceOverPi * solarLuminosityScale);
     if (hasThermalUnderglow) {
-        scattering += lowerThermalRadiance * (0.42 * (1.0 - 0.65 * heightFraction) * exp(-1.2 * heightFraction));
+        scattering += lowerThermalRadiance * (0.42 * (1.0 - 0.65 * clampedHeightFraction) * exp(-1.2 * clampedHeightFraction));
     }
     return scattering;
 }
@@ -84,9 +97,10 @@ static const float volumetricCloudMesoscaleTexelMeters = volumetricCloudMesoscal
 static const float volumetricCloudShapeRepeatMeters = 37000.0;
 static const float volumetricCloudShapeInverseRepeatPerMeter = 1.0 / volumetricCloudShapeRepeatMeters;
 static const float volumetricCloudShapeTexelMeters = volumetricCloudShapeRepeatMeters / 64.0;
-static const float volumetricCloudDetailRepeatMeters = 3200.0;
+static const float volumetricCloudDetailRepeatMeters = 2050.0;
 static const float volumetricCloudDetailInverseRepeatPerMeter = 1.0 / volumetricCloudDetailRepeatMeters;
 static const float volumetricCloudDetailTexelMeters = volumetricCloudDetailRepeatMeters / 64.0;
+static const float volumetricCloudWindDriftSpeedMetersPerSecond = 14.0;
 
 // Fixed exact-orthonormal mutually oblique 3x3 rotation matrices (||M^T M - I|| < 1.3e-7, det = +1, no axis aligned
 // to planetary X, Y, or Z) eliminate equatorial/polar slice alignment and periodic tile lockstep across octaves.
@@ -156,8 +170,18 @@ float3 rotateDirectionAroundSpinAxis(float3 vectorToRotate, float cosineShear, f
     );
 }
 
-float3 applyCloudCoriolisShear(float3 unitSphereDirection) {
-    const float shearAngle = 0.16 * sin(unitSphereDirection.y * 5.2);
+// Rigid zonal planetary wind drift around spin axis (+Y) keeping sky clouds, foreground terrain clouds, and Beer
+// Shadow Maps locked in exact 3D alignment with zero pole distortion and exact 0.0 drift at t = 0.
+float computeVolumetricCloudWindDriftAngleRadians(float elapsedSeconds, float planetRadiusMeters) {
+    if (elapsedSeconds <= 1.0e-5) {
+        return 0.0;
+    }
+    const float wrappedSeconds = fmod(elapsedSeconds, 86400.0);
+    return wrappedSeconds * (volumetricCloudWindDriftSpeedMetersPerSecond / max(planetRadiusMeters, 1.0));
+}
+
+float3 applyCloudCoriolisShear(float3 unitSphereDirection, float windDriftAngleRadians = 0.0) {
+    const float shearAngle = 0.16 * sin(unitSphereDirection.y * 5.2) + windDriftAngleRadians;
     return rotateDirectionAroundSpinAxis(unitSphereDirection, cos(shearAngle), sin(shearAngle));
 }
 
@@ -170,24 +194,27 @@ float sampleCloudMacroField(float3 shearedDirection) {
     return 0.62 * macroCyclone + 0.38 * regionalFront;
 }
 
-float evaluateCloudVerticalProfile(float heightFraction, float crownStrength) {
-    // Crisp flat cumulus condensation base with smooth rounded dome crowns (zero horizon vertical slicing).
-    const float crownTopFraction = lerp(0.58, 0.99, saturate(crownStrength));
-    return smoothstep(0.0, 0.11, heightFraction) *
-        (1.0 - smoothstep(crownTopFraction * 0.50, crownTopFraction, heightFraction));
+float evaluateCloudVerticalProfile(float heightFraction, float crownStrength, float baseUndulation = 0.0) {
+    // Organic softly undulating condensation base (preventing flat 2D ceiling/floor planes during fly-through while
+    // vanishing strictly at heightFraction == 0.0 and 1.0 for exact spherical shell tangent C0 continuity).
+    const float clampedHeight = saturate(heightFraction);
+    const float baseRiseEnd = clamp(0.16 + 0.05 * baseUndulation, 0.10, 0.22);
+    const float crownTopFraction = lerp(0.56, 0.99, saturate(crownStrength));
+    return smoothstep(0.0, baseRiseEnd, clampedHeight) *
+        (1.0 - smoothstep(crownTopFraction * 0.48, crownTopFraction, clampedHeight));
 }
 
-// Inward dome height taper applied BEFORE coverage thresholding on close/mid cumulus (localStep < 600 m) so rising
-// clouds taper organically into rounded domes instead of flat-topped cylinders, relaxing smoothly before grazing
-// horizon rays (> 20 km) so far horizon decks keep zero vertical slicing and exact dual-span tangent continuity.
+// Inward dome height taper applied BEFORE coverage thresholding on close/mid cumulus (localStep < 1100 m) so rising
+// clouds taper organically into rounded domes instead of flat-walled cylinders, relaxing smoothly before grazing
+// horizon rays (> 35 km) so far horizon decks keep zero vertical slicing and exact dual-span tangent continuity.
 float evaluateCloudDomeFieldTaper(float heightFraction, float macroField, float cloudCoverage, float localStepMeters) {
-    if (cloudCoverage >= 0.90 || localStepMeters >= 600.0) {
+    if (cloudCoverage >= 0.90 || localStepMeters >= 1100.0) {
         return 1.0;
     }
     const float crownTopFraction = lerp(0.58, 1.0, saturate(macroField));
-    const float domeRise = smoothstep(0.28, crownTopFraction, heightFraction);
-    const float nearRangeWeight = 1.0 - smoothstep(260.0, 600.0, localStepMeters);
-    const float taperStrength = lerp(0.15, 0.0, smoothstep(0.65, 0.90, cloudCoverage)) * nearRangeWeight;
+    const float domeRise = smoothstep(0.24, crownTopFraction, heightFraction);
+    const float nearRangeWeight = 1.0 - smoothstep(480.0, 1100.0, localStepMeters);
+    const float taperStrength = lerp(0.18, 0.0, smoothstep(0.65, 0.90, cloudCoverage)) * nearRangeWeight;
     return 1.0 - taperStrength * (domeRise * domeRise);
 }
 
@@ -207,24 +234,24 @@ float evaluateIsotropicCloudDither(float2 clipPositionPixels) {
 // silver-lining diffraction (0-15 deg), sculpted 90-deg trough, and 150-180 deg backscatter glory; octaves 1..3
 // progressively damp both HG and Draine asymmetries toward diffuse internal cloud scattering.
 float4 evaluateWrenningeCloudPhases(float cosineScatteringAngle, float forwardAsymmetry) {
-    const float clampedForwardAsymmetry = clamp(forwardAsymmetry, 0.45, 0.82);
+    const float clampedForwardAsymmetry = clamp(forwardAsymmetry, 0.45, 0.86);
     const float dropletDiameterMicrometers = resolveCloudDropletDiameterMicrometers(clampedForwardAsymmetry);
     const JendersieDeonMieParameters baseParameters = resolveJendersieDeonMieParameters(dropletDiameterMicrometers);
 
     // Octave 0: energy-conserving finite-disc regularized Jendersie & d'Eon HG + Draine Mie phase
     // (integral == 1.0 over 4*pi sr; bright 2-15 deg silver lining, sculpted 90-deg trough, 150-180 deg glory).
     const float phase0 = evaluateBoundedJendersieDeonMiePhase(
-        cosineScatteringAngle, dropletDiameterMicrometers, 11.5 * atmosphericInverseFourPi, clampedForwardAsymmetry
+        cosineScatteringAngle, dropletDiameterMicrometers, 22.0 * atmosphericInverseFourPi, clampedForwardAsymmetry
     );
 
     // Octaves 1..3: progressively broadened multi-scattering Draine + HG lobes preserving exact 1/(4*pi) conservation.
     const float henyeyGreenstein1 =
-        evaluateDraineScatteringPhase(cosineScatteringAngle, clampedForwardAsymmetry * 0.58, 0.0);
+        evaluateDraineScatteringPhase(cosineScatteringAngle, clampedForwardAsymmetry * 0.62, 0.0);
     const float draine1 = evaluateDraineScatteringPhase(
-        cosineScatteringAngle, baseParameters.draineAsymmetry * 0.58, baseParameters.draineShapeParameter * 0.30
+        cosineScatteringAngle, baseParameters.draineAsymmetry * 0.62, baseParameters.draineShapeParameter * 0.32
     );
     const float phase1 =
-        min(lerp(henyeyGreenstein1, draine1, baseParameters.draineWeight), 4.2 * atmosphericInverseFourPi);
+        min(lerp(henyeyGreenstein1, draine1, baseParameters.draineWeight), 6.5 * atmosphericInverseFourPi);
 
     const float henyeyGreenstein2 =
         evaluateDraineScatteringPhase(cosineScatteringAngle, clampedForwardAsymmetry * 0.34, 0.0);
@@ -234,7 +261,7 @@ float4 evaluateWrenningeCloudPhases(float cosineScatteringAngle, float forwardAs
     const float phase2 = lerp(henyeyGreenstein2, draine2, baseParameters.draineWeight);
 
     const float phase3 = evaluateDraineScatteringPhase(
-        cosineScatteringAngle, clampedForwardAsymmetry * 0.18, 0.0
+        cosineScatteringAngle, clampedForwardAsymmetry * 0.16, 0.0
     );
     return float4(phase0, phase1, phase2, phase3);
 }
@@ -250,8 +277,8 @@ float3 evaluateTerrainBounceUndersideAttenuation(
     }
     const float clampedHeight = saturate(heightFraction);
     const float undersidePenetration =
-        exp(-2.35 * clampedHeight) * exp(-0.55 * max(localCloudOpticalDepthFromBase, 0.0)) * (1.0 - 0.55 * clampedHeight);
-    const float coverageCoupling = lerp(0.32, 0.52, saturate(cloudCoverage));
+        exp(-1.75 * clampedHeight) * exp(-0.38 * max(localCloudOpticalDepthFromBase, 0.0)) * (1.0 - 0.45 * clampedHeight);
+    const float coverageCoupling = lerp(0.55, 0.82, saturate(cloudCoverage));
     return upwardSurfaceRadianceRgb * (undersidePenetration * coverageCoupling * bounceScale);
 }
 

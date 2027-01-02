@@ -41,7 +41,7 @@ inline constexpr terrain::EmbeddedComputePipelineSpecification bakeVolumetricBee
     .threadCountX = volumetricBeerShadowThreadGroupSize,
     .threadCountY = volumetricBeerShadowThreadGroupSize,
     .threadCountZ = 1U,
-    .samplerCount = 2U,
+    .samplerCount = 3U,
 };
 
 } // namespace derivean::render::volumetricShadows

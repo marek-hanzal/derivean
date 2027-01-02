@@ -113,6 +113,7 @@ def verify_sandbox(executable_path, refinements):
         assert initial_state["surface"]["active"] is True, initial_state
         assert initial_state["clayGeometryMode"] is False, initial_state
         assert initial_state["surface"]["clayGeometryMode"] is False, initial_state
+        assert initial_state["weatherPreset"] == "cumulus-high", initial_state
         assert initial_state["activeScene"]["identifier"] == "jointed-arenite-pillars", initial_state
 
         # 2. Lists all 10 deterministic showcase islands.
@@ -188,6 +189,12 @@ def verify_sandbox(executable_path, refinements):
         clay_disabled = client.call_tool("sandbox_move_surface", {"clayGeometryMode": False})
         assert clay_disabled["clayGeometryMode"] is False, clay_disabled
         assert clay_disabled["surface"]["clayGeometryMode"] is False, clay_disabled
+
+        # 5b. Switch Cloud / Weather presets via MCP and reject invalid preset names cleanly.
+        for weather_identifier in ("clear", "alpine-low", "d6-overcast", "cumulus-high"):
+            weather_state = client.call_tool("sandbox_move_surface", {"weatherPreset": weather_identifier})
+            assert weather_state["weatherPreset"] == weather_identifier, weather_state
+        client.call_tool("sandbox_move_surface", {"weatherPreset": "nonexistent-weather"}, expect_error=True)
 
         # 6. Reject invalid scene identifiers cleanly.
         client.call_tool("sandbox_select_scene", {"scene": "nonexistent-island"}, expect_error=True)

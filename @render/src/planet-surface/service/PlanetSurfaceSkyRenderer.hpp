@@ -67,11 +67,13 @@ struct PlanetSurfaceSkyAtmosphereInputs {
     bool hasOpaquePlanetSurface = false;
     bool enableTemporalCloudReprojection = true;
     bool hasDynamicCloudOrBouncePerturbation = false;
+    bool hasPendingTerrainOrClipmapUpdate = false;
+    float cloudWindDriftSeconds = 0.0f;
     SDL_GPUTexture* externalInscatterTexture = nullptr;
 };
 
 // Owns planet-surface sky graphics/compute pipelines and lazily allocated half-resolution RGBA16F ping-pong history +
-// 4x4 Bayer quarter-resolution scratch targets for the multi-layer 3D volumetric cloud & atmospheric shell pass
+// 2x2 Bayer dispersed-dot subgrid scratch targets for the multi-layer 3D volumetric cloud & atmospheric shell pass
 // (strictly 0 bytes allocated on vacuum worlds).
 // References: Bayer (1973); Schneider (2017, 2023 Nubis) (docs/credits.md).
 class PlanetSurfaceSkyRenderer final {
@@ -162,6 +164,10 @@ class PlanetSurfaceSkyRenderer final {
     glm::vec4 committedMoonDirectionAndIrradiance_{0.0f, 0.0f, 0.0f, 0.0f};
     bool committedEclipseEnabled_ = false;
     float committedLunarUmbraWeight_ = 0.0f;
+    float committedCloudWindDriftSeconds_ = 0.0f;
+    float committedAdvectionElapsedSeconds_ = 0.0f;
+    bool committedWasClipmapPending_ = false;
+    glm::vec4 committedTerrainBounceFallback_{0.0f, 0.0f, 0.0f, 0.0f};
 
     bool hasPendingFrame_ = false;
     bool lastFrameUsedTemporalReprojection_ = false;
@@ -178,6 +184,10 @@ class PlanetSurfaceSkyRenderer final {
     glm::vec4 pendingMoonDirectionAndIrradiance_{0.0f, 0.0f, 0.0f, 0.0f};
     bool pendingEclipseEnabled_ = false;
     float pendingLunarUmbraWeight_ = 0.0f;
+    float pendingCloudWindDriftSeconds_ = 0.0f;
+    float pendingAdvectionElapsedSeconds_ = 0.0f;
+    bool pendingWasClipmapPending_ = false;
+    glm::vec4 pendingTerrainBounceFallback_{0.0f, 0.0f, 0.0f, 0.0f};
 };
 
 } // namespace world

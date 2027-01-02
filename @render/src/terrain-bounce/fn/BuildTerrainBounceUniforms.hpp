@@ -1,5 +1,6 @@
 #pragma once
 
+#include "eclipse-light/fn/EvaluateSolarDiscVisibility.hpp"
 #include "planet-surface/schema/PlanetSurfacePreparedFrame.hpp"
 #include "planet-surface/service/VolumetricPlumeRenderer.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
@@ -65,8 +66,20 @@ inline void buildTerrainBounceUniforms(const world::PlanetSurfacePreparedFrame& 
     const float effectiveCloudBaseAlbedo =
         std::clamp((1.0f - eddingtonDiffuseTransmission) * cloudCoverage * 0.88f, 0.0f, 0.78f);
 
-    // Direct solar attenuation passing through mean cloud cover vs Eddington diffuse sky irradiance at ground.
-    const float solarLuminosityScale = std::max(surfaceUniforms.solarIrradianceAndLightingOptions.x, 0.0f);
+    // Direct solar attenuation passing through mean cloud cover vs Eddington diffuse sky irradiance at ground,
+    // modulated continuously by local solar eclipse totality/penumbra so eclipsed terrain never glows at noon
+    // intensity.
+    const float safePlanetRadiusMeters = std::max(surfaceUniforms.eyeMetersAndRadius.w, 1.0f);
+    const glm::dvec3 localObserverInPlanetRadii = glm::dvec3{surfaceUniforms.localObserverAndSolarRadiusRadians.x,
+                                                             surfaceUniforms.localObserverAndSolarRadiusRadians.y,
+                                                             surfaceUniforms.localObserverAndSolarRadiusRadians.z} /
+                                                  static_cast<double>(safePlanetRadiusMeters);
+    const float solarEclipseVisibility = (surfaceUniforms.regionalGeometry.y != 0U)
+                                             ? static_cast<float>(world::evaluatePlanetPointSolarEclipseVisibility(
+                                                   localObserverInPlanetRadii, surfaceUniforms.localEclipseGeometry))
+                                             : 1.0f;
+    const float solarLuminosityScale =
+        std::max(surfaceUniforms.solarIrradianceAndLightingOptions.x, 0.0f) * solarEclipseVisibility;
     const glm::vec3 localSunUnit = glm::length(glm::vec3(surfaceUniforms.localSunAndCellsPerSide)) > 1.0e-5f
                                        ? glm::normalize(glm::vec3(surfaceUniforms.localSunAndCellsPerSide))
                                        : glm::vec3{0.0f, 1.0f, 0.0f};
@@ -75,14 +88,19 @@ inline void buildTerrainBounceUniforms(const world::PlanetSurfacePreparedFrame& 
     const float smoothDaylight = daylightWeight * daylightWeight * (3.0f - 2.0f * daylightWeight);
     const float directSunTransmission =
         std::exp(-characteristicCloudOpticalDepth * 0.55f / std::max(solarZenithCosine, 0.18f));
-    const float directCloudShadowScale = std::clamp(1.0f - cloudCoverage * (1.0f - directSunTransmission), 0.05f, 1.0f);
+    const float directCloudShadowScale =
+        std::clamp(1.0f - cloudCoverage * (1.0f - directSunTransmission), 0.05f, 1.0f) * solarEclipseVisibility;
 
     // Reference solar irradiance / pi (= 1.15) scaled by Eddington diffuse sky dome transmission so snow/ice under
     // bright overcast receives strong diffuse illumination that bounces back up into cloud undersides ("Ice Blink").
     constexpr float referenceSolarIrradianceOverPi = 1.15f;
-    const glm::vec3 multiScatterTint =
+    const glm::vec3 rawMultiScatterTint =
         glm::max(glm::vec3(surfaceUniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance),
-                 glm::vec3{0.35f, 0.42f, 0.52f});
+                 glm::vec3{0.0f, 0.0f, 0.0f});
+    const float peakMultiScatterChannel =
+        std::max({rawMultiScatterTint.x, rawMultiScatterTint.y, rawMultiScatterTint.z});
+    const glm::vec3 multiScatterTint =
+        peakMultiScatterChannel > 1.0e-4f ? rawMultiScatterTint : glm::vec3{0.35f, 0.42f, 0.52f};
     const float skyIrradianceBoost =
         std::max(surfaceUniforms.atmosphericOptics.absorptionOpticalDepthAndSkyIrradianceBoost.w, 0.18f);
     const float solarAirFactor = std::max(solarZenithCosine, 0.0f) * 0.65f + 0.35f * smoothDaylight;

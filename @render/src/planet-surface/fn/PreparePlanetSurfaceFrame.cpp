@@ -83,6 +83,7 @@ bool preparePlanetSurfaceFrame(
 
     preparedFrameOut.displayTimeSeconds = displayTimeSeconds;
     preparedFrameOut.planetRadiusMeters = radiusMeters;
+    preparedFrameOut.highestReliefElevationMeters = reliefBounds.highestElevationMeters;
     preparedFrameOut.planetSeed =
         (relief != nullptr && relief->planetaryCells) ? relief->planetaryCells->planetSeed : 0U;
     preparedFrameOut.sourceRunIdentity = relief != nullptr ? relief->sourceRunIdentity : 0U;

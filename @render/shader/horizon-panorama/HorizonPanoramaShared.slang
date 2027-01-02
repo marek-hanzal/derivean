@@ -3,6 +3,8 @@
 // References: Max (1988); Bruneton & Neyret (2008); Hillaire (2020) (docs/credits.md).
 #pragma once
 
+#include "terrain-bounce/TerrainBounceShared.slang"
+
 static const uint horizonPanoramaWidthTexels = 2048u;
 static const uint horizonPanoramaHeightTexels = 192u;
 static const uint horizonPanoramaSliceCount = 12u;
@@ -20,7 +22,7 @@ static const float horizonPanoramaInverseElevationWarpStrength = 0.3333333333333
 static const float horizonPanoramaSinhElevationWarp = 10.017874927409901;
 static const float horizonPanoramaInverseSinhElevationWarp = 0.09982156966882273;
 
-// Exact 112-byte mirror of HorizonPanoramaUpdateUniforms in HorizonPanoramaUniforms.hpp.
+// Exact 176-byte mirror of HorizonPanoramaUpdateUniforms in HorizonPanoramaUniforms.hpp.
 struct HorizonPanoramaUpdateUniforms {
     // xyz: observer tangent east unit vector in chart space, w: minimum elevation angle [radians].
     float4 basisEastAndMinimumElevationRadians;
@@ -36,6 +38,8 @@ struct HorizonPanoramaUpdateUniforms {
     float4 observerFromCenterAndFadeStartMeters;
     // x: first azimuth column index, y: exclusive end column index, z: width texels, w: height texels.
     uint4 sliceColumnRangeAndDimensions;
+    // Shared 64x64 Terrain-to-Cloud Bounce Radiance Map sampling parameters matching PlanetSurfaceSky identically.
+    TerrainBounceSamplingUniforms terrainBounce;
 };
 
 // Exact 96-byte mirror of HorizonPanoramaCompositeUniforms in HorizonPanoramaUniforms.hpp.

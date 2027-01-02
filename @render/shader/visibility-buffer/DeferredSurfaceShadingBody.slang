@@ -557,7 +557,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
             uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
             uniforms.cascadeAnchorSurfacePointAndReserved.w, uniforms.surfaceWeatheringAndValleyHazeParameters,
             uniforms.flashlightConeAndReferenceDistance.w, valleyTerrainBounceRadiance,
-            (uniforms.regionalGeometry.x & 16u) != 0u);
+            (uniforms.regionalGeometry.x & 16u) != 0u, uniforms.solarIrradianceAndLightingOptions.y);
         output.color = half4(
             resolveSurfaceDisplayOutput(resolvedRadiance, 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
         return output;

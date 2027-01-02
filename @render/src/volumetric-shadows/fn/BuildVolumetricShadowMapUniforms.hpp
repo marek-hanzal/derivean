@@ -22,7 +22,7 @@ inline void buildVolumetricBeerShadowBakeUniforms(
     const volumetricClouds::VolumetricCloudAdvectionSamplingUniforms& advectionSampling,
     const terrainBounce::TerrainBounceSamplingUniforms& terrainBounceSampling,
     const world::VolumetricPlumeRenderer* volumetricPlumeRenderer, bool clayGeometryMode,
-    VolumetricBeerShadowBakeUniforms& bakeUniformsOut) noexcept {
+    VolumetricBeerShadowBakeUniforms& bakeUniformsOut, bool hasTerrainBounceTexture = false) noexcept {
     bakeUniformsOut = {};
 
     const world::PlanetSurfaceUniforms& surfaceUniforms = preparedFrame.surfaceUniforms;
@@ -118,6 +118,15 @@ inline void buildVolumetricBeerShadowBakeUniforms(
     header.terrainBounceMeanRadianceAndAlbedo = {
         glm::vec3(terrainBounceSampling.fallbackBounceRadianceAndCloudBaseMeters),
         terrainBounceSampling.chartSouthWorldAndCloudAlbedo.w,
+    };
+    header.reservedHeaderPadding[0U] = {
+        surfaceUniforms.solarIrradianceAndLightingOptions.y,
+        (hasTerrainBounceTexture && terrainBounceSampling.originChartAndInverseExtentMeters.w > 0.5f &&
+         terrainBounceSampling.chartEastWorldAndBounceScale.w > 1.0e-4f)
+            ? terrainBounceSampling.chartEastWorldAndBounceScale.w
+            : 0.0f,
+        0.0f,
+        0.0f,
     };
 
     bakeUniformsOut.atmosphericOptics = surfaceUniforms.atmosphericOptics;

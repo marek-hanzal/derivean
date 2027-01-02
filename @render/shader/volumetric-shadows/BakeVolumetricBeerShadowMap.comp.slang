@@ -1,4 +1,4 @@
-// Cohesive 2-cascade 256x256x2 2-channel Exponential / Beer Volumetric Shadow Map compute baker (331 lines):
+// Cohesive 2-cascade 256x256x2 2-channel Exponential / Beer Volumetric Shadow Map compute baker (392 lines):
 // raymarches from above the upper cloud deck downward along -lightDirection through Layer 1 (mid altocumulus/anvil),
 // Layer 0 (low stratocumulus/cumulus/cumulonimbus + 3D GPU advected orographic clouds), and active VolumetricPlumes
 // (smoke, volcanic ash, avalanche dust, spray) to encode (frontSurfaceLightDepth, totalOpticalDepth) in half2.
@@ -12,6 +12,7 @@
 #ifdef DERIVEAN_DXIL
 Sampler3D<half4> volumetricCloudShapeTexture : register(t0, space0) : register(s0, space0);
 Sampler3D<half2> volumetricCloudAdvectionDensityVolume : register(t1, space0) : register(s1, space0);
+Sampler2D<half4> terrainBounceRadianceTexture : register(t2, space0) : register(s2, space0);
 RWByteAddressBuffer volumetricBeerShadowOutputBuffer : register(u0, space1);
 ConstantBuffer<VolumetricBeerShadowBakeUniforms> bakeUniforms : register(b0, space2);
 #else
@@ -19,6 +20,7 @@ ConstantBuffer<VolumetricBeerShadowBakeUniforms> bakeUniforms : register(b0, spa
 ConstantBuffer<VolumetricBeerShadowBakeUniforms> bakeUniforms;
 Sampler3D<half4> volumetricCloudShapeTexture;
 Sampler3D<half2> volumetricCloudAdvectionDensityVolume;
+Sampler2D<half4> terrainBounceRadianceTexture;
 RWStructuredBuffer<uint> volumetricBeerShadowOutputBuffer;
 #endif
 
@@ -64,7 +66,27 @@ void writeSelfDescribingHeaderIfEligible(uint3 threadIdentifier) {
     } else if (threadIdentifier.x == 9u) {
         storeHeaderVectorAt(9u, header.localObserverChartAndPlumeCount);
     } else if (threadIdentifier.x == 10u) {
-        storeHeaderVectorAt(10u, header.terrainBounceMeanRadianceAndAlbedo);
+        float4 meanTerrainBounce = header.terrainBounceMeanRadianceAndAlbedo;
+        const float bounceScale = header.reservedHeaderPadding[0u].y;
+        if (bounceScale > 1.0e-4) {
+            // Sample the already-baked 64x64 Terrain-to-Cloud Bounce Radiance Map around the observer so live
+            // 0-50 km foreground clouds, water, and volumetric fog match PlanetSurfaceSky and HorizonPanorama 1:1.
+            const float3 centerSample =
+                max(float3(terrainBounceRadianceTexture.SampleLevel(float2(0.5, 0.5), 0.0).rgb), float3(0.0, 0.0, 0.0));
+            const float3 eastSample =
+                max(float3(terrainBounceRadianceTexture.SampleLevel(float2(0.65, 0.5), 0.0).rgb), float3(0.0, 0.0, 0.0));
+            const float3 westSample =
+                max(float3(terrainBounceRadianceTexture.SampleLevel(float2(0.35, 0.5), 0.0).rgb), float3(0.0, 0.0, 0.0));
+            const float3 southSample =
+                max(float3(terrainBounceRadianceTexture.SampleLevel(float2(0.5, 0.65), 0.0).rgb), float3(0.0, 0.0, 0.0));
+            const float3 northSample =
+                max(float3(terrainBounceRadianceTexture.SampleLevel(float2(0.5, 0.35), 0.0).rgb), float3(0.0, 0.0, 0.0));
+            meanTerrainBounce.xyz =
+                (0.40 * centerSample + 0.15 * (eastSample + westSample + southSample + northSample)) * bounceScale;
+        }
+        storeHeaderVectorAt(10u, meanTerrainBounce);
+    } else if (threadIdentifier.x == 11u) {
+        storeHeaderVectorAt(11u, header.reservedHeaderPadding[0u]);
     } else {
         storeHeaderVectorAt(threadIdentifier.x, float4(0.0, 0.0, 0.0, 0.0));
     }
@@ -204,94 +226,133 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 marchDirectionWorldUnit = -lightDirectionWorldUnit;
 
     if (cloudCoverage > 1.0e-4 && peakExtinctionPerMeter > 1.0e-8) {
+        const float cloudWindDriftSeconds = header.reservedHeaderPadding[0u].x;
+        const float windDriftAngleRadians =
+            computeVolumetricCloudWindDriftAngleRadians(cloudWindDriftSeconds, planetRadiusMeters);
         const MidLayerCloudShellGeometry midLayerGeometry = resolveMidLayerCloudShellGeometry(bakeUniforms.atmosphericOptics);
-        const float upperMostAltitudeMeters =
-            midLayerGeometry.active ? (midLayerGeometry.baseAltitudeMeters + midLayerGeometry.thicknessMeters)
-                                    : (cloudBaseAltitudeMeters + cloudThicknessMeters);
-        const float lowerMostAltitudeMeters = max(0.0, min(cloudBaseAltitudeMeters - 400.0, cloudBaseAltitudeMeters));
-
-        // Intersect the downward sun ray with the spherical cloud volume [R + lower, R + upper].
-        const float outerRadiusMeters = planetRadiusMeters + upperMostAltitudeMeters;
-        const float innerRadiusMeters = planetRadiusMeters + lowerMostAltitudeMeters;
         const float anchorRadiusSquared = dot(rayPlaneAnchorWorldMeters, rayPlaneAnchorWorldMeters);
         const float projectionAlongMarch = dot(rayPlaneAnchorWorldMeters, marchDirectionWorldUnit);
         const float impactSquared = max(0.0, anchorRadiusSquared - projectionAlongMarch * projectionAlongMarch);
-        const float outerDiscriminant = outerRadiusMeters * outerRadiusMeters - impactSquared;
-        if (outerDiscriminant > 0.0) {
-            const float outerHalfChord = sqrt(outerDiscriminant);
-            const float innerDiscriminant = innerRadiusMeters * innerRadiusMeters - impactSquared;
-            const float marchStartDistance = -projectionAlongMarch - outerHalfChord;
-            const float marchEndDistance =
-                (innerDiscriminant > 0.0) ? (-projectionAlongMarch - sqrt(innerDiscriminant))
-                                          : (-projectionAlongMarch + outerHalfChord);
-            const float spanMeters = clamp(marchEndDistance - marchStartDistance, 0.0, 28000.0);
-            if (spanMeters > 10.0) {
-                const float coverageThreshold = evaluateCloudCoverageThreshold(cloudCoverage);
-                const int marchSteps = isCascadeZero ? 10 : 8;
-                const float stepMeters = spanMeters / float(marchSteps);
-                const float footprintMeters = max(texelSizeMeters * 1.4, stepMeters * 0.5);
-                const float shadowMipLevel =
-                    clamp(log2(max(footprintMeters / volumetricCloudShapeTexelMeters, 1.0)) + 0.35, 0.0, 4.0);
 
-                for (int stepIndex = 0; stepIndex < marchSteps; ++stepIndex) {
-                    const float rayDistance = marchStartDistance + (float(stepIndex) + 0.5) * stepMeters;
-                    const float3 sampleWorldMeters = rayPlaneAnchorWorldMeters + marchDirectionWorldUnit * rayDistance;
-                    const float sampleRadiusMeters = max(length(sampleWorldMeters), 1.0);
-                    const float sampleAltitudeMeters = sampleRadiusMeters - planetRadiusMeters;
-                    const float3 sampleUpUnit = sampleWorldMeters / sampleRadiusMeters;
-
-                    float stepExtinctionPerMeter = 0.0;
-
-                    // 1. Mid-troposphere altocumulus / altostratus / anvil layer (casts cloud-to-cloud shadows!).
-                    if (midLayerGeometry.active && sampleAltitudeMeters >= midLayerGeometry.baseAltitudeMeters &&
-                        sampleAltitudeMeters <= (midLayerGeometry.baseAltitudeMeters + midLayerGeometry.thicknessMeters)) {
+        // 1. Mid-troposphere altocumulus / altostratus layer marched over its exact shell span (casts cloud-to-cloud
+        //    and ground Beer shadows aligned 1:1 with the sky cloud field).
+        if (midLayerGeometry.active) {
+            const float midOuterRadiusMeters =
+                planetRadiusMeters + midLayerGeometry.baseAltitudeMeters + midLayerGeometry.thicknessMeters;
+            const float midInnerRadiusMeters = planetRadiusMeters + midLayerGeometry.baseAltitudeMeters;
+            const float midOuterDiscriminant = midOuterRadiusMeters * midOuterRadiusMeters - impactSquared;
+            if (midOuterDiscriminant > 0.0) {
+                const float midOuterHalfChord = sqrt(midOuterDiscriminant);
+                const float midInnerDiscriminant = midInnerRadiusMeters * midInnerRadiusMeters - impactSquared;
+                const float midMarchStart = -projectionAlongMarch - midOuterHalfChord;
+                const float midMarchEnd = (midInnerDiscriminant > 0.0)
+                    ? (-projectionAlongMarch - sqrt(midInnerDiscriminant))
+                    : (-projectionAlongMarch + midOuterHalfChord);
+                const float midSpanMeters = clamp(midMarchEnd - midMarchStart, 0.0, 18000.0);
+                if (midSpanMeters > 10.0) {
+                    const int midSteps = isCascadeZero ? 6 : 5;
+                    const float midStepMeters = midSpanMeters / float(midSteps);
+                    const float midFootprintMeters = max(texelSizeMeters * 1.35, midStepMeters * 0.45);
+                    for (int stepIndex = 0; stepIndex < midSteps; ++stepIndex) {
+                        const float rayDistance = midMarchStart + (float(stepIndex) + 0.5) * midStepMeters;
+                        const float3 sampleWorldMeters = rayPlaneAnchorWorldMeters + marchDirectionWorldUnit * rayDistance;
+                        const float sampleRadiusMeters = max(length(sampleWorldMeters), 1.0);
                         const float midDensity = evaluateMidLayerCloudDensity3D(
                             volumetricCloudShapeTexture, sampleWorldMeters, sampleRadiusMeters, planetRadiusMeters,
-                            midLayerGeometry, footprintMeters
+                            midLayerGeometry, midFootprintMeters, windDriftAngleRadians
                         );
-                        stepExtinctionPerMeter += midDensity * midLayerGeometry.peakExtinctionPerMeter;
-                    }
-
-                    // 2. Low-troposphere stratocumulus / cumulus / cumulonimbus + 3D GPU advected orographic clouds.
-                    const float heightFraction =
-                        (sampleAltitudeMeters - cloudBaseAltitudeMeters) / max(cloudThicknessMeters, 1.0);
-                    float localLowDensity = 0.0;
-                    if (heightFraction > 1.0e-4 && heightFraction < 0.9999) {
-                        const float shearAngle = 0.16 * sin(sampleUpUnit.y * 5.2);
-                        const float cosineShear = cos(shearAngle);
-                        const float sineShear = sin(shearAngle);
-                        const float3 shearedUp = rotateDirectionAroundSpinAxis(sampleUpUnit, cosineShear, sineShear);
-                        const float3 shearedPosition =
-                            rotateDirectionAroundSpinAxis(sampleWorldMeters, cosineShear, sineShear);
-                        const float macroField = sampleCloudMacroField(shearedUp);
-                        localLowDensity = evaluateVolumetricCloudShadowDensity3D(
-                            volumetricCloudShapeTexture, shearedPosition, shearedUp, macroField, heightFraction,
-                            cloudCoverage, coverageThreshold, footprintMeters, stepMeters, shadowMipLevel,
-                            float3(0.0, 0.0, 0.0), half(1.0h)
-                        );
-                    }
-                    const AdvectedCloudFieldSample advectedSample = sampleVolumetricCloudAdvectionAtWorldPosition(
-                        volumetricCloudAdvectionDensityVolume, bakeUniforms.advectionSampling, sampleWorldMeters,
-                        sampleAltitudeMeters
-                    );
-                    if (advectedSample.domainWeight > 1.0e-4) {
-                        const float carveMultiplier =
-                            saturate(1.0 + min(advectedSample.updraftAndCarveSignal, 0.0) * 1.15);
-                        localLowDensity =
-                            saturate(localLowDensity * carveMultiplier + advectedSample.orographicAndImpulseDensity * 0.92);
-                    }
-                    stepExtinctionPerMeter += localLowDensity * peakExtinctionPerMeter;
-
-                    const float stepOpticalDepth = stepExtinctionPerMeter * stepMeters;
-                    if (stepOpticalDepth > 1.0e-4) {
-                        totalOpticalDepth += stepOpticalDepth;
-                        if (!hasFrontDepth && totalOpticalDepth >= 0.04) {
-                            frontDepthMeters =
-                                dot(sampleWorldMeters - observerWorldPositionMeters, lightDirectionWorldUnit);
-                            hasFrontDepth = true;
+                        const float stepOpticalDepth = midDensity * midLayerGeometry.peakExtinctionPerMeter * midStepMeters;
+                        if (stepOpticalDepth > 1.0e-4) {
+                            totalOpticalDepth += stepOpticalDepth;
+                            if (!hasFrontDepth && totalOpticalDepth >= 0.04) {
+                                frontDepthMeters =
+                                    dot(sampleWorldMeters - observerWorldPositionMeters, lightDirectionWorldUnit);
+                                hasFrontDepth = true;
+                            }
+                            if (totalOpticalDepth >= 24.0) {
+                                break;
+                            }
                         }
-                        if (totalOpticalDepth >= 24.0) {
-                            break;
+                    }
+                }
+            }
+        }
+
+        // 2. Low-troposphere stratocumulus / cumulus / cumulonimbus + 3D GPU advected orographic clouds marched over
+        //    the exact low cloud deck span with shared 53 km mesoscale domain warp + wind drift (1:1 sky alignment!).
+        if (totalOpticalDepth < 24.0) {
+            const float lowOuterRadiusMeters = planetRadiusMeters + cloudBaseAltitudeMeters + cloudThicknessMeters;
+            const float lowInnerRadiusMeters =
+                planetRadiusMeters + max(0.0, min(cloudBaseAltitudeMeters - 250.0, cloudBaseAltitudeMeters));
+            const float lowOuterDiscriminant = lowOuterRadiusMeters * lowOuterRadiusMeters - impactSquared;
+            if (lowOuterDiscriminant > 0.0) {
+                const float lowOuterHalfChord = sqrt(lowOuterDiscriminant);
+                const float lowInnerDiscriminant = lowInnerRadiusMeters * lowInnerRadiusMeters - impactSquared;
+                const float lowMarchStart = -projectionAlongMarch - lowOuterHalfChord;
+                const float lowMarchEnd = (lowInnerDiscriminant > 0.0)
+                    ? (-projectionAlongMarch - sqrt(lowInnerDiscriminant))
+                    : (-projectionAlongMarch + lowOuterHalfChord);
+                const float lowSpanMeters = clamp(lowMarchEnd - lowMarchStart, 0.0, 22000.0);
+                if (lowSpanMeters > 10.0) {
+                    const float coverageThreshold = evaluateCloudCoverageThreshold(cloudCoverage);
+                    const int lowSteps = isCascadeZero ? 12 : 9;
+                    const float lowStepMeters = lowSpanMeters / float(lowSteps);
+                    const float footprintMeters = max(texelSizeMeters * 1.35, lowStepMeters * 0.45);
+                    const float shadowMipLevel =
+                        clamp(log2(max(footprintMeters / volumetricCloudShapeTexelMeters, 1.0)) + 0.25, 0.0, 3.8);
+
+                    for (int stepIndex = 0; stepIndex < lowSteps; ++stepIndex) {
+                        const float rayDistance = lowMarchStart + (float(stepIndex) + 0.5) * lowStepMeters;
+                        const float3 sampleWorldMeters = rayPlaneAnchorWorldMeters + marchDirectionWorldUnit * rayDistance;
+                        const float sampleRadiusMeters = max(length(sampleWorldMeters), 1.0);
+                        const float sampleAltitudeMeters = sampleRadiusMeters - planetRadiusMeters;
+                        const float3 sampleUpUnit = sampleWorldMeters / sampleRadiusMeters;
+
+                        const float heightFraction =
+                            (sampleAltitudeMeters - cloudBaseAltitudeMeters) / max(cloudThicknessMeters, 1.0);
+                        float localLowDensity = 0.0;
+                        if (heightFraction > 1.0e-4 && heightFraction < 0.9999) {
+                            const float shearAngle = 0.16 * sin(sampleUpUnit.y * 5.2) + windDriftAngleRadians;
+                            const float cosineShear = cos(shearAngle);
+                            const float sineShear = sin(shearAngle);
+                            const float3 shearedUp = rotateDirectionAroundSpinAxis(sampleUpUnit, cosineShear, sineShear);
+                            const float3 shearedPosition =
+                                rotateDirectionAroundSpinAxis(sampleWorldMeters, cosineShear, sineShear);
+                            const float macroField = sampleCloudMacroField(shearedUp);
+                            float3 mesoscaleWarpMeters = float3(0.0, 0.0, 0.0);
+                            half mesoscaleEnvelope = half(1.0h);
+                            sampleVolumetricCloudMesoscaleField(
+                                volumetricCloudShapeTexture, shearedPosition, footprintMeters, half(cloudCoverage),
+                                mesoscaleWarpMeters, mesoscaleEnvelope
+                            );
+                            localLowDensity = evaluateVolumetricCloudShadowDensity3D(
+                                volumetricCloudShapeTexture, shearedPosition, shearedUp, macroField, heightFraction,
+                                cloudCoverage, coverageThreshold, footprintMeters, lowStepMeters, shadowMipLevel,
+                                mesoscaleWarpMeters, mesoscaleEnvelope
+                            );
+                        }
+                        const AdvectedCloudFieldSample advectedSample = sampleVolumetricCloudAdvectionAtWorldPosition(
+                            volumetricCloudAdvectionDensityVolume, bakeUniforms.advectionSampling, sampleWorldMeters,
+                            sampleAltitudeMeters
+                        );
+                        if (advectedSample.domainWeight > 1.0e-4) {
+                            const float carveMultiplier =
+                                saturate(1.0 + min(advectedSample.updraftAndCarveSignal, 0.0) * 1.15);
+                            localLowDensity =
+                                saturate(localLowDensity * carveMultiplier + advectedSample.orographicAndImpulseDensity * 0.92);
+                        }
+
+                        const float stepOpticalDepth = localLowDensity * peakExtinctionPerMeter * lowStepMeters;
+                        if (stepOpticalDepth > 1.0e-4) {
+                            totalOpticalDepth += stepOpticalDepth;
+                            if (!hasFrontDepth && totalOpticalDepth >= 0.04) {
+                                frontDepthMeters =
+                                    dot(sampleWorldMeters - observerWorldPositionMeters, lightDirectionWorldUnit);
+                                hasFrontDepth = true;
+                            }
+                            if (totalOpticalDepth >= 24.0) {
+                                break;
+                            }
                         }
                     }
                 }

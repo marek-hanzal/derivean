@@ -1,10 +1,12 @@
-// Cohesive Sandbox world lifecycle, scene placement, solar clock, and thermal-cycle sampler (263 lines).
+// Cohesive Sandbox world lifecycle, scene placement, solar clock, weather presets, and thermal-cycle sampler (283
+// lines).
 #include "scene/service/SandboxWorldController.hpp"
 
 #include "geography/fn/GeographicCoordinates.hpp"
 #include "gravity/constant/NewtonianGravitationalConstant.hpp"
 #include "planet-run/schema/PlanetModel.hpp"
 #include "sandbox-planet/constant/SandboxPlanetLayout.hpp"
+#include "scene/fn/ApplySandboxWeatherPreset.hpp"
 #include "scene/fn/ResolveSandboxScenePose.hpp"
 #include "space-sky/fn/BuildPlanetSpaceSkyLayout.hpp"
 #include "space-sky/fn/ExtractPlanetEarthshineState.hpp"
@@ -68,8 +70,9 @@ SandboxWorldController::Result SandboxWorldController::initialize(const SandboxR
     meanSurfaceTemperatureKelvin_ =
         (std::isfinite(balanceTemperature) && balanceTemperature > 0.0) ? balanceTemperature : 288.0;
     if (snapshot_->columns() != nullptr) {
-        atmosphericRendering_ =
+        baseAtmosphericRendering_ =
             render::world::extractPlanetAtmosphericRenderingState(*snapshot_->columns(), meanSurfaceTemperatureKelvin_);
+        atmosphericRendering_ = baseAtmosphericRendering_;
     }
 
     std::size_t startingSceneIndex = 0U;
@@ -136,6 +139,7 @@ SandboxWorldController::Result SandboxWorldController::selectScene(
     pendingInitialVolumetricSettle_ = !targetFlying;
     ++surfaceLandingGeneration_;
     refreshGroundReadings();
+    refreshAtmosphericRendering();
     return {};
 }
 
@@ -180,6 +184,7 @@ SandboxWorldController::Result SandboxWorldController::teleportGeographic(
     pendingInitialVolumetricSettle_ = !explorer_.flying;
     ++surfaceLandingGeneration_;
     refreshGroundReadings();
+    refreshAtmosphericRendering();
     return {};
 }
 
@@ -193,6 +198,15 @@ SandboxWorldController::Result SandboxWorldController::setLightingPreset(Sandbox
     localElapsedSeconds_ =
         resolveSandboxSolarElapsedSeconds(snapshot_->sample->time, astronomySeed, unitDirection, preset);
     refreshGroundReadings();
+    return {};
+}
+
+SandboxWorldController::Result SandboxWorldController::setWeatherPreset(SandboxWeatherPreset preset) {
+    if (!isInitialized()) {
+        return std::unexpected("Sandbox world is not initialized.");
+    }
+    activeWeatherPreset_ = preset;
+    refreshAtmosphericRendering();
     return {};
 }
 
@@ -259,6 +273,11 @@ void SandboxWorldController::refreshGroundReadings() noexcept {
     surfaceSeaIceFraction_ = readings.surfaceSeaIceFraction;
     thermalCycleActive_ = readings.thermalCycleActive;
     thermalCycle_ = readings.thermalCycle;
+}
+
+void SandboxWorldController::refreshAtmosphericRendering() noexcept {
+    atmosphericRendering_ =
+        applySandboxWeatherPreset(baseAtmosphericRendering_, activeWeatherPreset_, groundElevationMeters_);
 }
 
 } // namespace derivean::sandbox

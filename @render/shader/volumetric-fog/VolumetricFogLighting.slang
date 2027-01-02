@@ -1,4 +1,4 @@
-// Cohesive full physical volumetric fog lighting integration for Froxel Pass 1 (363 lines):
+// Cohesive full physical volumetric fog lighting integration for Froxel Pass 1 (367 lines):
 // - Dual Sun <-> Moon directional lighting (#785) with Jendersie & d'Eon (SIGGRAPH 2023) HG+Draine Mie phase (#811),
 // - 1-tap Virtual Shadow Maps (#727) + 6-step SurfaceLightingClipmap horizon shadows + Beer cloud shadows (#805) +
 //   Solar Eclipse disc visibility + 2-tap Band A 3D SDF arch/cave directional shadow,
@@ -204,7 +204,8 @@ float3 evaluateVolumetricFogInScattering(
             }
             if (solarEclipseActive) {
                 const float eclipseDiscVisibility = evaluatePlanetSolarVisibility(
-                    samplePointFromPlanetCenter, radialUpUnit, surfaceUniforms.localEclipseGeometry);
+                    samplePointFromPlanetCenter / planetRadiusMeters, radialUpUnit,
+                    surfaceUniforms.localEclipseGeometry);
                 sunShadowVisibility *= eclipseDiscVisibility;
                 solarEclipseSkyWeight = lerp(0.03, 1.0, eclipseDiscVisibility);
             }
@@ -268,8 +269,11 @@ float3 evaluateVolumetricFogInScattering(
     }
 
     // 3. Sky Dome Ambient Scatter (cave-occluded) + SurfaceLightingClipmap Terrain Bounce & Molten Lava Glow (#807/#735).
+    const float3 rawSkyTintRgb =
+        max(surfaceUniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.0, 0.0, 0.0));
+    const float peakSkyTintChannel = max(rawSkyTintRgb.x, max(rawSkyTintRgb.y, rawSkyTintRgb.z));
     const float3 skyTintRgb =
-        max(surfaceUniforms.atmosphericOptics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.24, 0.30, 0.42));
+        peakSkyTintChannel > 1.0e-4 ? rawSkyTintRgb : float3(0.24, 0.30, 0.42);
     const float skyExposureWeight =
         saturate(surfaceUniforms.localWindAndShelterParameters.w * 0.5 + 0.5) * medium.caveSkyOpennessFactor;
     const float skyAmbientStrength =

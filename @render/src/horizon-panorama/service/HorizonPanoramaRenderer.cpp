@@ -1,4 +1,4 @@
-// Cohesive RAII service implementation for the 50-250 km Horizon Panoramic Cache (322 lines): owns single-writer
+// Cohesive RAII service implementation for the 50-250 km Horizon Panoramic Cache (323 lines): owns single-writer
 // rolling 1/12-azimuth slice scheduling, atomic pending-state commit/rollback, fullscreen composite recording, and
 // triple-buffered single-flight non-blocking async active-pixel telemetry readback.
 #include "horizon-panorama/service/HorizonPanoramaRenderer.hpp"
@@ -114,7 +114,8 @@ bool HorizonPanoramaRenderer::prepareAndUpdateSlices(
     SDL_GPUTexture* atmosphereDirectTransmittanceTexture,
     const world::AtmosphereLookupSamplingUniforms& atmosphereLookupUniforms,
     const world::SurfaceFrameIdentity& frameIdentity, std::uint32_t dirtyClipmapRingMask,
-    bool allowProgressiveSliceStreaming) noexcept {
+    bool allowProgressiveSliceStreaming, const world::VolumetricCloudNoiseTextures* volumetricCloudNoise,
+    const terrainBounce::TerrainBounceRadianceMap* terrainBounceRadianceMap) noexcept {
     pollCompletedReadbacks();
     telemetry_.horizonPanoramaSlicePassMilliseconds = 0.0;
     hasPendingSubmission_ = false;
@@ -177,10 +178,10 @@ bool HorizonPanoramaRenderer::prepareAndUpdateSlices(
     }
 
     const auto encodeStarted = std::chrono::steady_clock::now();
-    if (!detail::recordHorizonPanoramaSliceComputePass(commandBuffer, pipelines_, resources_, linearClampSampler_,
-                                                       pendingCacheState_, surfaceUniforms, gridUniforms,
-                                                       columnContextClipmapBuffer, atmosphereDirectTransmittanceTexture,
-                                                       atmosphereLookupUniforms, startColumnIndex, endColumnIndex)) {
+    if (!detail::recordHorizonPanoramaSliceComputePass(
+            commandBuffer, pipelines_, resources_, linearClampSampler_, pendingCacheState_, surfaceUniforms,
+            gridUniforms, columnContextClipmapBuffer, atmosphereDirectTransmittanceTexture, atmosphereLookupUniforms,
+            startColumnIndex, endColumnIndex, volumetricCloudNoise, terrainBounceRadianceMap)) {
         hasPendingSubmission_ = false;
         return false;
     }

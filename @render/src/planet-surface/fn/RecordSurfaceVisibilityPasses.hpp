@@ -1,4 +1,4 @@
-// Cohesive surface visibility pass recorder (287 lines): orchestrates opaque fluid culling, terrain HW/SW visibility
+// Cohesive surface visibility pass recorder (288 lines): orchestrates opaque fluid culling, terrain HW/SW visibility
 // rasterization, async overlap hooks (SW raster + Horizon Panorama), depth sync, VSM compute prep, Hi-Z, and resolve.
 #pragma once
 
@@ -228,7 +228,8 @@ struct SurfaceVisibilityOverlapHooks {
                     inputs.commandBuffer, *overlapHooks.unjitteredSurfaceUniforms, sparseSdf.activeGridUniforms(),
                     sparseSdf.columnContextClipmapBuffer(), directTransmittance,
                     *overlapHooks.sharedAtmosphereLookupUniforms, sparseSdf.activeFrameIdentity(), horizonDirtyRingMask,
-                    drawOptions.allowProgressiveChunkStreaming)) {
+                    drawOptions.allowProgressiveChunkStreaming, inputs.volumetricCloudNoise,
+                    inputs.terrainBounceRadianceMap)) {
                 return false;
             }
         }
