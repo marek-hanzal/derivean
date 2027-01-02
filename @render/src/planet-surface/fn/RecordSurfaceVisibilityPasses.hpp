@@ -25,10 +25,9 @@ namespace derivean::render::world {
 [[nodiscard]] inline bool recordSurfaceVisibilityPasses(
     const PlanetSurfacePassInputs& inputs, const PlanetSurfaceUniforms& surfaceUniforms,
     const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, std::uint32_t resolvedDepthWidthPixels,
-    std::uint32_t resolvedDepthHeightPixels, bool hasOpaqueTerrain, bool hasOpaqueFluid, bool hasDynamicVoxels,
-    bool& visibilityResolvedOut) noexcept {
+    std::uint32_t resolvedDepthHeightPixels, const std::optional<SDL_Rect>& activeRenderViewport, bool hasOpaqueTerrain,
+    bool hasOpaqueFluid, bool hasDynamicVoxels, bool& visibilityResolvedOut) noexcept {
     visibilityResolvedOut = false;
-    const PlanetSurfaceDrawOptions& options = *inputs.drawOptions;
     const PlanetSurfacePreparedFrame& preparedFrame = *inputs.preparedFrame;
     const bool hasOpaqueGeometry = hasOpaqueTerrain || hasOpaqueFluid || hasDynamicVoxels;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
@@ -87,7 +86,7 @@ namespace derivean::render::world {
     }
     const auto visibilityStarted = std::chrono::steady_clock::now();
     SDL_GPURenderPass* visibilityPass =
-        visibilityRenderer.beginVisibilityRenderPass(inputs.commandBuffer, options.viewport);
+        visibilityRenderer.beginVisibilityRenderPass(inputs.commandBuffer, activeRenderViewport);
     if (visibilityPass == nullptr) {
         return false;
     }
@@ -116,13 +115,13 @@ namespace derivean::render::world {
         return false;
     }
     visibilityRenderer.stageHiZFrameCommit(surfaceUniforms.viewProjection, currentEyeProjectedMeters,
-                                           currentCameraLookUnit, currentFrameIdentity, options.viewport);
+                                           currentCameraLookUnit, currentFrameIdentity, activeRenderViewport);
 
     if (inputs.gpuFluidRenderer != nullptr && inputs.gpuFluidRenderer->hasDrawableTranslucentFluid()) {
         if (!inputs.gpuFluidRenderer->cullTranslucentFluidAgainstHiZ(
                 inputs.commandBuffer, surfaceUniforms, planetSurfaceCameraNearPlaneMeters, farPlaneMeters,
                 visibilityRenderer.hiZPyramidTexture(), visibilityRenderer.hiZWidthPixels(),
-                visibilityRenderer.hiZHeightPixels(), visibilityRenderer.hiZPyramidMipCount(), options.viewport)) {
+                visibilityRenderer.hiZHeightPixels(), visibilityRenderer.hiZPyramidMipCount(), activeRenderViewport)) {
             return false;
         }
     }

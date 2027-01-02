@@ -141,6 +141,16 @@ inline void replaceFieldText(ui::DiagnosticHud& desktop, const std::string& iden
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
     }
+    while (scene.planet.surfaceActive() && !scene.planet.surfaceMapOverlayOpen() &&
+           scene.surfaceRenderer.sparseSignedDistanceRenderer().hasPendingCollisionReadback() &&
+           std::chrono::steady_clock::now() < deadline) {
+        scene.surfaceRenderer.pollCompletedReadbacks();
+        if (!scene.surfaceRenderer.sparseSignedDistanceRenderer().hasPendingCollisionReadback()) {
+            scene.planet.updateLocalSignedDistanceCollisionField(scene.surfaceRenderer.latestCollisionField());
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     return !scene.planet.hasMapPreparationInFlight() && !scene.planet.hasCompletedMapPreparation();
 }
 

@@ -4,6 +4,7 @@
 #include "planet-surface/schema/SurfaceFlashlightMode.hpp"
 #include "seismic-mechanics/schema/VolumetricPlumeInstance.hpp"
 #include "surface-bolides/schema/DynamicSurfaceVoxelInstance.hpp"
+#include "temporal-super-resolution/schema/TemporalSuperResolutionSettings.hpp"
 #include "world/schema/AtmosphericOpticalUniforms.hpp"
 
 #include <SDL3/SDL_rect.h>
@@ -59,6 +60,10 @@ struct PlanetSurfaceDrawOptions {
     bool enableScreenSpaceContactShadows = true;
     // Selects the AgX display look baked into the 32x32x32 filmic lookup texture.
     filmicPostProcess::AgxLookPreset agxLookPreset = filmicPostProcess::AgxLookPreset::Punchy;
+    // Temporal Super-Resolution (TSR), Dynamic Resolution Scaling (60-100%), and live FPS governor configuration.
+    temporalSuperResolution::TemporalSuperResolutionSettings temporalSuperResolution{};
+    // Optional caller-observed GPU frame time [ms] fed into the 10-frame DRS governor (negative disables injection).
+    double observedGpuFrameMilliseconds = -1.0;
 };
 
 } // namespace derivean::render::world

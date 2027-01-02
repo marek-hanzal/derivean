@@ -5,6 +5,8 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "thermal-globe/service/ThermalGlobeStorageBuffers.hpp"
 
+#include <chrono>
+
 namespace derivean::application {
 
 // Desktop-thread owner of the orbital globe, 3D voxel surface, and space sky GPU state.
@@ -29,6 +31,8 @@ struct DesktopScene {
     render::world::ThermalGlobeStorageBuffers globeBuffers;
     render::world::PlanetSurfaceRenderer surfaceRenderer;
     bool renderResourcesInitialized = false;
+    bool hasLastSurfaceSubmissionClock = false;
+    std::chrono::steady_clock::time_point lastSurfaceSubmissionClock{};
 
     void releaseRenderResources() noexcept {
         planet.setLiveMesoInspectionSamplerProvider({});
@@ -36,6 +40,7 @@ struct DesktopScene {
         globeBuffers.release();
         skyTextures.release();
         renderResourcesInitialized = false;
+        hasLastSurfaceSubmissionClock = false;
     }
 };
 

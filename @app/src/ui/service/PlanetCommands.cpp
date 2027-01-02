@@ -1,6 +1,9 @@
+// Cohesive UI command dispatcher (255 lines): maps RmlUi button identifiers for navigation, simulation playback,
+// map layers/overlays, Day-Night time scales, and Temporal Super-Resolution / DRS settings onto PlanetControl.
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "temporal-super-resolution/fn/TemporalResolutionModeMetadata.hpp"
 #include "ui/planet/fn/Elements.hpp"
 #include "ui/planet/fn/PlanetForm.hpp"
 #include "ui/service/DiagnosticHud.hpp"
@@ -211,6 +214,24 @@ void DiagnosticHud::activate(const std::string& action) {
     } else if (action == "nextVectorOverlay") {
         outcome = planet_->cycleVectorOverlay();
         refreshMapOverlays();
+    } else if (action.starts_with("temporalMode_")) {
+        if (const auto parsedMode =
+                render::temporalSuperResolution::parseTemporalResolutionMode(std::string_view{action}.substr(13U));
+            parsedMode) {
+            planet_->setTemporalResolutionMode(*parsedMode);
+            refreshResolutionModeControls();
+        }
+        return;
+    } else if (action.starts_with("temporalScale_")) {
+        const std::string_view scaleSuffix = std::string_view{action}.substr(14U);
+        const float requestedScale = scaleSuffix == "60"   ? 0.60f
+                                     : scaleSuffix == "75" ? 0.75f
+                                     : scaleSuffix == "85" ? 0.85f
+                                                           : 1.00f;
+        planet_->setTemporalResolutionMode(render::temporalSuperResolution::TemporalResolutionMode::FixedScale);
+        planet_->setTemporalFixedRenderScale(requestedScale);
+        refreshResolutionModeControls();
+        return;
     } else if (action.starts_with("surfaceTimeScale_")) {
         if (const auto preset =
                 engine::liveSurfaceTime::parseDayNightTimeScalePreset(std::string_view{action}.substr(17U));

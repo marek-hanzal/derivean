@@ -57,6 +57,21 @@ template <typename DrawBackgroundFn, typename ClearTargetFn>
         scene->globeBuffers.finishSubmission(submitted);
         scene->surfaceRenderer.finishSubmission(submitted);
         scene->planet.updateLocalSignedDistanceCollisionField(scene->surfaceRenderer.latestCollisionField());
+        const bool activeSurfaceFrame = submitted && visible && scene->prepared != nullptr &&
+                                        scene->prepared->surface.active && !scene->prepared->surface.mapOverlayOpen;
+        if (activeSurfaceFrame) {
+            const auto submissionClock = std::chrono::steady_clock::now();
+            if (scene->hasLastSurfaceSubmissionClock) {
+                const double frameIntervalMilliseconds =
+                    std::chrono::duration<double, std::milli>(submissionClock - scene->lastSurfaceSubmissionClock)
+                        .count();
+                scene->surfaceRenderer.recordObservedGpuFrameMilliseconds(frameIntervalMilliseconds);
+            }
+            scene->lastSurfaceSubmissionClock = submissionClock;
+            scene->hasLastSurfaceSubmissionClock = true;
+        } else {
+            scene->hasLastSurfaceSubmissionClock = false;
+        }
     } else {
         published = submitDirect(true);
     }

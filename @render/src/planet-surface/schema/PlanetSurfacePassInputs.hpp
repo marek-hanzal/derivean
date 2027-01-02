@@ -53,6 +53,10 @@ namespace sparseSdf {
 class SparseSignedDistanceRenderer;
 }
 
+namespace temporalSuperResolution {
+class TemporalSuperResolutionPass;
+}
+
 namespace virtualShadowMaps {
 class VirtualShadowMapRenderer;
 }
@@ -103,6 +107,7 @@ struct PlanetSurfacePassInputs {
     visibilityBuffer::VisibilityBufferRenderer* visibilityBufferRenderer = nullptr;
     virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer = nullptr;
     contactShadows::ContactShadowsRenderer* contactShadowsRenderer = nullptr;
+    temporalSuperResolution::TemporalSuperResolutionPass* temporalSuperResolutionPass = nullptr;
     filmicPostProcess::FilmicPostProcess* filmicPostProcess = nullptr;
     const PlanetSurfacePreparedFrame* preparedFrame = nullptr;
     const engine::surfaceExplorer::SurfaceRelief* relief = nullptr;

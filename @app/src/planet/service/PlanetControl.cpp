@@ -3,6 +3,7 @@
 #include "planet/fn/PlanetMapCacheOperations.hpp"
 #include "planet/fn/PlanetViewport.hpp"
 #include "planet/fn/SurfaceFlowSessionOperations.hpp"
+#include "temporal-super-resolution/fn/TemporalResolutionModeMetadata.hpp"
 
 namespace derivean::application {
 
@@ -199,6 +200,34 @@ void PlanetControl::setClayGeometryMode(bool enabled) {
 
 bool PlanetControl::clayGeometryMode() const {
     return viewport_.clayGeometryMode;
+}
+
+void PlanetControl::setTemporalResolutionMode(render::temporalSuperResolution::TemporalResolutionMode mode) {
+    if (viewport_.temporalResolutionMode != mode) {
+        viewport_.temporalResolutionMode = mode;
+        invalidatePreparedFrame();
+    }
+}
+
+render::temporalSuperResolution::TemporalResolutionMode PlanetControl::temporalResolutionMode() const noexcept {
+    return viewport_.temporalResolutionMode;
+}
+
+void PlanetControl::setTemporalFixedRenderScale(float renderScale) {
+    const float clampedScale = render::temporalSuperResolution::clampTemporalRenderScale(renderScale);
+    if (viewport_.temporalFixedRenderScale != clampedScale) {
+        viewport_.temporalFixedRenderScale = clampedScale;
+        invalidatePreparedFrame();
+    }
+}
+
+float PlanetControl::temporalFixedRenderScale() const noexcept {
+    return viewport_.temporalFixedRenderScale;
+}
+
+void PlanetControl::cycleTemporalResolutionMode() {
+    setTemporalResolutionMode(
+        render::temporalSuperResolution::nextTemporalResolutionMode(viewport_.temporalResolutionMode));
 }
 
 SDL_Rect PlanetControl::currentPlanetViewport() const noexcept {

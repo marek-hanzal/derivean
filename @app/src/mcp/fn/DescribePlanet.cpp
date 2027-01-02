@@ -8,6 +8,7 @@
 #include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "planet/service/PlanetControl.hpp"
+#include "temporal-super-resolution/fn/TemporalResolutionModeMetadata.hpp"
 
 #include <nlohmann/json.hpp>
 #include <stdexcept>
@@ -152,6 +153,9 @@ nlohmann::json describePlanetState(const McpTools& tools) {
     data["inspectorVisible"] = tools.planet.inspectorVisible();
     data["performanceOverlayVisible"] = tools.planet.performanceOverlayVisible();
     data["clayGeometryMode"] = tools.planet.clayGeometryMode();
+    data["temporalResolutionMode"] = std::string{
+        render::temporalSuperResolution::temporalResolutionModeIdentifier(tools.planet.temporalResolutionMode())};
+    data["temporalFixedRenderScale"] = static_cast<double>(tools.planet.temporalFixedRenderScale());
     if (status.snapshot) {
         data["surface"] = describeSurfaceStateMcp(tools.planet, status.snapshot);
     }

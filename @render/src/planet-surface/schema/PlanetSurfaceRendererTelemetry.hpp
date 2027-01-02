@@ -1,10 +1,12 @@
 #pragma once
 
+#include "temporal-super-resolution/schema/TemporalSuperResolutionTelemetry.hpp"
+
 #include <cstdint>
 
 namespace derivean::render::world {
 
-// Read-only snapshot of live surface renderer occupancy and GPU command-encoding telemetry.
+// Read-only snapshot of live surface renderer occupancy, TSR/DRS state, and GPU command-encoding telemetry.
 struct PlanetSurfaceRendererTelemetry {
     std::uint32_t brickPoolUsedCount = 0U;
     std::uint32_t brickPoolCapacityCount = 0U;
@@ -16,6 +18,7 @@ struct PlanetSurfaceRendererTelemetry {
     double horizonPanoramaCompositeMilliseconds = 0.0;
     std::uint32_t horizonPanoramaCompletedSlices = 0U;
     std::uint32_t horizonPanoramaActivePixelCount = 0U;
+    temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolution{};
 };
 
 } // namespace derivean::render::world

@@ -9,6 +9,7 @@
 #include "surface-destination/fn/SurfaceDestination.hpp"
 #include "surface-explorer/fn/SurfaceExplorerMotion.hpp"
 #include "surface-session/fn/EvaluatePlanetSkyObservation.hpp"
+#include "temporal-super-resolution/fn/TemporalResolutionModeMetadata.hpp"
 
 #include "planet/service/PlanetControl.hpp"
 #include <cstdint>
@@ -50,6 +51,26 @@ nlohmann::json describeSurfaceStateMcp(const PlanetControl& planet,
         {"activeTerrainDrawCallCount", planet.surfaceRenderStatistics().activeTerrainDrawCallCount},
         {"lastTileBakeMilliseconds", planet.surfaceRenderStatistics().lastTileBakeMilliseconds},
         {"lastGpuEncodeMilliseconds", planet.surfaceRenderStatistics().lastGpuEncodeMilliseconds},
+        {"temporalSuperResolution",
+         {
+             {"mode", std::string{render::temporalSuperResolution::temporalResolutionModeIdentifier(
+                          planet.temporalResolutionMode())}},
+             {"activeRenderScale",
+              static_cast<double>(planet.surfaceRenderStatistics().temporalSuperResolution.activeRenderScale)},
+             {"targetRenderScale",
+              static_cast<double>(planet.surfaceRenderStatistics().temporalSuperResolution.targetRenderScale)},
+             {"internalWidthPixels", planet.surfaceRenderStatistics().temporalSuperResolution.internalWidthPixels},
+             {"internalHeightPixels", planet.surfaceRenderStatistics().temporalSuperResolution.internalHeightPixels},
+             {"displayWidthPixels", planet.surfaceRenderStatistics().temporalSuperResolution.displayWidthPixels},
+             {"displayHeightPixels", planet.surfaceRenderStatistics().temporalSuperResolution.displayHeightPixels},
+             {"slidingAverageGpuMilliseconds",
+              planet.surfaceRenderStatistics().temporalSuperResolution.slidingAverageGpuMilliseconds},
+             {"jitterPhaseCount", planet.surfaceRenderStatistics().temporalSuperResolution.jitterPhaseCount},
+             {"accumulatedFrameCount", planet.surfaceRenderStatistics().temporalSuperResolution.accumulatedFrameCount},
+             {"textureAllocationCount",
+              planet.surfaceRenderStatistics().temporalSuperResolution.textureAllocationCount},
+             {"historyValid", planet.surfaceRenderStatistics().temporalSuperResolution.historyValid},
+         }},
     };
     if (!landingAvailability.unlocked) {
         data["landingLockedMessage"] = engine::planetRun::formatSurfaceLandingLockedMessage(landingAvailability);

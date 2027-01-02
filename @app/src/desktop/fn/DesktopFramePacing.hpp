@@ -19,7 +19,10 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
     bool currentInspectorVisible, bool completedMapReady, bool pendingSurfaceStreaming, bool pendingGlobeTileStreaming,
     std::chrono::steady_clock::time_point nowClock, std::chrono::steady_clock::time_point lastRunningSnapshotRedraw,
     bool hasLastRunningSnapshotRedraw, bool currentPerformanceOverlayVisible = false,
-    bool currentClayGeometryMode = false) noexcept {
+    bool currentClayGeometryMode = false,
+    render::temporalSuperResolution::TemporalResolutionMode currentTemporalResolutionMode =
+        render::temporalSuperResolution::TemporalResolutionMode::Auto60FramesPerSecond,
+    float currentTemporalFixedRenderScale = render::temporalSuperResolution::defaultFixedTemporalRenderScale) noexcept {
     const bool immediateStateChange =
         completedMapReady || prepared == nullptr || prepared->status.runIdentity != currentStatus.runIdentity ||
         prepared->status.phase != currentStatus.phase || prepared->status.targetStep != currentStatus.targetStep ||
@@ -28,7 +31,10 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
         prepared->surface.surfaceRevision != currentSurfaceRevision ||
         prepared->inspectorVisible != currentInspectorVisible ||
         prepared->performanceOverlayVisible != currentPerformanceOverlayVisible ||
-        prepared->clayGeometryMode != currentClayGeometryMode || pendingSurfaceStreaming || pendingGlobeTileStreaming;
+        prepared->clayGeometryMode != currentClayGeometryMode ||
+        prepared->temporalResolutionMode != currentTemporalResolutionMode ||
+        prepared->temporalFixedRenderScale != currentTemporalFixedRenderScale || pendingSurfaceStreaming ||
+        pendingGlobeTileStreaming;
     if (immediateStateChange) {
         return {.shouldRedraw = true, .runningSnapshotDeferred = false, .deferredWaitMilliseconds = 0};
     }

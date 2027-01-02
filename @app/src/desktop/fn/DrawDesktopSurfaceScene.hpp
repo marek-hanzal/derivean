@@ -44,6 +44,11 @@ namespace derivean::application {
         .liveSurfaceElapsedSeconds = frame.surface.localSurfacePhysicsElapsedSeconds,
         .enableGpuHistogramAutoExposure = true,
         .enableScreenSpaceContactShadows = true,
+        .temporalSuperResolution =
+            {
+                .mode = frame.temporalResolutionMode,
+                .fixedRenderScale = frame.temporalFixedRenderScale,
+            },
     };
     render::world::applySurfaceThermalCycleToDrawOptions(options, frame.surface.thermalCycle,
                                                          frame.surface.thermalCycleActive);
@@ -67,6 +72,7 @@ namespace derivean::application {
             .activeTerrainDrawCallCount = scene.surfaceRenderer.activeTerrainDrawCallCount(),
             .lastTileBakeMilliseconds = scene.surfaceRenderer.lastTileBakeMilliseconds(),
             .lastGpuEncodeMilliseconds = surfaceTelemetry.lastGpuEncodeMilliseconds,
+            .temporalSuperResolution = surfaceTelemetry.temporalSuperResolution,
         });
     }
     return drawn;

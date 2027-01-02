@@ -4,6 +4,8 @@
 #include "planet-view/fn/PlanetView.hpp"
 #include "planet/constant/PlanetLayers.hpp"
 #include "surface-relief/fn/BuildAuthoritativeCrustalReliefData.hpp"
+#include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
+#include "temporal-super-resolution/fn/TemporalResolutionModeMetadata.hpp"
 
 #include "planet/service/PlanetControl.hpp"
 #include <cmath>
@@ -117,6 +119,23 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
     }
     if (arguments.contains("clayGeometryMode")) {
         planet.setClayGeometryMode(arguments.at("clayGeometryMode").get<bool>());
+    }
+    if (arguments.contains("temporalResolutionMode")) {
+        const auto parsedMode = render::temporalSuperResolution::parseTemporalResolutionMode(
+            arguments.at("temporalResolutionMode").get_ref<const std::string&>());
+        if (!parsedMode) {
+            return std::unexpected("Unknown temporalResolutionMode; expected native, fixed, auto60, or auto120.");
+        }
+        planet.setTemporalResolutionMode(*parsedMode);
+    }
+    if (arguments.contains("temporalFixedRenderScale")) {
+        const double requestedScale = arguments.at("temporalFixedRenderScale").get<double>();
+        if (!std::isfinite(requestedScale) ||
+            requestedScale < static_cast<double>(render::temporalSuperResolution::minimumTemporalRenderScale) ||
+            requestedScale > static_cast<double>(render::temporalSuperResolution::maximumTemporalRenderScale)) {
+            return std::unexpected("temporalFixedRenderScale must be finite and within [0.60, 1.00].");
+        }
+        planet.setTemporalFixedRenderScale(static_cast<float>(requestedScale));
     }
     return planet.applyView(next);
 }

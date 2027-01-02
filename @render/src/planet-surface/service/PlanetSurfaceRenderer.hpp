@@ -1,6 +1,6 @@
-// Cohesive RAII orchestrator header (367 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// Cohesive RAII orchestrator header (391 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
 // clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
-// surfels, contact shadows, and filmic post-processing).
+// surfels, contact shadows, TSR/DRS, and filmic post-processing).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
@@ -28,6 +28,7 @@
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
 #include "surface-explorer/schema/SurfaceExplorer.hpp"
 #include "surface-relief/schema/SurfaceRelief.hpp"
+#include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 #include "work-queue/service/WorkQueue.hpp"
@@ -222,7 +223,29 @@ class PlanetSurfaceRenderer {
             .horizonPanoramaCompositeMilliseconds = horizonTelemetry.horizonPanoramaCompositeMilliseconds,
             .horizonPanoramaCompletedSlices = horizonTelemetry.horizonPanoramaCompletedSlices,
             .horizonPanoramaActivePixelCount = horizonTelemetry.horizonPanoramaActivePixelCount,
+            .temporalSuperResolution = surfaceResourcesInitialized_
+                                           ? temporalSuperResolutionPass_.telemetry()
+                                           : temporalSuperResolution::TemporalSuperResolutionTelemetry{},
         };
+    }
+
+    [[nodiscard]] const temporalSuperResolution::TemporalSuperResolutionPass& temporalSuperResolutionPass()
+        const noexcept {
+        return temporalSuperResolutionPass_;
+    }
+
+    [[nodiscard]] temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolutionTelemetry()
+        const noexcept {
+        return surfaceResourcesInitialized_ ? temporalSuperResolutionPass_.telemetry()
+                                            : temporalSuperResolution::TemporalSuperResolutionTelemetry{};
+    }
+
+    void resetTemporalSuperResolutionHistory() noexcept {
+        temporalSuperResolutionPass_.resetHistory();
+    }
+
+    void recordObservedGpuFrameMilliseconds(double gpuFrameMilliseconds) noexcept {
+        temporalSuperResolutionPass_.recordObservedGpuFrameMilliseconds(gpuFrameMilliseconds);
     }
 
     [[nodiscard]] double lastGpuUploadMilliseconds() const noexcept {
@@ -265,6 +288,7 @@ class PlanetSurfaceRenderer {
             .gpuFluidBytes = gpuFluidRenderer_.allocatedGpuBytes(),
             .gpuSurfelsBytes = gpuSurfelRenderer_.allocatedGpuBytes(),
             .proceduralPbrTextureCacheBytes = proceduralPbrTextureCache_.allocatedGpuBytes(),
+            .temporalSuperResolutionBytes = temporalSuperResolutionPass_.allocatedGpuBytes(),
             .filmicPostProcessBytes = filmicPostProcess_.allocatedGpuBytes(),
             .contactShadowsBytes = contactShadowsRenderer_.allocatedGpuBytes(),
             .surfaceLightingClipmapBytes = surfaceClipmap_.allocatedGpuBytes(),
@@ -341,6 +365,7 @@ class PlanetSurfaceRenderer {
     horizonPanorama::HorizonPanoramaRenderer horizonPanoramaRenderer_{};
     filmicPostProcess::FilmicPostProcess filmicPostProcess_{};
     contactShadows::ContactShadowsRenderer contactShadowsRenderer_{};
+    temporalSuperResolution::TemporalSuperResolutionPass temporalSuperResolutionPass_{};
     visibilityBuffer::VisibilityBufferRenderer visibilityBufferRenderer_{};
     virtualShadowMaps::VirtualShadowMapRenderer virtualShadowMapRenderer_{};
     terrain::meso_evolution::LiveMesoSurfaceTilePool liveMesoSurfaceTilePool_{};

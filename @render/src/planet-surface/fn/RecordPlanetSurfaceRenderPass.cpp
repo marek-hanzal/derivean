@@ -1,6 +1,7 @@
-// Cohesive pass-recording unit (333 lines): sequences HDR target preparation, sky/atmosphere lookup updates,
-// horizon panorama slice updates, visibility/Hi-Z passes, Virtual Shadow Maps, contact shadows/bent normals, deferred
-// shading, sky, horizon panorama composite, translucent fluid, plumes, and filmic post-processing.
+// Cohesive pass-recording unit (410 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
+// contact shadows/bent normals, deferred shading, sky, horizon panorama composite, translucent fluid, volumetric
+// plumes, native-resolution TSR resolve + RCAS sharpening, and filmic post-processing.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
@@ -22,11 +23,13 @@
 #include "space-sky/service/SpaceSkyTextures.hpp"
 #include "surface-chart/constant/SurfaceChartResolution.hpp"
 #include "surface-clipmap/service/SurfaceLightingClipmap.hpp"
+#include "temporal-super-resolution/service/TemporalSuperResolutionPass.hpp"
 #include "virtual-shadow-maps/service/VirtualShadowMapRenderer.hpp"
 #include "visibility-buffer/fn/BuildVisibilityCameraFrameUniforms.hpp"
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
 #include <cstdint>
+#include <glm/geometric.hpp>
 
 namespace derivean::render::world {
 namespace {
@@ -91,6 +94,30 @@ namespace {
     return !observerAboveCloudBase && !observerAboveCirrus;
 }
 
+[[nodiscard]] SurfaceFrameIdentity resolveTemporalSurfaceFrameIdentity(
+    const PlanetSurfacePassInputs& inputs, const PlanetSurfacePreparedFrame& preparedFrame,
+    const PlanetSurfaceUniforms& surfaceUniforms) noexcept {
+    if (inputs.sparseSignedDistanceRenderer != nullptr) {
+        const SurfaceFrameIdentity& activeIdentity = inputs.sparseSignedDistanceRenderer->activeFrameIdentity();
+        if (activeIdentity.initialized) {
+            return activeIdentity;
+        }
+    }
+    return SurfaceFrameIdentity{
+        .initialized = true,
+        .planetSeed = preparedFrame.planetSeed,
+        .sourceRunIdentity = preparedFrame.sourceRunIdentity,
+        .sourceMatterRevision = preparedFrame.sourceMatterRevision,
+        .liveOverlayRevision = preparedFrame.reliefBaseRevision,
+        .landingGeneration = preparedFrame.landingGeneration,
+        .chartEastAxis = preparedFrame.chartEastAxis,
+        .chartUpAxis = preparedFrame.chartUpAxis,
+        .chartSouthAxis = preparedFrame.chartSouthAxis,
+        .surfaceGridOriginCells = {surfaceUniforms.surfaceGrid.x, surfaceUniforms.surfaceGrid.y},
+        .planetRadiusMeters = preparedFrame.planetRadiusMeters,
+    };
+}
+
 } // namespace
 
 bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noexcept {
@@ -112,12 +139,54 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
     const float farPlaneMeters = 4.0f * static_cast<float>(engine::surfaceExplorer::outerSurfaceChartExtentMeters);
 
-    const bool hasCustomViewport = options.viewport && options.viewport->w > 0 && options.viewport->h > 0;
+    temporalSuperResolution::TemporalSuperResolutionFramePlan temporalFramePlan{};
+    if (useLinearHdrPipeline && inputs.temporalSuperResolutionPass != nullptr &&
+        inputs.temporalSuperResolutionPass->isInitialized()) {
+        const temporalSuperResolution::TemporalSuperResolutionFrameRequest temporalRequest{
+            .backingWidthPixels = resolvedDepthWidthPixels,
+            .backingHeightPixels = resolvedDepthHeightPixels,
+            .internalSceneColorFormat = inputs.filmicPostProcess->hdrSceneFormat(),
+            .displayViewport = options.viewport,
+            .unjitteredViewProjection = surfaceUniforms.viewProjection,
+            .eyeProjectedMeters = glm::vec3(surfaceUniforms.eyeMetersAndRadius),
+            .cameraLookUnit = glm::normalize(glm::vec3(preparedFrame.explorerView.look)),
+            .cameraRightUnit = glm::normalize(glm::vec3(preparedFrame.explorerView.right)),
+            .cameraUpUnit = glm::normalize(glm::vec3(preparedFrame.cameraViewUp)),
+            .sunDirectionWorldUnit = glm::vec3(preparedFrame.sunDirectionWorldUnit),
+            .verticalFieldOfViewRadians = preparedFrame.verticalFieldOfViewRadians,
+            .aspectRatio = preparedFrame.aspectRatio,
+            .nearPlaneMeters = planetSurfaceCameraNearPlaneMeters,
+            .farPlaneMeters = farPlaneMeters,
+            .surfaceFrameIdentity = resolveTemporalSurfaceFrameIdentity(inputs, preparedFrame, surfaceUniforms),
+            .flashlightMode = options.flashlightMode,
+            .clayGeometryMode = options.clayGeometryMode,
+            .settings = options.temporalSuperResolution,
+            .observedGpuFrameMilliseconds = options.observedGpuFrameMilliseconds,
+        };
+        if (!inputs.temporalSuperResolutionPass->prepareFrame(temporalRequest, temporalFramePlan)) {
+            return false;
+        }
+    }
+    const bool useTemporalSuperResolution =
+        useLinearHdrPipeline && temporalFramePlan.active && temporalFramePlan.internalSceneColorTarget != nullptr;
+    const std::optional<SDL_Rect> activeSceneViewport =
+        useTemporalSuperResolution ? std::optional<SDL_Rect>{temporalFramePlan.internalViewport} : options.viewport;
+    SDL_GPUTexture* activeSceneColorTarget = useTemporalSuperResolution
+                                                 ? temporalFramePlan.internalSceneColorTarget
+                                                 : (useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget);
+    const PlanetSurfaceUniforms unjitteredSurfaceUniforms = surfaceUniforms;
+    if (useTemporalSuperResolution) {
+        surfaceUniforms.viewProjection = temporalFramePlan.jitteredViewProjection;
+    }
+
+    const bool hasCustomDisplayViewport = options.viewport && options.viewport->w > 0 && options.viewport->h > 0;
     const bool hasResolvedDepthExtent = resolvedDepthWidthPixels > 0U && resolvedDepthHeightPixels > 0U;
-    const std::uint32_t skyViewportWidthPixels = hasCustomViewport
+    // Keep the half-resolution atmospheric sky layer anchored to display dimensions (capped at 540p) so DRS scale
+    // transitions cause zero sky texture reallocations while PlanetSurfaceSky composites cleanly at any viewport size.
+    const std::uint32_t skyViewportWidthPixels = hasCustomDisplayViewport
                                                      ? static_cast<std::uint32_t>(options.viewport->w)
                                                      : (hasResolvedDepthExtent ? resolvedDepthWidthPixels : 0U);
-    const std::uint32_t skyViewportHeightPixels = hasCustomViewport
+    const std::uint32_t skyViewportHeightPixels = hasCustomDisplayViewport
                                                       ? static_cast<std::uint32_t>(options.viewport->h)
                                                       : (hasResolvedDepthExtent ? resolvedDepthHeightPixels : 0U);
     const bool hasOpaqueTerrain =
@@ -139,7 +208,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     if (inputs.atmosphereLookupTextures != nullptr &&
         !inputs.atmosphereLookupTextures->prepareFrame(
             inputs.commandBuffer, preparedFrame, *inputs.volumetricCloudNoise, resolvedDepthWidthPixels,
-            resolvedDepthHeightPixels, options.viewport, hasAnyTerrainGeometry)) {
+            resolvedDepthHeightPixels, activeSceneViewport, hasAnyTerrainGeometry)) {
         return false;
     }
 
@@ -157,7 +226,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                                   ? inputs.atmosphereLookupTextures->directTransmittanceTexture()
                                                   : nullptr;
         if (!inputs.horizonPanoramaRenderer->prepareAndUpdateSlices(
-                inputs.commandBuffer, surfaceUniforms, sparseSdf.activeGridUniforms(),
+                inputs.commandBuffer, unjitteredSurfaceUniforms, sparseSdf.activeGridUniforms(),
                 sparseSdf.columnContextClipmapBuffer(), directTransmittance, sharedAtmosphereLookupUniforms,
                 sparseSdf.activeFrameIdentity(), horizonDirtyRingMask, options.allowProgressiveChunkStreaming)) {
             return false;
@@ -168,12 +237,13 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         visibilityBuffer::buildVisibilityCameraFrameUniforms(
             preparedFrame.explorerView, preparedFrame.cameraViewUp, preparedFrame.verticalFieldOfViewRadians,
             preparedFrame.aspectRatio, planetSurfaceCameraNearPlaneMeters, farPlaneMeters, resolvedDepthWidthPixels,
-            resolvedDepthHeightPixels, options.viewport);
+            resolvedDepthHeightPixels, activeSceneViewport,
+            useTemporalSuperResolution ? temporalFramePlan.jitterNormalizedDeviceCoordinates : glm::vec2{0.0f, 0.0f});
 
     bool visibilityResolved = false;
     if (!recordSurfaceVisibilityPasses(inputs, surfaceUniforms, cameraFrameUniforms, resolvedDepthWidthPixels,
-                                       resolvedDepthHeightPixels, hasOpaqueTerrain, hasOpaqueFluid, hasDynamicVoxels,
-                                       visibilityResolved)) {
+                                       resolvedDepthHeightPixels, activeSceneViewport, hasOpaqueTerrain, hasOpaqueFluid,
+                                       hasDynamicVoxels, visibilityResolved)) {
         return false;
     }
 
@@ -185,9 +255,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                     ? inputs.sparseSignedDistanceRenderer->activeFrameIdentity()
                     : SurfaceFrameIdentity{};
             if (!inputs.virtualShadowMapRenderer->prepareAndRecordPasses(
-                    inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, currentFrameIdentity, inputs.relief,
-                    inputs.visibilityBufferRenderer->visibilityDepthBuffer(), *inputs.adaptiveTerrainRenderer,
-                    options.allowProgressiveChunkStreaming)) {
+                    inputs.commandBuffer, cameraFrameUniforms, unjitteredSurfaceUniforms, currentFrameIdentity,
+                    inputs.relief, inputs.visibilityBufferRenderer->visibilityDepthBuffer(),
+                    *inputs.adaptiveTerrainRenderer, options.allowProgressiveChunkStreaming)) {
                 return false;
             }
         } else {
@@ -210,7 +280,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
 
     const bool hasVolumetricPlumes = inputs.volumetricPlumeRenderer->uploadedInstanceCount() != 0U;
     SDL_GPUColorTargetInfo colorTargetInformation{
-        .texture = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
+        .texture = activeSceneColorTarget,
         .clear_color =
             useLinearHdrPipeline ? SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f} : SDL_FColor{0.010f, 0.012f, 0.018f, 1.0f},
         .load_op = SDL_GPU_LOADOP_CLEAR,
@@ -220,15 +290,17 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         .texture = inputs.depthTarget,
         .clear_depth = 0.0f,
         .load_op = SDL_GPU_LOADOP_CLEAR,
-        .store_op = (hasTranslucentFluid || hasVolumetricPlumes) ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE,
+        .store_op = (hasTranslucentFluid || hasVolumetricPlumes || useTemporalSuperResolution)
+                        ? SDL_GPU_STOREOP_STORE
+                        : SDL_GPU_STOREOP_DONT_CARE,
     };
     SDL_GPURenderPass* renderPass =
         SDL_BeginGPURenderPass(inputs.commandBuffer, &colorTargetInformation, 1U, &depthTargetInformation);
     if (renderPass == nullptr) {
         return false;
     }
-    if (hasCustomViewport) {
-        const SDL_Rect& viewportRectangle = *options.viewport;
+    if (activeSceneViewport && activeSceneViewport->w > 0 && activeSceneViewport->h > 0) {
+        const SDL_Rect& viewportRectangle = *activeSceneViewport;
         const SDL_GPUViewport gpuViewport{static_cast<float>(viewportRectangle.x),
                                           static_cast<float>(viewportRectangle.y),
                                           static_cast<float>(viewportRectangle.w),
@@ -276,14 +348,14 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     }
     SDL_EndGPURenderPass(renderPass);
 
-    const bool preservePostTranslucentDepth = hasVolumetricPlumes;
+    const bool preservePostTranslucentDepth = hasVolumetricPlumes || useTemporalSuperResolution;
     surfaceUniforms.regionalGeometry.z = preservePostTranslucentDepth ? 1U : 0U;
     if (hasTranslucentFluid &&
         !inputs.gpuFluidRenderer->drawTranslucentFluidPass(gpuFluid::GpuFluidTranslucentPassInputs{
             .commandBuffer = inputs.commandBuffer,
-            .colorTarget = useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget,
+            .colorTarget = activeSceneColorTarget,
             .colorTargetFormat =
-                useLinearHdrPipeline ? filmicPostProcess::hdrSceneTextureFormat : inputs.swapchainFormat,
+                useLinearHdrPipeline ? inputs.filmicPostProcess->hdrSceneFormat() : inputs.swapchainFormat,
             .depthTarget = inputs.depthTarget,
             .depthWidthPixels = resolvedDepthWidthPixels,
             .depthHeightPixels = resolvedDepthHeightPixels,
@@ -298,16 +370,22 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .farPlaneMeters = farPlaneMeters,
             .useLinearHdrPipeline = useLinearHdrPipeline,
             .preserveDepthAfterPass = preservePostTranslucentDepth,
-            .viewport = options.viewport ? &*options.viewport : nullptr,
+            .viewport = activeSceneViewport ? &*activeSceneViewport : nullptr,
         })) {
         return false;
     }
 
     if (hasVolumetricPlumes &&
-        !inputs.volumetricPlumeRenderer->drawPass(
-            inputs.commandBuffer, useLinearHdrPipeline ? hdrSceneTarget : inputs.colorTarget, inputs.depthTarget,
-            resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms, preparedFrame.explorerView,
-            planetSurfaceCameraNearPlaneMeters, farPlaneMeters, useLinearHdrPipeline, options.viewport)) {
+        !inputs.volumetricPlumeRenderer->drawPass(inputs.commandBuffer, activeSceneColorTarget, inputs.depthTarget,
+                                                  resolvedDepthWidthPixels, resolvedDepthHeightPixels, surfaceUniforms,
+                                                  preparedFrame.explorerView, planetSurfaceCameraNearPlaneMeters,
+                                                  farPlaneMeters, useLinearHdrPipeline, activeSceneViewport)) {
+        return false;
+    }
+
+    if (useTemporalSuperResolution && !inputs.temporalSuperResolutionPass->recordTemporalResolveAndSharpen(
+                                          inputs.commandBuffer, temporalFramePlan, inputs.depthTarget, hdrSceneTarget,
+                                          inputs.filmicPostProcess->hdrSceneFormat())) {
         return false;
     }
 

@@ -1,4 +1,4 @@
-// Cohesive PlanetControl frame-assembly unit (295 lines): synchronizes viewport, map-cache, sky, surface, and
+// Cohesive PlanetControl frame-assembly unit (299 lines): synchronizes viewport, map-cache, sky, surface, and
 // selection state into one immutable PlanetFrame snapshot.
 #include "planet-run/fn/EvaluateSurfaceLandingAvailability.hpp"
 #include "planet/fn/PlanetMapCacheOperations.hpp"
@@ -118,6 +118,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
                presentation_.prepared->performanceOverlayVisible == viewport_.performanceOverlayVisible &&
                presentation_.prepared->clayGeometryMode == viewport_.clayGeometryMode &&
                presentation_.prepared->fastGenerationMode == viewport_.fastGenerationMode &&
+               presentation_.prepared->temporalResolutionMode == viewport_.temporalResolutionMode &&
+               presentation_.prepared->temporalFixedRenderScale == viewport_.temporalFixedRenderScale &&
                presentation_.prepared->surfaceLanding == surfaceLanding;
     };
     if (samePrepared()) {
@@ -134,6 +136,8 @@ std::expected<PlanetControl::Frame, std::string> PlanetControl::prepare(bool all
     frame->performanceOverlayVisible = viewport_.performanceOverlayVisible;
     frame->clayGeometryMode = viewport_.clayGeometryMode;
     frame->fastGenerationMode = viewport_.fastGenerationMode;
+    frame->temporalResolutionMode = viewport_.temporalResolutionMode;
+    frame->temporalFixedRenderScale = viewport_.temporalFixedRenderScale;
     frame->surfaceLanding = surfaceLanding;
 
     if (hasCommittedSnapshot) {

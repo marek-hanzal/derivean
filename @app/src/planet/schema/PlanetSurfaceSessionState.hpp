@@ -5,6 +5,7 @@
 #include "surface-player-collision/schema/LocalSignedDistanceCollisionField.hpp"
 #include "surface-player-collision/service/SurfacePlayerCollision.hpp"
 #include "surface-session/schema/SurfaceTimeTransitionState.hpp"
+#include "temporal-super-resolution/schema/TemporalSuperResolutionTelemetry.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -25,6 +26,7 @@ struct SurfaceRenderStatistics {
     std::size_t activeTerrainDrawCallCount = 0U;
     double lastTileBakeMilliseconds = 0.0;
     double lastGpuEncodeMilliseconds = 0.0;
+    render::temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolution{};
 };
 
 struct PlanetSurfaceSessionState {

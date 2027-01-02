@@ -9,6 +9,8 @@
 #include "space-sky/schema/SpaceSkyLayout.hpp"
 #include "surface-bolides/schema/ExactBolideTimestamp.hpp"
 #include "surface-bolides/schema/UpcomingBolideForecast.hpp"
+#include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
+#include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
 #include "terrain-archetypes/schema/PlanetArchetypeCatalog.hpp"
 #include "world/schema/PlanetAtmosphericRenderingState.hpp"
 
@@ -30,6 +32,9 @@ struct PlanetFrame {
     bool performanceOverlayVisible = false;
     bool clayGeometryMode = false;
     bool fastGenerationMode = true;
+    render::temporalSuperResolution::TemporalResolutionMode temporalResolutionMode =
+        render::temporalSuperResolution::TemporalResolutionMode::Auto60FramesPerSecond;
+    float temporalFixedRenderScale = render::temporalSuperResolution::defaultFixedTemporalRenderScale;
     engine::planetRun::SurfaceLandingAvailability surfaceLanding{};
     std::shared_ptr<const render::world::PlanetSurfaceMap> surfaceMap;
     std::shared_ptr<const engine::planetPointOfInterest::PlanetPointOfInterestCatalog> pointOfInterestCatalog;

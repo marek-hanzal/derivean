@@ -287,6 +287,21 @@
             <button id="menuHelp" class="single">Help</button>
             <button id="menuQuit" class="single">Quit</button>
         </div>
+        <div id="pauseResolutionSection">
+            <div class="eyebrow">3D RESOLUTION / TSR [F6]</div>
+            <div id="pauseResolutionModes" class="line">
+                <button id="temporalMode_native" class="quiet smallChip">Native</button>
+                <button id="temporalMode_fixed" class="quiet smallChip">Fixed</button>
+                <button id="temporalMode_auto60" class="quiet smallChip chosen">Auto 60</button>
+                <button id="temporalMode_auto120" class="quiet smallChip">Auto 120</button>
+            </div>
+            <div id="pauseFixedScaleRow" class="line">
+                <button id="temporalScale_60" class="quiet smallChip number">60%</button>
+                <button id="temporalScale_75" class="quiet smallChip number chosen">75%</button>
+                <button id="temporalScale_85" class="quiet smallChip number">85%</button>
+                <button id="temporalScale_100" class="quiet smallChip number">100%</button>
+            </div>
+        </div>
     </div>
     <div id="archiveBrowser" class="panel">
         <div class="split panelHeader">
@@ -362,6 +377,7 @@
             <div class="split"><div>Help</div><span>F1</span></div>
             <div class="split"><div>Performance overlay</div><span>F3</span></div>
             <div class="split"><div>Clay geometry mode</div><span>F4</span></div>
+            <div class="split"><div>Cycle 3D Resolution / TSR mode</div><span>F6</span></div>
             <div class="split"><div>Home menu / close</div><span>Esc</span></div>
         </div>
     </div>

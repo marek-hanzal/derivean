@@ -1,5 +1,6 @@
 #pragma once
 
+#include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
 #include "ui/diagnostics/schema/PerformanceFrameRingBuffer.hpp"
 #include "ui/diagnostics/schema/PerformanceOverlayLines.hpp"
 
@@ -22,6 +23,10 @@ struct PerformanceOverlayState {
     std::uint64_t lastContextPlanetSeed = 0U;
     std::uint32_t lastContextRenderWidthPixels = 0U;
     std::uint32_t lastContextRenderHeightPixels = 0U;
+    std::uint32_t lastContextInternalRenderWidthPixels = 0U;
+    std::uint32_t lastContextInternalRenderHeightPixels = 0U;
+    render::temporalSuperResolution::TemporalResolutionMode lastContextTemporalResolutionMode =
+        render::temporalSuperResolution::TemporalResolutionMode::Native;
     PerformanceOverlayLines displayedLines{};
 };
 

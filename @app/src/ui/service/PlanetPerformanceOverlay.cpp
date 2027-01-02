@@ -2,6 +2,7 @@
 #include "planet/service/PlanetControl.hpp"
 #include "resource/fn/ApplicationBuildMetadata.hpp"
 #include "sparse-sdf/constant/SparseSdfConstants.hpp"
+#include "temporal-super-resolution/fn/TemporalResolutionModeMetadata.hpp"
 #include "ui/diagnostics/constant/PerformanceOverlayConstants.hpp"
 #include "ui/diagnostics/fn/EvaluatePerformanceMetrics.hpp"
 #include "ui/diagnostics/fn/FormatPerformanceOverlay.hpp"
@@ -38,6 +39,30 @@ void DiagnosticHud::setClayGeometryMode(bool enabled) {
 
 void DiagnosticHud::toggleClayGeometryMode() {
     setClayGeometryMode(!panelVisibility_.clayGeometryMode);
+}
+
+void DiagnosticHud::refreshResolutionModeControls() {
+    if (document_ == nullptr || planet_ == nullptr) {
+        return;
+    }
+    const auto activeMode = planet_->temporalResolutionMode();
+    const int fixedScalePercent = static_cast<int>(std::lround(planet_->temporalFixedRenderScale() * 100.0f));
+    const auto markButton = [&](std::string_view identifier, bool chosen) {
+        if (auto* buttonElement = document_->GetElementById(std::string{identifier}); buttonElement != nullptr) {
+            buttonElement->SetClass("chosen", chosen);
+        }
+    };
+    using render::temporalSuperResolution::TemporalResolutionMode;
+    markButton("temporalMode_native", activeMode == TemporalResolutionMode::Native);
+    markButton("temporalMode_fixed", activeMode == TemporalResolutionMode::FixedScale);
+    markButton("temporalMode_auto60", activeMode == TemporalResolutionMode::Auto60FramesPerSecond);
+    markButton("temporalMode_auto120", activeMode == TemporalResolutionMode::Auto120FramesPerSecond);
+    markButton("temporalScale_60", fixedScalePercent <= 67);
+    markButton("temporalScale_75", fixedScalePercent > 67 && fixedScalePercent <= 80);
+    markButton("temporalScale_85", fixedScalePercent > 80 && fixedScalePercent <= 92);
+    markButton("temporalScale_100", fixedScalePercent > 92);
+    show(*document_, "pauseFixedScaleRow", activeMode == TemporalResolutionMode::FixedScale);
+    performanceOverlay_.needsImmediateDomRefresh = true;
 }
 
 void DiagnosticHud::applyClayGeometryMode(bool enabled, bool notifyPlanet) {
@@ -136,12 +161,23 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     const bool clayGeometryMode = panelVisibility_.clayGeometryMode;
     const std::uint64_t planetSeed = frame != nullptr ? frame->status.configuration.seed
                                                       : (planet_ != nullptr ? planet_->read().configuration.seed : 0U);
-    const bool contextChanged = performanceOverlay_.lastContextSurfaceModeActive != surfaceModeActive ||
-                                performanceOverlay_.lastContextHasPlanet != hasPlanet ||
-                                performanceOverlay_.lastContextClayGeometryMode != clayGeometryMode ||
-                                performanceOverlay_.lastContextPlanetSeed != planetSeed ||
-                                performanceOverlay_.lastContextRenderWidthPixels != renderWidthPixels ||
-                                performanceOverlay_.lastContextRenderHeightPixels != renderHeightPixels;
+    const auto& temporalTelemetry = surfaceTelemetry.temporalSuperResolution;
+    const std::uint32_t internalRenderWidthPixels = surfaceModeActive ? temporalTelemetry.internalWidthPixels : 0U;
+    const std::uint32_t internalRenderHeightPixels = surfaceModeActive ? temporalTelemetry.internalHeightPixels : 0U;
+    const auto temporalMode =
+        surfaceModeActive ? temporalTelemetry.mode
+                          : (planet_ != nullptr ? planet_->temporalResolutionMode()
+                                                : render::temporalSuperResolution::TemporalResolutionMode::Native);
+    const bool contextChanged =
+        performanceOverlay_.lastContextSurfaceModeActive != surfaceModeActive ||
+        performanceOverlay_.lastContextHasPlanet != hasPlanet ||
+        performanceOverlay_.lastContextClayGeometryMode != clayGeometryMode ||
+        performanceOverlay_.lastContextPlanetSeed != planetSeed ||
+        performanceOverlay_.lastContextRenderWidthPixels != renderWidthPixels ||
+        performanceOverlay_.lastContextRenderHeightPixels != renderHeightPixels ||
+        performanceOverlay_.lastContextInternalRenderWidthPixels != internalRenderWidthPixels ||
+        performanceOverlay_.lastContextInternalRenderHeightPixels != internalRenderHeightPixels ||
+        performanceOverlay_.lastContextTemporalResolutionMode != temporalMode;
 
     const std::uint64_t nowNanoseconds = SDL_GetTicksNS();
     const bool refreshIntervalElapsed = performanceOverlay_.lastDomRefreshNanoseconds == 0U ||
@@ -162,6 +198,9 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     performanceOverlay_.lastContextPlanetSeed = planetSeed;
     performanceOverlay_.lastContextRenderWidthPixels = renderWidthPixels;
     performanceOverlay_.lastContextRenderHeightPixels = renderHeightPixels;
+    performanceOverlay_.lastContextInternalRenderWidthPixels = internalRenderWidthPixels;
+    performanceOverlay_.lastContextInternalRenderHeightPixels = internalRenderHeightPixels;
+    performanceOverlay_.lastContextTemporalResolutionMode = temporalMode;
 
     const std::string_view dominantArchetypeLabel =
         (surfaceModeActive && frame != nullptr)
@@ -174,6 +213,10 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
         .planetSeed = planetSeed,
         .renderWidthPixels = renderWidthPixels,
         .renderHeightPixels = renderHeightPixels,
+        .internalRenderWidthPixels = internalRenderWidthPixels,
+        .internalRenderHeightPixels = internalRenderHeightPixels,
+        .temporalRenderScale = temporalTelemetry.activeRenderScale,
+        .temporalResolutionMode = temporalMode,
         .brickPoolUsedCount = surfaceTelemetry.brickPoolUsedCount,
         .brickPoolCapacityCount = surfaceTelemetry.brickPoolCapacityCount,
         .activeMeshletCount = surfaceTelemetry.activeMeshletCount,

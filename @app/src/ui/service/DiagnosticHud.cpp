@@ -113,6 +113,7 @@ void DiagnosticHud::bindPlanet(PlanetControl& planet) {
     }
     if (document_ != nullptr) {
         updateStorageButtons();
+        refreshResolutionModeControls();
         if (context_ != nullptr) {
             context_->Update();
         }

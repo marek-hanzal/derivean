@@ -6,6 +6,7 @@
 #include "planet/constant/PlanetLayers.hpp"
 #include "surface-flight-speed/fn/SurfaceFlightSpeed.hpp"
 #include "surface-inspection/constant/SurfaceInspectionConstants.hpp"
+#include "temporal-super-resolution/constant/TemporalSuperResolutionConstants.hpp"
 
 #include <nlohmann/json.hpp>
 #include <utility>
@@ -149,6 +150,11 @@ json definitions() {
         {"inspectorVisible", boolean},
         {"performanceOverlayVisible", boolean},
         {"clayGeometryMode", boolean},
+        {"temporalResolutionMode", {{"type", "string"}, {"enum", {"native", "fixed", "auto60", "auto120"}}}},
+        {"temporalFixedRenderScale",
+         {{"type", "number"},
+          {"minimum", static_cast<double>(render::temporalSuperResolution::minimumTemporalRenderScale)},
+          {"maximum", static_cast<double>(render::temporalSuperResolution::maximumTemporalRenderScale)}}},
     };
     add("game_set_view",
         "Edit orbital camera, 2:1 flat map framing, Voronoi grid, topographic contours, diagnostic layer, vector arrow "
