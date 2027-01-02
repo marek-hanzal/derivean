@@ -1,7 +1,7 @@
 // Spherical atmospheric shell orchestrator and umbrella header: re-exports shared scattering, ray geometry,
 // solar transmittance, surface atmospheric lighting, cloud compositing, and hyperbolic-sine segment quadrature.
-// References: Bruneton & Neyret (2008); Hillaire (2020); Chandrasekhar (1960); Eddington (1916);
-// Meador & Weaver (1980); van de Hulst (1980) (docs/credits.md).
+// References: Bruneton & Neyret (2008); Hillaire (2020); Lee (2015); Lynch & Livingston (2001);
+// Chandrasekhar (1960); Eddington (1916); Meador & Weaver (1980); van de Hulst (1980) (docs/credits.md).
 #pragma once
 
 #include "world/AtmosphericCloudCompositing.slang"
@@ -65,9 +65,22 @@ float3 evaluateAtmosphericShellRadiance(
         highAltitudeBlend
     );
     const int baseSampleCount = 8 + int(clamp(floor((observerAltitudeMeters - 1000.0) / 1000.0), 0.0, 8.0));
-    // During an active solar eclipse, refine sky-ray quadrature to cleanly resolve the lunar umbra exit boundary
-    // (~80-350 km along horizon rays) and eliminate banding across the 360-degree orange eclipse horizon ring.
-    int sampleCount = (enableLunarEclipse && visibleSurfaceDistanceMeters < 0.0) ? max(baseSampleCount, 20) : baseSampleCount;
+    // During an active solar eclipse or twilight (observer solar elevation in [-10.4, +5.7] deg, uniform across all
+    // pixels in a frame), refine sky-ray quadrature to resolve the spherical planetary/lunar umbra exit boundary and
+    // stratospheric Belt of Venus layer cleanly with zero banding and 0.00 ms daytime overhead.
+    const float observerSolarZenithCosine =
+        dot(observerPositionMeters, sunDirectionUnit) / max(rayFrame.observerRadiusMeters, 1.0);
+    const bool isTwilightSkyRay = (visibleSurfaceDistanceMeters < 0.0) && (solarLuminosityScale > 0.0) &&
+        (observerSolarZenithCosine >= -0.18) && (observerSolarZenithCosine <= 0.10);
+    int sampleCount = baseSampleCount;
+    if (visibleSurfaceDistanceMeters < 0.0) {
+        if (isTwilightSkyRay) {
+            sampleCount = max(sampleCount, 24);
+        }
+        if (enableLunarEclipse) {
+            sampleCount = max(sampleCount, 20);
+        }
+    }
     if (visibleSurfaceDistanceMeters >= 0.0) {
         const float segmentLengthMeters = max(0.0, endMeters - startMeters);
         const float lowestRayMeters = clamp(0.0, startMeters, endMeters);

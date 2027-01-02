@@ -19,11 +19,18 @@ inline constexpr std::uint32_t epipolarInterpolateThreadGroupSize = 64U;
 inline constexpr std::uint32_t epipolarMaximumRaymarchSteps = 20U;
 
 inline constexpr float epipolarDefaultMaximumMarchDistanceMeters = 14000.0f;
+inline constexpr float epipolarAntisolarMaximumMarchDistanceMeters = 45000.0f;
 inline constexpr float epipolarDefaultShaftScatteringGain = 1.0f;
+inline constexpr float epipolarAntisolarShaftScatteringGain = 0.36f;
 inline constexpr float epipolarBehindCameraCosineCutoff = -0.25f;
 inline constexpr float epipolarBehindCameraFadeEndCosine = -0.02f;
+inline constexpr float epipolarAntisolarBehindCameraFadeEndCosine = -0.55f;
 inline constexpr float epipolarSunHorizonFadeStartSine = -0.05f;
 inline constexpr float epipolarSunHorizonFadeEndSine = 0.03f;
+inline constexpr float epipolarAntisolarMinimumSunElevationSine = -0.055f;
+inline constexpr float epipolarAntisolarLowerFadeEndSine = -0.015f;
+inline constexpr float epipolarAntisolarUpperFadeStartSine = 0.08f;
+inline constexpr float epipolarAntisolarMaximumSunElevationSine = 0.14f;
 
 inline constexpr std::uint32_t epipolarFlagVirtualShadowActive = 1U << 0U;
 inline constexpr std::uint32_t epipolarFlagClipmapActive = 1U << 1U;
@@ -31,6 +38,7 @@ inline constexpr std::uint32_t epipolarFlagTransmittanceLookupActive = 1U << 2U;
 inline constexpr std::uint32_t epipolarFlagWrapSlices = 1U << 3U;
 inline constexpr std::uint32_t epipolarFlagCloudShadowActive = 1U << 4U;
 inline constexpr std::uint32_t epipolarFlagSolarEclipseActive = 1U << 5U;
+inline constexpr std::uint32_t epipolarFlagAntisolarMode = 1U << 6U;
 
 inline constexpr std::uint32_t epipolarCounterWordCount = 8U;
 inline constexpr std::uint32_t epipolarIndirectDispatchByteOffset = 16U;

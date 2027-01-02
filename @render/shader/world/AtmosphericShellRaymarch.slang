@@ -1,8 +1,9 @@
-// Cohesive hyperbolic-sine density-aware atmospheric shell segment quadrature (263 lines) integrated across 8
+// Cohesive hyperbolic-sine density-aware atmospheric shell segment quadrature (274 lines) integrated across 8
 // CIE 1931 [380, 740] nm bands via native float4 halves (420.9..524.6 nm + 558.2..663.4 nm) with stratospheric
-// Chappuis ozone absorption and distance-ordered clouds.
-// References: Bruneton & Neyret (2008); Hillaire (2020); Burkholder & Talukdar (1994); Chandrasekhar (1960);
-// Eddington (1916); Meador & Weaver (1980); van de Hulst (1980); ISO/CIE 11664-2:2022 (docs/credits.md).
+// Chappuis ozone absorption, spherical Earth's Shadow / Belt of Venus twilight transfer, and distance-ordered clouds.
+// References: Bruneton & Neyret (2008); Hillaire (2020); Burkholder & Talukdar (1994); Lee (2015);
+// Lynch & Livingston (2001); Chandrasekhar (1960); Eddington (1916); Meador & Weaver (1980);
+// van de Hulst (1980); ISO/CIE 11664-2:2022 (docs/credits.md).
 #pragma once
 
 #include "eclipse-light/EclipseAtmosphericInscatter.slang"
@@ -94,6 +95,7 @@ float3 evaluateAtmosphericShellSegment(
 
     const float safeScaleHeightMeters = max(densityScaleHeightMeters, 1.0);
     const float inverseScaleHeight = 1.0 / safeScaleHeightMeters;
+    const float planetRadiusInScaleHeights = planetRadiusMeters * inverseScaleHeight;
     const float inverseMieScaleHeight = inverseScaleHeight / mieScaleHeightRatio;
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
     const float eclipseUmbraTransportWeight = (enableLunarEclipse && hasSolarContribution)
@@ -162,6 +164,7 @@ float3 evaluateAtmosphericShellSegment(
         float sampleSolarZenith = 0.0;
         float multiScatterScale = 0.0;
         float thinFogFillScale = 0.0;
+        float twilightOzoneSlantColumn = 0.0;
         float3 tintWarmthRgb = float3(1.0, 1.0, 1.0);
         if (hasSolarContribution) {
             const float lunarSolarVisibility = enableLunarEclipse
@@ -176,7 +179,15 @@ float3 evaluateAtmosphericShellSegment(
             );
             solarColumns.visibleSolarFraction *= lunarSolarVisibility;
             sampleSolarZenith = dot(samplePosition, sunDirectionUnit) * inverseSampleRadius;
-            const float diffuseSolarVisibility = smoothstep(-0.18, 0.28, sampleSolarZenith) * lunarSolarVisibility;
+            const float sampleRadiusRatio = min(planetRadiusMeters * inverseSampleRadius, 1.0);
+            const float sampleHorizonCosine = -sqrt(max(0.0, 1.0 - sampleRadiusRatio * sampleRadiusRatio));
+            const float diffuseSolarVisibility = evaluateTwilightDiffuseSolarVisibility(
+                sampleSolarZenith, sampleHorizonCosine, solarColumns.visibleSolarFraction,
+                planetRadiusInScaleHeights, multiScatterWeight, lunarSolarVisibility
+            );
+            twilightOzoneSlantColumn = evaluateTwilightMultiScatterOzoneSlantColumn(
+                sampleSolarZenith, unpackedOptics.stratosphericOzoneColumnScale
+            );
             const float eddingtonGradient = lerp(1.0, 0.54 + 0.86 * smoothUpward, multiScatterWeight);
             const float solarAureole =
                 aureoleStrength * smoothstep(-0.08, 0.22, sampleSolarZenith) * lunarSolarVisibility;
@@ -212,7 +223,7 @@ float3 evaluateAtmosphericShellSegment(
             shortExtinction, groundFogVerticalOpticalDepth, mieAsymmetry, multiScatterWeight, rayleighDensity,
             mieDensity, fogDensity, fogExtinctionSample, hasLocalGroundFog, hasSolarContribution, solarColumns,
             solarLuminosityScale, sampleSolarZenith, rayleighPhase, miePhase, fogForwardPhase, multiScatterScale,
-            thinFogFillScale, hasThermalUnderglow, thermalScale
+            thinFogFillScale, hasThermalUnderglow, thermalScale, twilightOzoneSlantColumn
         );
         const float4 longRayleighExtinction = spectralRayleighCrossSectionLong * rayleighExtinctionScale;
         const float4 longMieExtinction = longMieBands * mieScale;
@@ -226,7 +237,7 @@ float3 evaluateAtmosphericShellSegment(
             longExtinction, groundFogVerticalOpticalDepth, mieAsymmetry, multiScatterWeight, rayleighDensity,
             mieDensity, fogDensity, fogExtinctionSample, hasLocalGroundFog, hasSolarContribution, solarColumns,
             solarLuminosityScale, sampleSolarZenith, rayleighPhase, miePhase, fogForwardPhase, multiScatterScale,
-            thinFogFillScale, hasThermalUnderglow, thermalScale
+            thinFogFillScale, hasThermalUnderglow, thermalScale, twilightOzoneSlantColumn
         );
 
         float cursorMeters = leftMeters;

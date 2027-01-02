@@ -10,7 +10,6 @@
 #include "epipolar-god-rays/EpipolarVolumetricShadows.slang"
 #include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "planet-surface/PlanetSurfaceUniforms.slang"
-#include "world/CloudShadows.slang"
 
 #ifdef DERIVEAN_DXIL
 Sampler2D epipolarDepthTexture : register(t0, space0) : register(s0, space0);
@@ -114,11 +113,17 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float densityScaleHeightMeters = max(surfaceUniforms.solarIrradianceAndLightingOptions.w, 100.0);
     const float inverseRayleighScaleHeight = 1.0 / densityScaleHeightMeters;
     const float inverseMieScaleHeight = inverseRayleighScaleHeight / max(unpackedOptics.mieScaleHeightRatio, 0.12);
-    const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
-    const float effectiveMieAsymmetry = clamp(max(unpackedOptics.mieAsymmetry, 0.68), 0.68, 0.82);
-    const float forwardMiePhase = min(evaluateHenyeyGreensteinPhase(cosineScatteringAngle, effectiveMieAsymmetry), 3.2);
-    const float shaftMiePhase = 0.72 * forwardMiePhase + 0.28 * evaluateHenyeyGreensteinPhase(cosineScatteringAngle, 0.35);
-    const float shaftRayleighPhase = evaluateRayleighPhase(cosineScatteringAngle);
+    const uint featureFlags = epipolarUniforms.featureFlagsAndReserved.x;
+    const bool virtualShadowActive = (featureFlags & epipolarFlagVirtualShadowActive) != 0u;
+    const bool clipmapActive = (featureFlags & epipolarFlagClipmapActive) != 0u;
+    const bool transmittanceLookupActive = (featureFlags & epipolarFlagTransmittanceLookupActive) != 0u;
+    const bool cloudShadowActive = (featureFlags & epipolarFlagCloudShadowActive) != 0u;
+    const bool solarEclipseActive = (featureFlags & epipolarFlagSolarEclipseActive) != 0u;
+    const bool antisolarMode = (featureFlags & epipolarFlagAntisolarMode) != 0u;
+    float shaftRayleighPhase = 0.0;
+    float shaftMiePhase = 0.0;
+    evaluateEpipolarScatteringPhases(clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0),
+                                     unpackedOptics.mieAsymmetry, antisolarMode, shaftRayleighPhase, shaftMiePhase);
     const float3 seaLevelRayleighCoefficient = unpackedOptics.physicalRayleigh * inverseRayleighScaleHeight;
     const float3 seaLevelMieCoefficient =
         max(unpackedOptics.physicalMie, float3(0.008, 0.008, 0.008) * smoothstep(0.0, 0.35, atmospherePressureScale)) *
@@ -134,12 +139,6 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             ? (lerp(1.20e-4, 2.20e-4, climaticLoading) * smoothstep(0.0, 0.35, atmospherePressureScale))
             : 0.0;
 
-    const uint featureFlags = epipolarUniforms.featureFlagsAndReserved.x;
-    const bool virtualShadowActive = (featureFlags & epipolarFlagVirtualShadowActive) != 0u;
-    const bool clipmapActive = (featureFlags & epipolarFlagClipmapActive) != 0u;
-    const bool transmittanceLookupActive = (featureFlags & epipolarFlagTransmittanceLookupActive) != 0u;
-    const bool cloudShadowActive = (featureFlags & epipolarFlagCloudShadowActive) != 0u;
-    const bool solarEclipseActive = (featureFlags & epipolarFlagSolarEclipseActive) != 0u;
     const uint maximumSteps = clamp(epipolarUniforms.featureFlagsAndReserved.z, 8u, 24u);
     const uint stepCount = clamp(uint(ceil((endMarchMeters - minimumMarchMeters) * (1.0 / 45.0))), 8u, maximumSteps);
     const float inverseStepCount = 1.0 / float(stepCount);
@@ -187,7 +186,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
             float3(localAerosolExtinction, localAerosolExtinction, localAerosolExtinction);
         const float3 stepTransmittanceRgb = exp(-stepExtinctionRgb * stepLengthMeters);
 
-        float directSolarVisibility = smoothstep(-0.03, 0.03, solarZenithCosine);
+        float directSolarVisibility = evaluateVolumetricSphericalSolarVisibility(
+            stepRadiusMeters, planetRadiusMeters, solarZenithCosine,
+            surfaceUniforms.localObserverAndSolarRadiusRadians.w);
         if (directSolarVisibility > 1.0e-3) {
             if (solarEclipseActive) {
                 directSolarVisibility *= evaluatePlanetSolarVisibility(
@@ -212,10 +213,11 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                     surfaceUniforms.localObserverAndSolarRadiusRadians.w, surfaceUniforms.maximumPlanetaryReliefMeters);
             }
             if (directSolarVisibility > 1.0e-3 && cloudShadowActive) {
-                directSolarVisibility *= evaluateSurfaceChartCloudShadow(
-                    radialUpUnit, sunDirectionUnit, surfaceUniforms.chartEastWorldAndReserved.xyz,
-                    surfaceUniforms.chartUpWorldAndReserved.xyz, surfaceUniforms.chartSouthWorldAndReserved.xyz,
-                    planetRadiusMeters, stepAltitudeMeters, surfaceUniforms.atmosphericOptics);
+                directSolarVisibility *= evaluateEpipolarCloudShadowVisibility(
+                    antisolarMode, solarZenithCosine, radialUpUnit, sunDirectionUnit,
+                    surfaceUniforms.chartEastWorldAndReserved.xyz, surfaceUniforms.chartUpWorldAndReserved.xyz,
+                    surfaceUniforms.chartSouthWorldAndReserved.xyz, planetRadiusMeters, stepAltitudeMeters,
+                    surfaceUniforms.atmosphericOptics);
             }
         }
 
@@ -236,10 +238,8 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                     shaftMiePhase;
             const float3 stepRadianceSourceRgb =
                 scatterCoefficientRgb * directSunTransmittanceRgb * (solarIrradianceScale * directSolarVisibility);
-            const float3 safeExtinctionRgb = max(stepExtinctionRgb, float3(1.0e-6, 1.0e-6, 1.0e-6));
-            const float3 integratedStepScatterRgb =
-                stepRadianceSourceRgb * ((float3(1.0, 1.0, 1.0) - stepTransmittanceRgb) / safeExtinctionRgb);
-            accumulatedRadianceRgb += viewTransmittanceRgb * integratedStepScatterRgb;
+            accumulatedRadianceRgb += viewTransmittanceRgb * stepRadianceSourceRgb *
+                ((float3(1.0, 1.0, 1.0) - stepTransmittanceRgb) / max(stepExtinctionRgb, float3(1.0e-6, 1.0e-6, 1.0e-6)));
         }
         viewTransmittanceRgb *= stepTransmittanceRgb;
     }

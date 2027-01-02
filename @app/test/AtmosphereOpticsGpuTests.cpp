@@ -1,4 +1,4 @@
-// Cohesive headless Metal GPU atmosphere-optics verification suite (2131 lines): validates vacuum invariance, modern
+// Cohesive headless Metal GPU atmosphere-optics verification suite (2179 lines): validates vacuum invariance, modern
 // 1 bar N2 blue Rayleigh sky/limb, daytime starfield washout vs. vacuum/eclipse star visibility, opaque overcast star
 // and solar-disc extinction, 1440x900 daytime cloudy sky GPU frame budget, overhead 3D Perlin-Worley cumulus contrast
 // with zero grain spikes, physical Moon-lit nocturnal volumetric clouds, golden-hour sunset terrain reddening & sky
@@ -2109,6 +2109,54 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                                 noOzonePatch.meanGreen, noOzonePatch.meanBlue, noOzoneBlueOverRed);
                 }
 
+                // Issue #738: Antisolar Belt of Venus & Earth's Shadow vertical profile (-0.8 deg solar elevation,
+                // Moon placed at nadir below the ground and polar aurora suppressed to isolate pure atmospheric optics;
+                // camera pitches +0.14 rad (+8.02 deg, 62 deg vertical FOV) over flat sea-level boundaryRelief so
+                // rows 120..123 probe +0.6 deg Earth's Shadow, rows 105..113 probe +4.5 deg Belt of Venus, and
+                // rows 52..64 probe +22 deg upper twilight blue sky).
+                const auto antisolarTwilightSunLayout = buildRealisticSpaceSkyLayoutWithSun(
+                    glm::normalize(glm::dvec3{0.99990, -0.01396, 0.0}), false, glm::dvec3{0.0, -384'400'000.0, 0.0});
+                auto antisolarOzoneOptics = clearOzoneBlueHourOptics;
+                antisolarOzoneOptics.stratosphericOzoneAndUpperAtmosphere.w = 0.0f;
+                auto antisolarNoOzoneOptics = clearNoOzoneBlueHourOptics;
+                antisolarNoOzoneOptics.stratosphericOzoneAndUpperAtmosphere.w = 0.0f;
+                const auto antisolarHorizonExplorer =
+                    makeTestSurfaceExplorer(true, 20.0, -0.5 * std::numbers::pi, 0.14);
+                const auto antisolarOzoneFrame = renderSurfaceSkyWithAtmosphere(
+                    headless, surfaceRenderer, skyTextures, antisolarHorizonExplorer, boundaryRelief,
+                    antisolarTwilightSunLayout, earthOneBarOzoneState, antisolarOzoneOptics);
+                const auto antisolarNoOzoneFrame = renderSurfaceSkyWithAtmosphere(
+                    headless, surfaceRenderer, skyTextures, antisolarHorizonExplorer, boundaryRelief,
+                    antisolarTwilightSunLayout, earthOneBarNoOzoneState, antisolarNoOzoneOptics);
+                bool beltOfVenusAndEarthShadowClean = false;
+                if (antisolarOzoneFrame && antisolarNoOzoneFrame) {
+                    const auto shadowPatch = measureSurfacePatchColor(*antisolarOzoneFrame, 100, 120, 120, 3);
+                    const auto beltPatch = measureSurfacePatchColor(*antisolarOzoneFrame, 100, 105, 120, 8);
+                    const auto upperSkyPatch = measureSurfacePatchColor(*antisolarOzoneFrame, 100, 52, 120, 12);
+                    const auto beltNoOzonePatch = measureSurfacePatchColor(*antisolarNoOzoneFrame, 100, 105, 120, 8);
+                    const double shadowRedOverGreen = shadowPatch.meanRed / std::max(shadowPatch.meanGreen, 1.0);
+                    const double beltRedOverGreen = beltPatch.meanRed / std::max(beltPatch.meanGreen, 1.0);
+                    const double upperRedOverGreen = upperSkyPatch.meanRed / std::max(upperSkyPatch.meanGreen, 1.0);
+                    const double beltBlueOverGreen = beltPatch.meanBlue / std::max(beltPatch.meanGreen, 1.0);
+                    const double beltNoOzoneBlueOverGreen =
+                        beltNoOzonePatch.meanBlue / std::max(beltNoOzonePatch.meanGreen, 1.0);
+                    beltOfVenusAndEarthShadowClean = beltPatch.meanLuminance > shadowPatch.meanLuminance * 1.40 &&
+                                                     shadowPatch.meanBlue > shadowPatch.meanRed * 1.25 &&
+                                                     beltRedOverGreen > shadowRedOverGreen * 1.30 &&
+                                                     beltRedOverGreen > upperRedOverGreen * 1.25 &&
+                                                     beltBlueOverGreen > beltNoOzoneBlueOverGreen * 1.20;
+                    std::printf("[atmosphere-optics] belt-of-venus-earth-shadow "
+                                "shadow=(%.1f,%.1f,%.1f L=%.1f R/G=%.2f) "
+                                "belt300DU=(%.1f,%.1f,%.1f L=%.1f R/G=%.2f B/G=%.2f) "
+                                "belt0DU=(%.1f,%.1f,%.1f B/G=%.2f) upperSky=(%.1f,%.1f,%.1f R/G=%.2f) ok=%d\n",
+                                shadowPatch.meanRed, shadowPatch.meanGreen, shadowPatch.meanBlue,
+                                shadowPatch.meanLuminance, shadowRedOverGreen, beltPatch.meanRed, beltPatch.meanGreen,
+                                beltPatch.meanBlue, beltPatch.meanLuminance, beltRedOverGreen, beltBlueOverGreen,
+                                beltNoOzonePatch.meanRed, beltNoOzonePatch.meanGreen, beltNoOzonePatch.meanBlue,
+                                beltNoOzoneBlueOverGreen, upperSkyPatch.meanRed, upperSkyPatch.meanGreen,
+                                upperSkyPatch.meanBlue, upperRedOverGreen, beltOfVenusAndEarthShadowClean ? 1 : 0);
+                }
+
                 passed = coldWorldsZeroThermalRadiance && vacuumExactDark && modernBlueSky &&
                          eclipseDarkensDaytimeSky && particleFreeCarbonDioxideHonest && hadeanLuminousThickSky &&
                          magmaOceanWarmUnderglow && silicateWarmCondensateSky && orbitalLimbVisible &&
@@ -2117,7 +2165,7 @@ bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice&) {
                          cloudEdgeZeroHaloAndMistHarmony && spectralDenseAtmosphereRegressionClean &&
                          mountainHorizonCloudsSeamless && cloudAntiTilingDecorrelated &&
                          halfResolutionSkyUpsamplingClean && froxelSubViewportAligned && chappuisOzoneOpticsActive &&
-                         spectralEightBandBlueHourClean;
+                         spectralEightBandBlueHourClean && beltOfVenusAndEarthShadowClean;
             }
         }
         globeBuffers.release();

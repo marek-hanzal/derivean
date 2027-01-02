@@ -1,7 +1,8 @@
-// Cohesive LUT-assisted 8-band [380, 740] nm CIE 1931 spectral aerial perspective integration (301 lines) for the
-// 50-250 km Horizon Panoramic Cache: shares the exact Rayleigh/Mie/ozone/absorption/fog/thermal/eclipse laws with
-// PlanetSurfaceSky and AerialPerspectiveFroxels while reading the cached 256x64 direct transmittance lookup texture.
-// References: Bruneton & Neyret (2008); Hillaire (2020); Burkholder & Talukdar (1994); ISO/CIE 11664-2:2022 (docs/credits.md).
+// Cohesive LUT-assisted 8-band [380, 740] nm CIE 1931 spectral aerial perspective integration (310 lines) for the
+// 50-250 km Horizon Panoramic Cache: shares the exact Rayleigh/Mie/ozone/twilight/absorption/fog/thermal/eclipse laws
+// with PlanetSurfaceSky and AerialPerspectiveFroxels while reading the cached 256x64 direct transmittance lookup texture.
+// References: Bruneton & Neyret (2008); Hillaire (2020); Burkholder & Talukdar (1994); Lee (2015);
+// Lynch & Livingston (2001); ISO/CIE 11664-2:2022 (docs/credits.md).
 #pragma once
 
 #include "eclipse-light/EclipseAtmosphericInscatter.slang"
@@ -33,7 +34,7 @@ float4 evaluateHorizonPanoramaFourBandSource(
     float groundFogVerticalOpticalDepth, float mieAsymmetry, float multiScatterWeight, float solarLuminosityScale,
     float sampleSolarZenith, float rayleighPhase, float miePhase, float fogForwardPhase, float multiScatterScale,
     float thinFogFillScale, float smoothUpward, bool hasSolarContribution, bool hasLocalGroundFog,
-    bool hasThermalUnderglow, out float4 totalExtinctionOut
+    bool hasThermalUnderglow, float twilightOzoneSlantColumn, out float4 totalExtinctionOut
 ) {
     const float4 rayleighExtinction = rayleighCrossSection * (rayleighOpticalDepth550 * rayleighScale);
     const float4 mieExtinction = mieBands * mieScale;
@@ -51,8 +52,11 @@ float4 evaluateHorizonPanoramaFourBandSource(
         const float4 transportAbove = rayleighCrossSection * (rayleighOpticalDepth550 * rayleighDensity) +
                                       mieBands * (isotropicWeight * mieDensity) +
                                       float4(fogTransportAbove, fogTransportAbove, fogTransportAbove, fogTransportAbove);
+        const float4 twilightOzoneTransmittance = twilightOzoneSlantColumn > 1.0e-5
+            ? exp(-chappuisOzoneCrossSection * twilightOzoneSlantColumn)
+            : float4(1.0, 1.0, 1.0, 1.0);
         const float4 multiScatter =
-            tintBands *
+            tintBands * twilightOzoneTransmittance *
             evaluateFourBandTopDownPenetration(transportAbove, multiScatterWeight, max(sampleSolarZenith, 0.0)) *
             multiScatterScale;
         float4 solarContribution =
@@ -213,6 +217,7 @@ void evaluateHorizonPanoramaAerialPerspective(
         float sampleSolarZenith = 0.0;
         float multiScatterScale = 0.0;
         float thinFogFillScale = 0.0;
+        float twilightOzoneSlantColumn = 0.0;
         float3 tintWarmthRgb = float3(1.0, 1.0, 1.0);
         float3 sunTransmittanceRgb = float3(0.0, 0.0, 0.0);
         float directSunVisibility = 0.0;
@@ -240,7 +245,11 @@ void evaluateHorizonPanoramaAerialPerspective(
                               unpacked.mieScaleHeightRatio, unpacked.physicalRayleigh,
                               unpacked.physicalMieAndAbsorption);
             }
-            const float diffuseSolarVisibility = smoothstep(-0.18, 0.28, sampleSolarZenith) * lunarSolarVisibility;
+            const float diffuseSolarVisibility = evaluateTwilightDiffuseSolarVisibility(
+                sampleSolarZenith, horizonCosine, directSunVisibility, planetRadiusMeters * inverseScaleHeight,
+                unpacked.multiScatterWeight, lunarSolarVisibility);
+            twilightOzoneSlantColumn = evaluateTwilightMultiScatterOzoneSlantColumn(
+                sampleSolarZenith, unpacked.stratosphericOzoneColumnScale);
             const float eddingtonGradient = lerp(1.0, 0.54 + 0.86 * smoothUpward, unpacked.multiScatterWeight);
             const float solarAureole =
                 aureoleStrength * smoothstep(-0.08, 0.22, sampleSolarZenith) * lunarSolarVisibility;
@@ -275,7 +284,7 @@ void evaluateHorizonPanoramaAerialPerspective(
             unpacked.groundFogVerticalOpticalDepth, unpacked.mieAsymmetry, unpacked.multiScatterWeight,
             solarLuminosityScale, sampleSolarZenith, rayleighPhase, miePhase, fogForwardPhase, multiScatterScale,
             thinFogFillScale, smoothUpward, hasSolarContribution, hasLocalGroundFog, hasThermalUnderglow,
-            shortExtinction);
+            twilightOzoneSlantColumn, shortExtinction);
         float4 longExtinction;
         const float4 longSource = evaluateHorizonPanoramaFourBandSource(
             spectralRayleighCrossSectionLong, spectralChappuisOzoneOpticalDepthLong, unpacked.rayleighOpticalDepth550,
@@ -286,7 +295,7 @@ void evaluateHorizonPanoramaAerialPerspective(
             unpacked.groundFogVerticalOpticalDepth, unpacked.mieAsymmetry, unpacked.multiScatterWeight,
             solarLuminosityScale, sampleSolarZenith, rayleighPhase, miePhase, fogForwardPhase, multiScatterScale,
             thinFogFillScale, smoothUpward, hasSolarContribution, hasLocalGroundFog, hasThermalUnderglow,
-            longExtinction);
+            twilightOzoneSlantColumn, longExtinction);
 
         accumulateFourBandStep(shortExtinction, shortSource, stepMeters, accumulatedShort, transmittanceShort);
         accumulateFourBandStep(longExtinction, longSource, stepMeters, accumulatedLong, transmittanceLong);

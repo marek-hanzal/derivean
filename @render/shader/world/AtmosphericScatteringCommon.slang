@@ -1,7 +1,8 @@
 // Shared atmospheric scattering phase functions, optical-uniform unpacking, stratospheric ozone tent density,
 // scale-height coupling, and conservative two-stream 8-band Eddington radiative-transfer helpers.
 // References: Henyey & Greenstein (1941); Bruneton & Neyret (2008); Hillaire (2020); Burkholder & Talukdar (1994);
-// Chandrasekhar (1960); Eddington (1916); Meador & Weaver (1980); ISO/CIE 11664-2:2022 (docs/credits.md).
+// Lee (2015); Lynch & Livingston (2001); Chandrasekhar (1960); Eddington (1916); Meador & Weaver (1980);
+// ISO/CIE 11664-2:2022 (docs/credits.md).
 #pragma once
 
 #include "world/AtmosphericOpticalUniforms.slang"
@@ -144,6 +145,40 @@ float3 evaluateDenseTwilightWarmth(float solarZenithCosine, float multiScatterWe
         lerp(float3(1.0, 0.80, 0.56), float3(1.0, 1.0, 1.0), smoothstep(-0.08, 0.22, solarZenithCosine)),
         multiScatterWeight
     );
+}
+
+// Spherical-shadow twilight multiple-scattering visibility (Lee 2015; Lynch & Livingston 2001; Hillaire 2020):
+// in optically thin atmospheres during twilight, air inside the planet's geometric shadow cone lacks local direct
+// sunlight and is illuminated only by downwelling light scattered from sunlit air above h_shadow ~ (R / 2) * delta^2,
+// whose mass fraction decays exponentially as exp(-h_shadow / H). Strictly bit-identical for daytime (mu_s >= 0.12)
+// and optically thick multi-scattering atmospheres (multiScatterWeight >= 0.65).
+float evaluateTwilightDiffuseSolarVisibility(
+    float sampleSolarZenith, float sampleHorizonCosine, float directSolarVisibility, float planetRadiusInScaleHeights,
+    float multiScatterWeight, float lunarSolarVisibility
+) {
+    const float baseDiffuseVisibility = smoothstep(-0.18, 0.28, sampleSolarZenith) * lunarSolarVisibility;
+    const float opticallyThinWeight = 1.0 - smoothstep(0.25, 0.65, multiScatterWeight);
+    const float twilightBlend = opticallyThinWeight * (1.0 - smoothstep(-0.02, 0.12, sampleSolarZenith));
+    if (twilightBlend <= 1.0e-5) {
+        return baseDiffuseVisibility;
+    }
+    const float shadowDepression = max(0.0, sampleHorizonCosine - sampleSolarZenith);
+    const float shadowAltitudeInScaleHeights =
+        0.5 * max(planetRadiusInScaleHeights, 1.0) * shadowDepression * shadowDepression;
+    const float umbraAttenuation =
+        (0.45 + 0.55 * saturate(directSolarVisibility)) * exp(-min(shadowAltitudeInScaleHeights, 12.0));
+    return baseDiffuseVisibility * lerp(1.0, umbraAttenuation, twilightBlend);
+}
+
+// Effective grazing stratospheric Chappuis ozone slant column traversed by downwelling twilight multiple-scattered
+// sky light (Lee 2015; Burkholder & Talukdar 1994). Strictly zero in daytime (mu_s >= 0.12) or ozone-free worlds.
+float evaluateTwilightMultiScatterOzoneSlantColumn(
+    float sampleSolarZenith, float stratosphericOzoneColumnScale
+) {
+    if (stratosphericOzoneColumnScale <= 1.0e-7) {
+        return 0.0;
+    }
+    return stratosphericOzoneColumnScale * 20.0 * (1.0 - smoothstep(-0.02, 0.12, sampleSolarZenith));
 }
 
 float3 evaluateThermalSkyDomeAmbient(AtmosphericOpticalUniforms optics) {

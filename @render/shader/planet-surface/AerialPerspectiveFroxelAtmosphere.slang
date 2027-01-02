@@ -1,7 +1,8 @@
 // Eight-band [380, 740] nm CIE 1931 spectral atmosphere integration helper for BakeAerialPerspectiveFroxels.comp.slang.
 // Precomputes ray-invariant spectral cross-sections and phase functions once per froxel ray, then integrates
 // sub-segments incrementally across depth slices without duplicating AtmosphericShellRaymarch.slang.
-// References: Hillaire (2020); Bruneton & Neyret (2008); Burkholder & Talukdar (1994); ISO/CIE 11664-2:2022 (docs/credits.md).
+// References: Hillaire (2020); Bruneton & Neyret (2008); Burkholder & Talukdar (1994); Lee (2015);
+// Lynch & Livingston (2001); ISO/CIE 11664-2:2022 (docs/credits.md).
 #pragma once
 
 #include "planet-surface/AtmosphereLookupUniforms.slang"
@@ -141,6 +142,7 @@ void integrateFroxelSliceSubstep(
     float sampleSolarZenith = 0.0;
     float multiScatterScale = 0.0;
     float thinFogFillScale = 0.0;
+    float twilightOzoneSlantColumn = 0.0;
     float3 tintWarmthRgb = float3(1.0, 1.0, 1.0);
     if (constants.hasSolarContribution) {
         solarColumns = integrateAtmosphericSunColumns(
@@ -152,7 +154,15 @@ void integrateFroxelSliceSubstep(
             constants.unpacked.stratosphericOzoneHalfWidthMeters
         );
         sampleSolarZenith = dot(samplePosition, sunDirectionUnit) * inverseRadius;
-        const float diffuseSolarVisibility = smoothstep(-0.18, 0.28, sampleSolarZenith);
+        const float sampleRadiusRatio = min(constants.planetRadiusMeters * inverseRadius, 1.0);
+        const float sampleHorizonCosine = -sqrt(max(0.0, 1.0 - sampleRadiusRatio * sampleRadiusRatio));
+        const float diffuseSolarVisibility = evaluateTwilightDiffuseSolarVisibility(
+            sampleSolarZenith, sampleHorizonCosine, solarColumns.visibleSolarFraction,
+            constants.planetRadiusMeters * constants.inverseScaleHeight, constants.unpacked.multiScatterWeight, 1.0
+        );
+        twilightOzoneSlantColumn = evaluateTwilightMultiScatterOzoneSlantColumn(
+            sampleSolarZenith, constants.unpacked.stratosphericOzoneColumnScale
+        );
         const float eddingtonGradient = lerp(1.0, 0.54 + 0.86 * smoothUpward, constants.unpacked.multiScatterWeight);
         const float solarAureole = constants.aureoleStrength * smoothstep(-0.08, 0.22, sampleSolarZenith);
         multiScatterScale = constants.unpacked.multiScatterWeight * 0.45 *
@@ -179,7 +189,7 @@ void integrateFroxelSliceSubstep(
         constants.unpacked.multiScatterWeight, rayleighDensity, mieDensity, fogDensity, fogExtinctionSample,
         constants.hasLocalGroundFog, constants.hasSolarContribution, solarColumns, constants.solarLuminosityScale,
         sampleSolarZenith, constants.rayleighPhase, constants.miePhase, constants.fogForwardPhase, multiScatterScale,
-        thinFogFillScale, constants.hasThermalUnderglow, thermalScale
+        thinFogFillScale, constants.hasThermalUnderglow, thermalScale, twilightOzoneSlantColumn
     );
 
     const float4 longRayleighExtinction =
@@ -197,7 +207,7 @@ void integrateFroxelSliceSubstep(
         constants.unpacked.multiScatterWeight, rayleighDensity, mieDensity, fogDensity, fogExtinctionSample,
         constants.hasLocalGroundFog, constants.hasSolarContribution, solarColumns, constants.solarLuminosityScale,
         sampleSolarZenith, constants.rayleighPhase, constants.miePhase, constants.fogForwardPhase, multiScatterScale,
-        thinFogFillScale, constants.hasThermalUnderglow, thermalScale
+        thinFogFillScale, constants.hasThermalUnderglow, thermalScale, twilightOzoneSlantColumn
     );
 
     accumulateFourBandStep(shortExtinction, shortSource, stepMeters, accumulatedShort, transmittanceShort);

@@ -25,6 +25,7 @@ static const uint epipolarFlagTransmittanceLookupActive = 1u << 2u;
 static const uint epipolarFlagWrapSlices = 1u << 3u;
 static const uint epipolarFlagCloudShadowActive = 1u << 4u;
 static const uint epipolarFlagSolarEclipseActive = 1u << 5u;
+static const uint epipolarFlagAntisolarMode = 1u << 6u;
 
 static const uint epipolarCounterRaymarchedWord = 0u;
 static const uint epipolarCounterDiscontinuityWord = 1u;

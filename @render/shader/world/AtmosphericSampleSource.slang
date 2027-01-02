@@ -15,7 +15,7 @@ float4 evaluateFourBandSampleSource(
     float multiScatterWeight, float rayleighDensity, float mieDensity, float fogDensity, float fogExtinctionSample,
     bool hasLocalGroundFog, bool hasSolarContribution, AtmosphericSunColumns solarColumns, float solarLuminosityScale,
     float sampleSolarZenith, float rayleighPhase, float miePhase, float fogForwardPhase, float multiScatterScale,
-    float thinFogFillScale, bool hasThermalUnderglow, float thermalScale
+    float thinFogFillScale, bool hasThermalUnderglow, float thermalScale, float twilightOzoneSlantColumn = 0.0
 ) {
     const float4 inverseTotal = float4(1.0, 1.0, 1.0, 1.0) /
         max(totalExtinction, float4(1.0e-12, 1.0e-12, 1.0e-12, 1.0e-12));
@@ -44,7 +44,10 @@ float4 evaluateFourBandSampleSource(
                 float4(fogTransportAbove, fogTransportAbove, fogTransportAbove, fogTransportAbove);
             const float4 topDownPenetration =
                 evaluateFourBandTopDownPenetration(transportAbove, multiScatterWeight, max(sampleSolarZenith, 0.0));
-            multiScatter = tintWarmthBands * topDownPenetration * multiScatterScale;
+            const float4 twilightOzoneTransmittance = twilightOzoneSlantColumn > 1.0e-5
+                ? exp(-chappuisOzoneCrossSection * twilightOzoneSlantColumn)
+                : float4(1.0, 1.0, 1.0, 1.0);
+            multiScatter = tintWarmthBands * twilightOzoneTransmittance * topDownPenetration * multiScatterScale;
         }
         float4 solarTerm = singleScatter + airSingleScatter * multiScatter;
         if (hasLocalGroundFog) {

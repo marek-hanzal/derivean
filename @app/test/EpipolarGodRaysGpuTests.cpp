@@ -1,8 +1,9 @@
-// Cohesion note (610 lines): headless real-GPU contract verification suite for Issue #827 (Yusov SIGGRAPH 2013
-// Epipolar Sampling Volumetric God Rays): verifies embedded shader registration, fixed VRAM zero-reallocation
-// invariance across 100%/75%/60% DRS, low-sun Seed 42 alpine ridge 3D shadowed light-shaft contrast & zero silhouette
-// bleed, < 35% sparse raymarch fraction, off-screen sun, behind-camera skip (0.0), total solar eclipse dimming,
-// airless/vacuum and clay-mode skipping, zero NaN/Inf, and 1280x720 Metal GPU timing (< 0.45 ms).
+// Cohesion note (645 lines): headless real-GPU contract verification suite for Issues #827 & #738 (Yusov SIGGRAPH
+// 2013 Epipolar Sampling Volumetric God Rays & Twilight Anticrepuscular Rays): verifies embedded shader registration,
+// fixed VRAM zero-reallocation invariance across 100%/75%/60% DRS, low-sun Seed 42 alpine ridge 3D shadowed
+// light-shaft contrast & zero silhouette bleed, < 35% sparse raymarch fraction, off-screen sun, behind-camera daytime
+// skip (0.0), twilight antisolar anticrepuscular rays, total solar eclipse dimming, airless/vacuum and clay-mode
+// skipping, zero NaN/Inf, and 1280x720 Metal GPU timing (< 0.45 ms).
 #include "GpuContractTests.hpp"
 
 #include "SurfaceLightingFixtures.hpp"
@@ -509,6 +510,38 @@ bool verifyEpipolarGodRaysGpu(render::device::GraphicsDevice& graphicsDevice) {
     const double behindCameraMaximumDelta = computeMaximumAbsoluteChannelDelta(behindOnHdr, behindOffHdr);
     behindCameraOk &= !renderer.telemetry().epipolarGodRaysActive && behindCameraMaximumDelta <= 1.0e-6;
 
+    // 3b. Twilight anticrepuscular rays (Issue #738): Sun at +1.8 deg East behind the alpine massif while camera looks
+    // directly West toward the antisolar vanishing point. Confirms antisolar projective epipolar mode activates with
+    // sparse raymarching, zero NaN/Inf, and measurable converging backscattered shafts while daytime +11.2 deg stays
+    // off.
+    const glm::dvec3 twilightSunDirectionUnit = glm::normalize(glm::dvec3{0.9995, 0.0314, 0.0});
+    const render::world::SpaceSkyLayout twilightSunLayout = makeDirectionalSunSkyLayout(twilightSunDirectionUnit);
+    auto anticrepuscularOnOptions = godRaysOnOptions;
+    anticrepuscularOnOptions.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction = {1800.0f, 1200.0f, 0.45f,
+                                                                                         0.0018f};
+    auto anticrepuscularOffOptions = anticrepuscularOnOptions;
+    anticrepuscularOffOptions.enableEpipolarGodRays = false;
+    LinearHdrImage anticrepuscularWarmupHdr{};
+    LinearHdrImage anticrepuscularOffHdr{};
+    LinearHdrImage anticrepuscularOnHdr{};
+    bool anticrepuscularOk =
+        renderEpipolarFrameAndDownloadHdr(graphicsDevice, renderer, skyTextures, behindCameraExplorer, relief,
+                                          twilightSunLayout, anticrepuscularOffOptions, probeWidth, probeHeight,
+                                          anticrepuscularWarmupHdr) &&
+        renderEpipolarFrameAndDownloadHdr(graphicsDevice, renderer, skyTextures, behindCameraExplorer, relief,
+                                          twilightSunLayout, anticrepuscularOffOptions, probeWidth, probeHeight,
+                                          anticrepuscularOffHdr) &&
+        renderEpipolarFrameAndDownloadHdr(graphicsDevice, renderer, skyTextures, behindCameraExplorer, relief,
+                                          twilightSunLayout, anticrepuscularOnOptions, probeWidth, probeHeight,
+                                          anticrepuscularOnHdr);
+    const auto anticrepuscularTelemetry = renderer.epipolarGodRaysRenderer().readbackTelemetrySynchronously();
+    const double anticrepuscularSkyDelta =
+        computeMeanLuminanceDeltaInBox(anticrepuscularOnHdr, anticrepuscularOffHdr, 80U, 20U, 480U, 150U);
+    anticrepuscularOk &= anticrepuscularTelemetry.epipolarGodRaysActive && anticrepuscularOnHdr.notANumberCount == 0U &&
+                         anticrepuscularOnHdr.infinityCount == 0U && anticrepuscularSkyDelta > 0.0005 &&
+                         anticrepuscularTelemetry.epipolarRaymarchedSampleFraction > 0.05 &&
+                         anticrepuscularTelemetry.epipolarRaymarchedSampleFraction < 0.35;
+
     // 4. Total solar eclipse dimming (Moon aligned along observer->Sun ray so parallax places observer in full umbra).
     const glm::dvec3 observerWorldCenterMeters{0.0, epipolarTestPlanetRadiusMeters + 335.0, 0.0};
     const glm::dvec3 sunCenterWorldMeters = observerWorldCenterMeters + lowSunDirectionUnit * 1.496e11;
@@ -593,18 +626,20 @@ bool verifyEpipolarGodRaysGpu(render::device::GraphicsDevice& graphicsDevice) {
     const bool timingOk = gpuMilliseconds < performanceBudgetMilliseconds;
 
     std::printf("[epipolar-god-rays] offScreen=%d (delta=%.4f sparse=%.1f%%) behindSkip=%d (maxDiff=%.6f) "
-                "eclipse=%d (delta=%.5f) vacuum=%d clay=%d drsZeroRealloc=%d (allocs=%u) "
-                "gpu1280x720=%.3fms (budget<%.2fms=%d validation=%d)\n",
+                "anticrepuscular=%d (delta=%.4f sparse=%.1f%%) eclipse=%d (delta=%.5f) vacuum=%d clay=%d "
+                "drsZeroRealloc=%d (allocs=%u) gpu1280x720=%.3fms (budget<%.2fms=%d validation=%d)\n",
                 offScreenOk ? 1 : 0, offScreenDelta, offScreenTelemetry.epipolarRaymarchedSampleFraction * 100.0,
-                behindCameraOk ? 1 : 0, behindCameraMaximumDelta, totalEclipseOk ? 1 : 0, eclipseShaftDelta,
-                vacuumOk ? 1 : 0, clayOk ? 1 : 0, dynamicScaleZeroReallocationPassed ? 1 : 0,
+                behindCameraOk ? 1 : 0, behindCameraMaximumDelta, anticrepuscularOk ? 1 : 0, anticrepuscularSkyDelta,
+                anticrepuscularTelemetry.epipolarRaymarchedSampleFraction * 100.0, totalEclipseOk ? 1 : 0,
+                eclipseShaftDelta, vacuumOk ? 1 : 0, clayOk ? 1 : 0, dynamicScaleZeroReallocationPassed ? 1 : 0,
                 renderer.epipolarGodRaysRenderer().textureAllocationCount(), gpuMilliseconds,
                 performanceBudgetMilliseconds, timingOk ? 1 : 0, metalValidationActive ? 1 : 0);
 
     renderer.release();
     skyTextures.release();
     return zeroNanInfOnScreen && sparseFractionOk && shaftContrastOk && zeroSilhouetteBleedOk && offScreenOk &&
-           behindCameraOk && totalEclipseOk && vacuumOk && clayOk && dynamicScaleZeroReallocationPassed && timingOk;
+           behindCameraOk && anticrepuscularOk && totalEclipseOk && vacuumOk && clayOk &&
+           dynamicScaleZeroReallocationPassed && timingOk;
 }
 
 } // namespace derivean::application::test

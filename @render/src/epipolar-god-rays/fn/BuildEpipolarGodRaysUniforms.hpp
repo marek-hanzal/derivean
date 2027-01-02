@@ -24,8 +24,10 @@ namespace derivean::render::epipolarGodRays {
 }
 
 // Evaluates physical atmospheric eligibility and exact projective on-screen / off-screen epipolar slice geometry.
-// Returns false when light shafts are physically inactive (clay mode, airless/vacuum world, below-horizon sun,
-// behind-camera cutoff dot(sunDir, forward) <= -0.25, or degenerate camera/sun frame).
+// Supports both forward crepuscular shafts (converging toward the Sun) and twilight anticrepuscular shafts (Issue #738,
+// converging toward the antisolar vanishing point -sunDirectionUnit across solar elevations [-3.15, +8.05] deg with
+// zero-pop C0 continuity at dot(sunDirectionUnit, viewLookUnit) == -0.25). Returns false when light shafts are
+// physically inactive (clay mode, airless/vacuum world, deep night, daytime behind-camera view, or degenerate frame).
 [[nodiscard]] inline bool tryBuildEpipolarGodRaysUniforms(const EpipolarGodRaysPassInputs& inputs,
                                                           EpipolarGodRaysUniforms& uniformsOut) noexcept {
     uniformsOut = {};
@@ -66,7 +68,9 @@ namespace derivean::render::epipolarGodRays {
     const glm::vec3 observerRadialUpUnit =
         observerRadiusMeters > 1.0f ? (observerPosition / observerRadiusMeters) : glm::vec3{0.0f, 1.0f, 0.0f};
     const float sunElevationSine = glm::dot(observerRadialUpUnit, sunDirectionUnit);
-    if (sunElevationSine <= epipolarSunHorizonFadeStartSine) {
+    const float minimumActiveSunElevationSine =
+        std::min(epipolarSunHorizonFadeStartSine, epipolarAntisolarMinimumSunElevationSine);
+    if (sunElevationSine <= minimumActiveSunElevationSine) {
         return false;
     }
 
@@ -88,22 +92,32 @@ namespace derivean::render::epipolarGodRays {
     const glm::vec3 viewLookUnit = rawViewLookUnit / viewLookLength;
 
     const float sunForwardCosine = glm::dot(sunDirectionUnit, viewLookUnit);
-    if (sunForwardCosine <= epipolarBehindCameraCosineCutoff) {
+    const bool isAntisolarMode = (sunForwardCosine <= epipolarBehindCameraCosineCutoff);
+    if (isAntisolarMode) {
+        if (sunElevationSine <= epipolarAntisolarMinimumSunElevationSine ||
+            sunElevationSine >= epipolarAntisolarMaximumSunElevationSine) {
+            return false;
+        }
+    } else if (sunElevationSine <= epipolarSunHorizonFadeStartSine) {
         return false;
     }
 
+    // Forward crepuscular rays converge toward +sunDirectionUnit; twilight anticrepuscular rays converge in perspective
+    // toward the antisolar vanishing point -sunDirectionUnit lying in front of the observer (Lynch & Livingston 2001).
+    const glm::vec3 poleDirectionUnit = isAntisolarMode ? -sunDirectionUnit : sunDirectionUnit;
+    const float poleForwardCosine = isAntisolarMode ? -sunForwardCosine : sunForwardCosine;
     const float jitterNormalizedX = -glm::dot(jitteredViewLook, viewRightUnit) / tangentHalfHorizontal;
     const float jitterNormalizedY = -glm::dot(jitteredViewLook, viewUpUnit) / tangentHalfVertical;
-    const float sunHorizontalScale =
-        glm::dot(sunDirectionUnit, viewRightUnit) / tangentHalfHorizontal + sunForwardCosine * jitterNormalizedX;
-    const float sunVerticalScale =
-        glm::dot(sunDirectionUnit, viewUpUnit) / tangentHalfVertical + sunForwardCosine * jitterNormalizedY;
+    const float poleHorizontalScale =
+        glm::dot(poleDirectionUnit, viewRightUnit) / tangentHalfHorizontal + poleForwardCosine * jitterNormalizedX;
+    const float poleVerticalScale =
+        glm::dot(poleDirectionUnit, viewUpUnit) / tangentHalfVertical + poleForwardCosine * jitterNormalizedY;
 
     const std::array<bool, 4U> edgeIsExit{{
-        (sunForwardCosine - sunVerticalScale) > 1.0e-5f,
-        (sunForwardCosine - sunHorizontalScale) > 1.0e-5f,
-        (sunForwardCosine + sunVerticalScale) > 1.0e-5f,
-        (sunForwardCosine + sunHorizontalScale) > 1.0e-5f,
+        (poleForwardCosine - poleVerticalScale) > 1.0e-5f,
+        (poleForwardCosine - poleHorizontalScale) > 1.0e-5f,
+        (poleForwardCosine + poleVerticalScale) > 1.0e-5f,
+        (poleForwardCosine + poleHorizontalScale) > 1.0e-5f,
     }};
 
     std::uint32_t activeExitEdgeCount = 0U;
@@ -144,11 +158,23 @@ namespace derivean::render::epipolarGodRays {
         runningSliceOffset += sliceCount;
     }
 
-    const float sunHorizonWeight =
-        evaluateSmoothStepRange(epipolarSunHorizonFadeStartSine, epipolarSunHorizonFadeEndSine, sunElevationSine);
-    const float behindCameraWeight =
-        evaluateSmoothStepRange(epipolarBehindCameraCosineCutoff, epipolarBehindCameraFadeEndCosine, sunForwardCosine);
-    const float compositeIntensityWeight = sunHorizonWeight * behindCameraWeight;
+    float compositeIntensityWeight = 0.0f;
+    if (isAntisolarMode) {
+        const float lowerElevationWeight = evaluateSmoothStepRange(epipolarAntisolarMinimumSunElevationSine,
+                                                                   epipolarAntisolarLowerFadeEndSine, sunElevationSine);
+        const float upperElevationWeight =
+            1.0f - evaluateSmoothStepRange(epipolarAntisolarUpperFadeStartSine,
+                                           epipolarAntisolarMaximumSunElevationSine, sunElevationSine);
+        const float antisolarFacingWeight = evaluateSmoothStepRange(
+            -epipolarBehindCameraCosineCutoff, -epipolarAntisolarBehindCameraFadeEndCosine, -sunForwardCosine);
+        compositeIntensityWeight = lowerElevationWeight * upperElevationWeight * antisolarFacingWeight;
+    } else {
+        const float sunHorizonWeight =
+            evaluateSmoothStepRange(epipolarSunHorizonFadeStartSine, epipolarSunHorizonFadeEndSine, sunElevationSine);
+        const float behindCameraWeight = evaluateSmoothStepRange(epipolarBehindCameraCosineCutoff,
+                                                                 epipolarBehindCameraFadeEndCosine, sunForwardCosine);
+        compositeIntensityWeight = sunHorizonWeight * behindCameraWeight;
+    }
     if (!(compositeIntensityWeight > 1.0e-5f)) {
         return false;
     }
@@ -164,8 +190,8 @@ namespace derivean::render::epipolarGodRays {
     if (inputs.atmosphereTransmittanceLookupActive && inputs.atmosphereDirectTransmittanceTexture != nullptr) {
         featureFlags |= epipolarFlagTransmittanceLookupActive;
     }
-    const bool sunOnScreen = (activeExitEdgeCount == 4U) && (sunForwardCosine > 1.0e-4f);
-    if (sunOnScreen) {
+    const bool poleOnScreen = (activeExitEdgeCount == 4U) && (poleForwardCosine > 1.0e-4f);
+    if (poleOnScreen) {
         featureFlags |= epipolarFlagWrapSlices;
     }
     if (surface.atmosphericOptics.cloudDeckAltitudeCoverageAndExtinction.z > 1.0e-4f) {
@@ -174,18 +200,26 @@ namespace derivean::render::epipolarGodRays {
     if (surface.regionalGeometry.y != 0U) {
         featureFlags |= epipolarFlagSolarEclipseActive;
     }
+    if (isAntisolarMode) {
+        featureFlags |= epipolarFlagAntisolarMode;
+    }
 
-    const glm::vec2 onScreenSunNormalizedDevice =
-        sunOnScreen ? glm::vec2{std::clamp(sunHorizontalScale / sunForwardCosine, -1.0f, 1.0f),
-                                std::clamp(sunVerticalScale / sunForwardCosine, -1.0f, 1.0f)}
-                    : glm::vec2{0.0f, 0.0f};
-    const float maximumMarchDistanceMeters = std::min(std::max(cameraFrame.viewRightScaledAndFarPlaneMeters.w, 200.0f),
-                                                      epipolarDefaultMaximumMarchDistanceMeters);
+    const glm::vec2 onScreenPoleNormalizedDevice =
+        poleOnScreen ? glm::vec2{std::clamp(poleHorizontalScale / poleForwardCosine, -1.0f, 1.0f),
+                                 std::clamp(poleVerticalScale / poleForwardCosine, -1.0f, 1.0f)}
+                     : glm::vec2{0.0f, 0.0f};
+    const float modeMaximumMarchDistanceMeters =
+        isAntisolarMode ? epipolarAntisolarMaximumMarchDistanceMeters : epipolarDefaultMaximumMarchDistanceMeters;
+    const float maximumMarchDistanceMeters =
+        std::min(std::max(cameraFrame.viewRightScaledAndFarPlaneMeters.w, 200.0f), modeMaximumMarchDistanceMeters);
+    const float shaftScatteringGain =
+        isAntisolarMode ? epipolarAntisolarShaftScatteringGain : epipolarDefaultShaftScatteringGain;
 
     uniformsOut = EpipolarGodRaysUniforms{
-        .sunHomogeneousAndWeight = {sunHorizontalScale, sunVerticalScale, sunForwardCosine, compositeIntensityWeight},
-        .sunScreenNormalizedAndParameters = {onScreenSunNormalizedDevice.x, onScreenSunNormalizedDevice.y,
-                                             maximumMarchDistanceMeters, epipolarDefaultShaftScatteringGain},
+        .sunHomogeneousAndWeight = {poleHorizontalScale, poleVerticalScale, poleForwardCosine,
+                                    compositeIntensityWeight},
+        .sunScreenNormalizedAndParameters = {onScreenPoleNormalizedDevice.x, onScreenPoleNormalizedDevice.y,
+                                             maximumMarchDistanceMeters, shaftScatteringGain},
         .exitEdgeSliceOffsets = {exitEdgeOffsets[0U], exitEdgeOffsets[1U], exitEdgeOffsets[2U], exitEdgeOffsets[3U]},
         .exitEdgeSliceCounts = {exitEdgeCounts[0U], exitEdgeCounts[1U], exitEdgeCounts[2U], exitEdgeCounts[3U]},
         .featureFlagsAndReserved = {featureFlags, activeExitEdgeMask, epipolarMaximumRaymarchSteps, 0U},
