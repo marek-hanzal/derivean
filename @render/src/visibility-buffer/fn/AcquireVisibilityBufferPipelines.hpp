@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer pipeline acquisition helper (355 lines): builds visibility raster, Hi-Z, analytical
+// Cohesive Visibility Buffer pipeline acquisition helper (357 lines): builds visibility raster, Hi-Z, analytical
 // resolve, 32x32 SIMD tile classifier, full-resolution deferred shading, half-resolution 2x2 coarse VRS shading,
 // and full-resolution coarse VRS depth+color composite pipelines with shared cache identifiers.
 #pragma once
@@ -216,10 +216,12 @@ struct VisibilityBufferPipelineSet {
 
     pipelines.syncVisibilityDepthPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/visibility-buffer/SyncVisibilityDepth.comp",
+        .readOnlyStorageBufferCount = 2U,
         .readWriteStorageBufferCount = 1U,
+        .readWriteStorageTextureCount = 1U,
         .uniformBufferCount = 1U,
-        .threadCountX = visibilityComputeThreadGroupSize,
-        .threadCountY = visibilityComputeThreadGroupSize,
+        .threadCountX = 32U,
+        .threadCountY = 2U,
         .threadCountZ = 1U,
         .samplerCount = 1U,
     });

@@ -19,6 +19,7 @@ struct PlanetSurfaceRenderGraphTopologyInputs {
     bool useLinearHdrPipeline = false;
     bool useTemporalSuperResolution = false;
     bool hdrSceneSupportsComputeStorageWrite = false;
+    bool hasResolvedSurfaceBuffer = false;
     bool enableAliasing = true;
 };
 
@@ -42,7 +43,7 @@ struct PlanetSurfaceRenderGraphTopologyInputs {
 
 [[nodiscard]] bool preparePlanetSurfaceTransientPoolHandles(
     renderGraph::TransientGpuResourcePool& transientPool, const PlanetSurfaceRenderGraphTopologyInputs& topologyInputs,
-    SDL_GPUTexture* mainSceneDepthTarget, SDL_GPUTexture* filmicHdrSceneTarget,
+    SDL_GPUTexture* mainSceneDepthTarget, SDL_GPUTexture* filmicHdrSceneTarget, SDL_GPUBuffer* resolvedSurfaceBuffer,
     PlanetSurfaceTransientHandles& handlesOut) noexcept;
 
 } // namespace derivean::render::world

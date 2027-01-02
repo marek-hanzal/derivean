@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (716 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (730 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
 // contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
 // composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve + RCAS
@@ -257,6 +257,18 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             ? resolveSkyAtmosphereLayerDimensions(skyViewportWidthPixels, skyViewportHeightPixels)
             : std::pair<std::uint32_t, std::uint32_t>{0U, 0U};
 
+    // Ensure persistent full-resolution visibility core buffers exist before compiling the RenderGraph so the
+    // transient SoftwareVisibilityBuffer (passes 4..6, 8 B/px) aliases onto ResolvedSurfaceBuffer (passes 8..20,
+    // 32 B/px) on frame 0 with 0.00 MiB extra VRAM and strictly 1 allocation event across DRS scale changes.
+    SDL_GPUBuffer* importedResolvedSurfaceBuffer = nullptr;
+    if (hasResolvedDepthExtent && inputs.visibilityBufferRenderer != nullptr) {
+        if (!inputs.visibilityBufferRenderer->ensurePersistentCoreBuffers(resolvedDepthWidthPixels,
+                                                                          resolvedDepthHeightPixels)) {
+            return false;
+        }
+        importedResolvedSurfaceBuffer = inputs.visibilityBufferRenderer->resources().resolvedSurfaceBuffer;
+    }
+
     // Compile and resolve the DRS-invariant Frostbite FrameGraph transient resource pool once per backing topology
     // (strictly 0 per-frame allocations at steady state and across DRS scale changes).
     PlanetSurfaceTransientHandles transientHandles{};
@@ -271,10 +283,12 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .useTemporalSuperResolution = useTemporalSuperResolution,
             .hdrSceneSupportsComputeStorageWrite =
                 inputs.filmicPostProcess != nullptr && inputs.filmicPostProcess->hdrSceneSupportsComputeStorageWrite(),
+            .hasResolvedSurfaceBuffer = importedResolvedSurfaceBuffer != nullptr,
             .enableAliasing = options.enableRenderGraphTransientAliasing,
         };
         if (!preparePlanetSurfaceTransientPoolHandles(*inputs.transientResourcePool, topologyInputs, inputs.depthTarget,
-                                                      hdrSceneTarget, transientHandles)) {
+                                                      hdrSceneTarget, importedResolvedSurfaceBuffer,
+                                                      transientHandles)) {
             return false;
         }
     }

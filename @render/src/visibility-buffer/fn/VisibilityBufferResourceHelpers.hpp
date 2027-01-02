@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (435 lines): owns fallback textures/buffers and
+// Cohesive Visibility Buffer GPU resource & fallback allocator (493 lines): owns fallback textures/buffers and
 // resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, surfel, and
 // 32x32 TBDR SIMD tile-classification indirect draw buffers.
 #pragma once
@@ -29,6 +29,7 @@ struct VisibilityFallbackTextures {
     SDL_GPUBuffer* fallbackVirtualShadowPageTableBuffer = nullptr;
     SDL_GPUBuffer* fallbackVirtualTerrainStateBuffer = nullptr;
     SDL_GPUBuffer* fallbackVirtualTerrainPageTableBuffer = nullptr;
+    SDL_GPUBuffer* fallbackSoftwareVisibilityBuffer = nullptr;
     SDL_GPUTransferBuffer* fallbackUploadTransferBuffer = nullptr;
     bool initialized = false;
     bool pendingInitialization = false;
@@ -76,11 +77,17 @@ struct VisibilityFallbackTextures {
             .size = static_cast<std::uint32_t>(sizeof(std::uint32_t)),
             .props = 0U,
         };
+        const SDL_GPUBufferCreateInfo softwareFallbackDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+            .size = 80U,
+            .props = 0U,
+        };
         fallbackVirtualTerrainStateBuffer = SDL_CreateGPUBuffer(device, &terrainStateDescription);
         fallbackVirtualTerrainPageTableBuffer = SDL_CreateGPUBuffer(device, &terrainPageTableDescription);
-        const std::uint32_t fallbackUploadSize =
-            static_cast<std::uint32_t>(std::max(sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
-                                                sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms)));
+        fallbackSoftwareVisibilityBuffer = SDL_CreateGPUBuffer(device, &softwareFallbackDescription);
+        const std::uint32_t fallbackUploadSize = static_cast<std::uint32_t>(
+            std::max({sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
+                      sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms), std::size_t{80U}}));
         const SDL_GPUTransferBufferCreateInfo uploadTransferDescription{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
             .size = fallbackUploadSize,
@@ -91,7 +98,8 @@ struct VisibilityFallbackTextures {
         return fallbackColorTexture2d != nullptr && fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr &&
                fallbackShadowDepthTexture2d != nullptr && fallbackSparseSdfGridStateBuffer != nullptr &&
                fallbackVirtualShadowPageTableBuffer != nullptr && fallbackVirtualTerrainStateBuffer != nullptr &&
-               fallbackVirtualTerrainPageTableBuffer != nullptr && fallbackUploadTransferBuffer != nullptr;
+               fallbackVirtualTerrainPageTableBuffer != nullptr && fallbackSoftwareVisibilityBuffer != nullptr &&
+               fallbackUploadTransferBuffer != nullptr;
     }
 
     [[nodiscard]] bool initializeOnce(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer) noexcept {
@@ -117,8 +125,8 @@ struct VisibilityFallbackTextures {
         }
         if (void* mapped = SDL_MapGPUTransferBuffer(device, fallbackUploadTransferBuffer, true); mapped != nullptr) {
             const std::size_t uploadByteCount =
-                std::max(sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
-                         sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms));
+                std::max({sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
+                          sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms), std::size_t{80U}});
             std::memset(mapped, 0, uploadByteCount);
             SDL_UnmapGPUTransferBuffer(device, fallbackUploadTransferBuffer);
             if (SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(commandBuffer); copyPass != nullptr) {
@@ -137,6 +145,8 @@ struct VisibilityFallbackTextures {
                 const SDL_GPUBufferRegion terrainPageTableRegion{fallbackVirtualTerrainPageTableBuffer, 0U,
                                                                  static_cast<std::uint32_t>(sizeof(std::uint32_t))};
                 SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &terrainPageTableRegion, false);
+                const SDL_GPUBufferRegion softwareFallbackRegion{fallbackSoftwareVisibilityBuffer, 0U, 80U};
+                SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &softwareFallbackRegion, false);
                 SDL_EndGPUCopyPass(copyPass);
             } else {
                 return false;
@@ -166,6 +176,9 @@ struct VisibilityFallbackTextures {
             if (fallbackVirtualTerrainPageTableBuffer != nullptr) {
                 SDL_ReleaseGPUBuffer(device, fallbackVirtualTerrainPageTableBuffer);
             }
+            if (fallbackSoftwareVisibilityBuffer != nullptr) {
+                SDL_ReleaseGPUBuffer(device, fallbackSoftwareVisibilityBuffer);
+            }
             if (fallbackUploadTransferBuffer != nullptr) {
                 SDL_ReleaseGPUTransferBuffer(device, fallbackUploadTransferBuffer);
             }
@@ -174,6 +187,7 @@ struct VisibilityFallbackTextures {
         fallbackVirtualShadowPageTableBuffer = nullptr;
         fallbackVirtualTerrainStateBuffer = nullptr;
         fallbackVirtualTerrainPageTableBuffer = nullptr;
+        fallbackSoftwareVisibilityBuffer = nullptr;
         fallbackUploadTransferBuffer = nullptr;
         initialized = pendingInitialization = false;
     }
@@ -195,6 +209,9 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         }
         if (resources.resolvedSurfaceBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.resolvedSurfaceBuffer);
+        }
+        if (resources.ownsSoftwareVisibilityBuffer && resources.softwareVisibilityBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.softwareVisibilityBuffer);
         }
         if (resources.visibilitySurfelWinnerBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.visibilitySurfelWinnerBuffer);
@@ -222,6 +239,80 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
     resources = {};
 }
 
+[[nodiscard]] inline bool ensureVisibilityPersistentCoreBuffersAllocated(
+    SDL_GPUDevice* device, std::uint32_t widthPixels, std::uint32_t heightPixels,
+    VisibilityBufferResources& resources) noexcept {
+    if (device == nullptr || widthPixels == 0U || heightPixels == 0U) {
+        return false;
+    }
+    const bool coreBuffersMatch =
+        resources.visibilityPayloadTexture != nullptr && resources.visibilityDepthBuffer != nullptr &&
+        resources.resolvedSurfaceBuffer != nullptr && resources.vrsTelemetrySnapshotBuffer != nullptr &&
+        resources.widthPixels == widthPixels && resources.heightPixels == heightPixels;
+    if (coreBuffersMatch) {
+        return true;
+    }
+
+    releaseVisibilityBufferResources(device, resources);
+
+    const SDL_GPUTextureCreateInfo payloadTextureDescription{
+        .type = SDL_GPU_TEXTURETYPE_2D,
+        .format = visibilityPayloadTextureFormat,
+        .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                 SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
+        .width = widthPixels,
+        .height = heightPixels,
+        .layer_count_or_depth = 1U,
+        .num_levels = 1U,
+        .sample_count = SDL_GPU_SAMPLECOUNT_1,
+        .props = 0U,
+    };
+    const std::uint32_t pixelCount = widthPixels * heightPixels;
+    const SDL_GPUBufferCreateInfo depthBufferDescription{
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                 SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+        .size = pixelCount * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
+        .props = 0U,
+    };
+    const SDL_GPUBufferCreateInfo resolvedSurfaceBufferDescription{
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
+                 SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+        .size = pixelCount * resolvedSurfaceSampleByteSize,
+        .props = 0U,
+    };
+    constexpr std::uint32_t telemetrySnapshotByteSize = deferredTileBinCount * deferredIndirectDrawCommandByteSize;
+    const SDL_GPUBufferCreateInfo telemetrySnapshotDescription{
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+        .size = telemetrySnapshotByteSize,
+        .props = 0U,
+    };
+    const SDL_GPUTransferBufferCreateInfo telemetryDownloadDescription{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+        .size = telemetrySnapshotByteSize,
+        .props = 0U,
+    };
+    resources.visibilityPayloadTexture = SDL_CreateGPUTexture(device, &payloadTextureDescription);
+    resources.visibilityDepthBuffer = SDL_CreateGPUBuffer(device, &depthBufferDescription);
+    resources.resolvedSurfaceBuffer = SDL_CreateGPUBuffer(device, &resolvedSurfaceBufferDescription);
+    resources.vrsTelemetrySnapshotBuffer = SDL_CreateGPUBuffer(device, &telemetrySnapshotDescription);
+    bool telemetrySlotsCreated = true;
+    for (VariableRateShadingTelemetryReadbackSlot& slot : resources.vrsTelemetryRingSlots) {
+        slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &telemetryDownloadDescription);
+        slot.pendingFence = nullptr;
+        slot.inFlight = false;
+        telemetrySlotsCreated &= (slot.downloadTransferBuffer != nullptr);
+    }
+    if (resources.visibilityPayloadTexture == nullptr || resources.visibilityDepthBuffer == nullptr ||
+        resources.resolvedSurfaceBuffer == nullptr || resources.vrsTelemetrySnapshotBuffer == nullptr ||
+        !telemetrySlotsCreated) {
+        releaseVisibilityBufferResources(device, resources);
+        return false;
+    }
+    resources.widthPixels = widthPixels;
+    resources.heightPixels = heightPixels;
+    return true;
+}
+
 [[nodiscard]] inline bool ensureVisibilityBufferResourcesAllocated(
     SDL_GPUDevice* device, std::uint32_t widthPixels, std::uint32_t heightPixels, VisibilityBufferResources& resources,
     const VisibilityBufferTransientOverrides& overrides = {}) noexcept {
@@ -240,70 +331,18 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
     const std::uint32_t halfWidthPixels = std::max(1U, (widthPixels + 1U) / 2U);
     const std::uint32_t halfHeightPixels = std::max(1U, (heightPixels + 1U) / 2U);
 
-    // Fast path when core persistent/full-resolution buffers already match the requested backing extent and only
-    // transient override bindings changed (for example switching aliasing modes or external depth targets).
-    const bool coreBuffersMatch =
-        resources.visibilityPayloadTexture != nullptr && resources.visibilityDepthBuffer != nullptr &&
-        resources.resolvedSurfaceBuffer != nullptr && resources.vrsTelemetrySnapshotBuffer != nullptr &&
-        resources.widthPixels == widthPixels && resources.heightPixels == heightPixels;
-    if (!coreBuffersMatch) {
-        releaseVisibilityBufferResources(device, resources);
+    if (!ensureVisibilityPersistentCoreBuffersAllocated(device, widthPixels, heightPixels, resources)) {
+        return false;
+    }
 
-        const SDL_GPUTextureCreateInfo payloadTextureDescription{
-            .type = SDL_GPU_TEXTURETYPE_2D,
-            .format = visibilityPayloadTextureFormat,
-            .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER |
-                     SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
-            .width = widthPixels,
-            .height = heightPixels,
-            .layer_count_or_depth = 1U,
-            .num_levels = 1U,
-            .sample_count = SDL_GPU_SAMPLECOUNT_1,
-            .props = 0U,
-        };
-        const std::uint32_t pixelCount = widthPixels * heightPixels;
-        const SDL_GPUBufferCreateInfo depthBufferDescription{
-            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-            .size = pixelCount * static_cast<std::uint32_t>(sizeof(std::uint32_t)),
-            .props = 0U,
-        };
-        const SDL_GPUBufferCreateInfo resolvedSurfaceBufferDescription{
-            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
-                     SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
-            .size = pixelCount * resolvedSurfaceSampleByteSize,
-            .props = 0U,
-        };
-        constexpr std::uint32_t telemetrySnapshotByteSize = deferredTileBinCount * deferredIndirectDrawCommandByteSize;
-        const SDL_GPUBufferCreateInfo telemetrySnapshotDescription{
-            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
-            .size = telemetrySnapshotByteSize,
-            .props = 0U,
-        };
-        const SDL_GPUTransferBufferCreateInfo telemetryDownloadDescription{
-            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-            .size = telemetrySnapshotByteSize,
-            .props = 0U,
-        };
-        resources.visibilityPayloadTexture = SDL_CreateGPUTexture(device, &payloadTextureDescription);
-        resources.visibilityDepthBuffer = SDL_CreateGPUBuffer(device, &depthBufferDescription);
-        resources.resolvedSurfaceBuffer = SDL_CreateGPUBuffer(device, &resolvedSurfaceBufferDescription);
-        resources.vrsTelemetrySnapshotBuffer = SDL_CreateGPUBuffer(device, &telemetrySnapshotDescription);
-        bool telemetrySlotsCreated = true;
-        for (VariableRateShadingTelemetryReadbackSlot& slot : resources.vrsTelemetryRingSlots) {
-            slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &telemetryDownloadDescription);
-            slot.pendingFence = nullptr;
-            slot.inFlight = false;
-            telemetrySlotsCreated &= (slot.downloadTransferBuffer != nullptr);
+    if (overrides.softwareVisibilityBuffer != nullptr) {
+        if (resources.ownsSoftwareVisibilityBuffer && resources.softwareVisibilityBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.softwareVisibilityBuffer);
         }
-        if (resources.visibilityPayloadTexture == nullptr || resources.visibilityDepthBuffer == nullptr ||
-            resources.resolvedSurfaceBuffer == nullptr || resources.vrsTelemetrySnapshotBuffer == nullptr ||
-            !telemetrySlotsCreated) {
-            releaseVisibilityBufferResources(device, resources);
-            return false;
-        }
-        resources.widthPixels = widthPixels;
-        resources.heightPixels = heightPixels;
+        resources.softwareVisibilityBuffer = overrides.softwareVisibilityBuffer;
+        resources.ownsSoftwareVisibilityBuffer = false;
+    } else if (!resources.ownsSoftwareVisibilityBuffer) {
+        resources.softwareVisibilityBuffer = nullptr;
     }
 
     if (overrides.visibilityHardwareDepthTexture != nullptr) {
@@ -401,6 +440,25 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
     }
     resources.deferredTileCapacityPerBin = tileCapacityPerBin;
     return true;
+}
+
+[[nodiscard]] inline bool ensureVisibilitySoftwareVisibilityBufferAllocated(
+    SDL_GPUDevice* device, VisibilityBufferResources& resources) noexcept {
+    if (device == nullptr || resources.widthPixels == 0U || resources.heightPixels == 0U) {
+        return false;
+    }
+    if (resources.softwareVisibilityBuffer != nullptr) {
+        return true;
+    }
+    const std::uint32_t pixelCount = resources.widthPixels * resources.heightPixels;
+    const SDL_GPUBufferCreateInfo softwareBufferDescription{
+        .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE,
+        .size = pixelCount * static_cast<std::uint32_t>(sizeof(std::uint64_t)),
+        .props = 0U,
+    };
+    resources.softwareVisibilityBuffer = SDL_CreateGPUBuffer(device, &softwareBufferDescription);
+    resources.ownsSoftwareVisibilityBuffer = resources.softwareVisibilityBuffer != nullptr;
+    return resources.softwareVisibilityBuffer != nullptr;
 }
 
 [[nodiscard]] inline bool ensureVisibilitySurfelWinnerBufferAllocated(SDL_GPUDevice* device,

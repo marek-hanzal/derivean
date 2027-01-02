@@ -1,7 +1,10 @@
+// Cohesive RAII GPU meshlet synthesis, two-pass Hi-Z occlusion culling, two-queue HW/SW software rasterization, and
+// Visibility Buffer indirect draw coordinator for the 14-ring Band B/C GPU terrain meshlet renderer (262 lines).
 #include "gpu-meshlets/service/GpuTerrainMeshletRenderer.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
 #include "gpu-meshlets/fn/PlanGpuTerrainMeshletRings.hpp"
+#include "gpu-meshlets/fn/RecordGpuMeshletSoftwareRasterPasses.hpp"
 #include "gpu-meshlets/fn/RecordGpuTerrainMeshletPasses.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 
@@ -116,7 +119,8 @@ bool GpuTerrainMeshletRenderer::cullCameraPassOne(
     const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters,
     bool usePreviousFrameHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels,
     std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
-    const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport) noexcept {
+    const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport,
+    float softwareRasterMaximumTriangleSpanPixels, float softwareRasterMaximumMeshletExtentPixels) noexcept {
     usedTwoPassHiZThisFrame_ = false;
     if (!readyForCurrentFrame_ || commandBuffer == nullptr) {
         return true;
@@ -124,7 +128,7 @@ bool GpuTerrainMeshletRenderer::cullCameraPassOne(
     const auto started = std::chrono::steady_clock::now();
     if (!recordGpuIndirectCommandsResetPass(commandBuffer, pipelines_.resetIndirectPipeline,
                                             resources_.indirectCommandsBuffer, resources_.cullCountersBuffer,
-                                            gpuTerrainIndirectSlotCount)) {
+                                            gpuTerrainIndirectSlotCount, true)) {
         return false;
     }
     const bool enableHiZ = usePreviousFrameHiZ && hiZPyramidTexture != nullptr && hiZWidthPixels > 0U &&
@@ -132,7 +136,8 @@ bool GpuTerrainMeshletRenderer::cullCameraPassOne(
     if (!recordGpuTerrainMeshletPassOneCull(
             commandBuffer, pipelines_, resources_, nearestClampSampler_, surfaceUniforms, observerChartMeters,
             bandACutoutRadiusMeters, nearPlaneMeters, farPlaneMeters, enableHiZ, hiZPyramidTexture, hiZWidthPixels,
-            hiZHeightPixels, hiZMipCount, previousHiZViewProjection, previousHiZEyeProjectedMeters, viewport)) {
+            hiZHeightPixels, hiZMipCount, previousHiZViewProjection, previousHiZEyeProjectedMeters, viewport,
+            softwareRasterMaximumTriangleSpanPixels, softwareRasterMaximumMeshletExtentPixels)) {
         return false;
     }
 
@@ -146,22 +151,50 @@ bool GpuTerrainMeshletRenderer::cullCameraPassTwoDisoccluded(
     SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
     const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters,
     SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
-    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept {
+    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport, float softwareRasterMaximumTriangleSpanPixels,
+    float softwareRasterMaximumMeshletExtentPixels) noexcept {
     if (!readyForCurrentFrame_ || !usedTwoPassHiZThisFrame_ || commandBuffer == nullptr ||
         currentHiZPyramidTexture == nullptr) {
         return true;
     }
     const auto started = std::chrono::steady_clock::now();
-    if (!recordGpuTerrainMeshletPassTwoDisocclusionCull(commandBuffer, pipelines_, resources_, nearestClampSampler_,
-                                                        surfaceUniforms, observerChartMeters, bandACutoutRadiusMeters,
-                                                        nearPlaneMeters, farPlaneMeters, currentHiZPyramidTexture,
-                                                        hiZWidthPixels, hiZHeightPixels, hiZMipCount, viewport)) {
+    if (!recordGpuTerrainMeshletPassTwoDisocclusionCull(
+            commandBuffer, pipelines_, resources_, nearestClampSampler_, surfaceUniforms, observerChartMeters,
+            bandACutoutRadiusMeters, nearPlaneMeters, farPlaneMeters, currentHiZPyramidTexture, hiZWidthPixels,
+            hiZHeightPixels, hiZMipCount, viewport, softwareRasterMaximumTriangleSpanPixels,
+            softwareRasterMaximumMeshletExtentPixels)) {
         return false;
     }
 
     lastCullEncodeMilliseconds_ +=
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;
+}
+
+bool GpuTerrainMeshletRenderer::recordSoftwareRasterizePassOne(
+    SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    SDL_GPUBuffer* softwareVisibilityBuffer) const noexcept {
+    if (!readyForCurrentFrame_ || commandBuffer == nullptr || softwareVisibilityBuffer == nullptr) {
+        return true;
+    }
+    return recordGpuMeshletSoftwareRasterPasses(
+        commandBuffer, surfaceUniforms, cameraFrameUniforms,
+        GpuMeshletSoftwareRasterDispatchInputs{
+            .clearSoftwareVisibilityPipeline = pipelines_.clearSoftwareVisibilityPipeline,
+            .softwareRasterizePipeline = pipelines_.softwareRasterizePipeline,
+            .softwareVisibilityBuffer = softwareVisibilityBuffer,
+            .softwareVisibleMeshletIndicesBuffer = resources_.softwareVisibleMeshletIndicesBuffer,
+            .meshletVerticesBuffer = resources_.meshletVerticesBuffer,
+            .meshletQuantizationBoundsBuffer = resources_.meshletQuantizationBoundsBuffer,
+            .indirectDispatchBuffer = resources_.cullCountersBuffer,
+            .softwareListBaseOffset = 0U,
+            .softwareCountWordOffset = gpuTerrainSoftwarePassOneDispatchWordOffset,
+            .softwareDispatchByteOffset = gpuTerrainSoftwarePassOneDispatchByteOffset,
+            .clearDispatchByteOffset = gpuTerrainSoftwareClearDispatchByteOffset,
+            .maximumMeshletCount = gpuTerrainMeshletTotalCount,
+            .recordClearPass = true,
+        });
 }
 
 void GpuTerrainMeshletRenderer::drawVisibilityPassOne(SDL_GPURenderPass* renderPass,

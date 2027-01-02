@@ -1,4 +1,4 @@
-// Cohesive planetary surface render-graph topology declaration and handle binder (439 lines): maps every intra-frame
+// Cohesive planetary surface render-graph topology declaration and handle binder (481 lines): maps every intra-frame
 // transient texture and work buffer across Visibility, Hi-Z, VSM, SVT, Deferred Tile Classification, VBAO, Radiance
 // Cascades, Atmospheric Sky, Translucent Fluid, Epipolar God Rays, TSR, and Filmic Bloom into one declarative
 // Frostbite FrameGraph definition (O'Donnell GDC 2017; docs/credits.md).
@@ -46,6 +46,7 @@ std::uint64_t computePlanetSurfaceRenderGraphTopologyHash(
     mixValue(inputs.useLinearHdrPipeline ? 1ULL : 0ULL);
     mixValue(inputs.useTemporalSuperResolution ? 1ULL : 0ULL);
     mixValue(inputs.hdrSceneSupportsComputeStorageWrite ? 1ULL : 0ULL);
+    mixValue(inputs.hasResolvedSurfaceBuffer ? 1ULL : 0ULL);
     mixValue(inputs.enableAliasing ? 1ULL : 0ULL);
     return hash;
 }
@@ -148,8 +149,13 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
         SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE;
     constexpr SDL_GPUBufferUsageFlags computeAndGraphicsReadBufferUsage =
         computeReadWriteBufferUsage | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    const std::uint32_t backingPixelCount = backingWidthPixels * backingHeightPixels;
+    const std::uint32_t softwareVisibilityBufferBytes =
+        backingPixelCount * static_cast<std::uint32_t>(sizeof(std::uint64_t));
 
     graph.buffers = {
+        {bufferId(PlanetSurfaceTransientBufferIdentifier::SoftwareVisibilityBuffer), "SoftwareVisibilityBuffer",
+         computeReadWriteBufferUsage, softwareVisibilityBufferBytes, false},
         {bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchA), "HierarchicalDepthScratchA",
          computeReadWriteBufferUsage, hierarchicalDepthScratchABytes, false},
         {bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchB), "HierarchicalDepthScratchB",
@@ -184,8 +190,22 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
          computeReadWriteBufferUsage,
          epipolarGodRays::epipolarTotalSampleCount * static_cast<std::uint32_t>(sizeof(std::uint32_t)), false},
     };
+    if (inputs.hasResolvedSurfaceBuffer) {
+        // Expose only the leading 8 B/px aliasable window of the 32 B/px imported ResolvedSurfaceBuffer so
+        // SoftwareVisibilityBuffer (passes 4..6) aliases onto it with 0.00 MiB extra VRAM without inflating logical
+        // transient footprint with the un-aliased 24 B/px persistent tail.
+        graph.buffers.push_back({bufferId(PlanetSurfaceTransientBufferIdentifier::ResolvedSurfaceBuffer),
+                                 "ResolvedSurfaceBuffer", computeAndGraphicsReadBufferUsage,
+                                 softwareVisibilityBufferBytes, true});
+    }
 
     graph.passes = {
+        {4U,
+         "SoftwareRasterizeVisibility",
+         {},
+         {},
+         {},
+         {bufferId(PlanetSurfaceTransientBufferIdentifier::SoftwareVisibilityBuffer)}},
         {5U,
          "VisibilityRaster",
          {},
@@ -196,7 +216,7 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
          "VisibilitySyncDepth",
          {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityHardwareDepth)},
          {},
-         {},
+         {bufferId(PlanetSurfaceTransientBufferIdentifier::SoftwareVisibilityBuffer)},
          {}},
         {7U,
          "BuildHierarchicalDepthPyramid",
@@ -206,6 +226,14 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
           bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchB)},
          {bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchA),
           bufferId(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchB)}},
+        {8U,
+         "ResolveVisibilitySurface",
+         {},
+         {},
+         {},
+         inputs.hasResolvedSurfaceBuffer
+             ? std::vector<std::uint32_t>{bufferId(PlanetSurfaceTransientBufferIdentifier::ResolvedSurfaceBuffer)}
+             : std::vector<std::uint32_t>{}},
         {10U,
          "VirtualShadowMaps",
          {},
@@ -280,6 +308,10 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
         .readBufferIdentifiers = {bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredTileIndirectDraw),
                                   bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredClassifiedTileRecords)},
     };
+    if (inputs.hasResolvedSurfaceBuffer) {
+        deferredCompositePass.readBufferIdentifiers.push_back(
+            bufferId(PlanetSurfaceTransientBufferIdentifier::ResolvedSurfaceBuffer));
+    }
     if (inputs.useLinearHdrPipeline) {
         deferredCompositePass.readTextureIdentifiers.push_back(
             textureId(PlanetSurfaceTransientTextureIdentifier::CoarseVrsRadiance));
@@ -357,6 +389,7 @@ bool preparePlanetSurfaceTransientPoolHandles(renderGraph::TransientGpuResourceP
                                               const PlanetSurfaceRenderGraphTopologyInputs& topologyInputs,
                                               SDL_GPUTexture* mainSceneDepthTarget,
                                               SDL_GPUTexture* filmicHdrSceneTarget,
+                                              SDL_GPUBuffer* resolvedSurfaceBuffer,
                                               PlanetSurfaceTransientHandles& handlesOut) noexcept {
     handlesOut = {};
     if (!transientPool.isInitialized() || topologyInputs.backingWidthPixels == 0U ||
@@ -378,6 +411,13 @@ bool preparePlanetSurfaceTransientPoolHandles(renderGraph::TransientGpuResourceP
                 .resourceIdentifier =
                     toTransientResourceIdentifier(PlanetSurfaceTransientTextureIdentifier::FilmicHdrSceneTarget),
                 .textureHandle = filmicHdrSceneTarget,
+            });
+        }
+        if (topologyInputs.hasResolvedSurfaceBuffer && resolvedSurfaceBuffer != nullptr) {
+            externalBindings.buffers.push_back({
+                .resourceIdentifier =
+                    toTransientResourceIdentifier(PlanetSurfaceTransientBufferIdentifier::ResolvedSurfaceBuffer),
+                .bufferHandle = resolvedSurfaceBuffer,
             });
         }
 
@@ -410,6 +450,8 @@ bool preparePlanetSurfaceTransientPoolHandles(renderGraph::TransientGpuResourceP
                 toTransientResourceIdentifier(PlanetSurfaceTransientTextureIdentifier::FilmicBloomMipZero)),
             .coarseVrsRadianceTexture = transientPool.resolveTexture(
                 toTransientResourceIdentifier(PlanetSurfaceTransientTextureIdentifier::CoarseVrsRadiance)),
+            .softwareVisibilityBuffer = transientPool.resolveBuffer(
+                toTransientResourceIdentifier(PlanetSurfaceTransientBufferIdentifier::SoftwareVisibilityBuffer)),
             .hierarchicalDepthScratchBufferA = transientPool.resolveBuffer(
                 toTransientResourceIdentifier(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchA)),
             .hierarchicalDepthScratchBufferB = transientPool.resolveBuffer(

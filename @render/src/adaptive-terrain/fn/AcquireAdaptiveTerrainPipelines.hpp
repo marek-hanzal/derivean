@@ -2,6 +2,7 @@
 
 #include "adaptive-terrain/schema/AdaptiveTerrainPipelineSet.hpp"
 #include "device/service/GraphicsDevice.hpp"
+#include "gpu-meshlets/fn/AcquireGpuMeshletSoftwareRasterPipelines.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 
@@ -42,11 +43,22 @@ namespace derivean::render::adaptiveTerrain {
         .threadCountZ = 1U,
         .samplerCount = 1U,
     });
+    pipelines.classifyRasterQueuesPipeline = graphicsDevice.acquireCachedComputePipeline({
+        .resourcePath = "shader/adaptive-terrain/ClassifyAdaptiveTerrainRasterQueues.comp",
+        .readOnlyStorageBufferCount = 2U,
+        .readWriteStorageBufferCount = 3U,
+        .uniformBufferCount = 3U,
+        .threadCountX = 64U,
+        .threadCountY = 1U,
+        .threadCountZ = 1U,
+    });
+    gpuMeshlets::acquireGpuMeshletSoftwareRasterPipelines(graphicsDevice, pipelines.clearSoftwareVisibilityPipeline,
+                                                          pipelines.softwareRasterizePipeline);
 
     constexpr device::ShaderLoadSpecification visibilityVertexSpecification{
         .resourcePath = "shader/adaptive-terrain/AdaptiveTerrainVisibility.vert",
         .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-        .storageBufferCount = 2U,
+        .storageBufferCount = 3U,
         .uniformBufferCount = 1U,
     };
     constexpr device::ShaderLoadSpecification visibilityFragmentSpecification{

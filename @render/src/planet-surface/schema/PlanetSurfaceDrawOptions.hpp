@@ -73,6 +73,12 @@ struct PlanetSurfaceDrawOptions {
     // Enables Motion- & Fog-Guided 2x2 Variable Rate Shading (VRS) on peripheral fast-moving and deeply fogged
     // non-silhouette terrain tiles while locking the central 45% fovea and all silhouette/edge tiles at 1x1.
     bool enableVariableRateShading = true;
+    // Enables Nanite-style 64-bit atomicMax compute software rasterization for sub-pixel micro-triangle terrain
+    // meshlets (Karis, Stubbe & Wihlidal, SIGGRAPH 2021; disable for HW-only A/B parity & speedup benchmarks).
+    bool enableSoftwareMeshletRasterizer = true;
+    // Optional threshold overrides [pixels] for software-rasterized micro-triangle classification (<= 0 uses defaults).
+    float softwareMeshletMaximumTriangleSpanPixelsOverride = 0.0f;
+    float softwareMeshletMaximumExtentPixelsOverride = 0.0f;
     // Selects the AgX display look baked into the 32x32x32 filmic lookup texture.
     filmicPostProcess::AgxLookPreset agxLookPreset = filmicPostProcess::AgxLookPreset::Punchy;
     // Optional explicit spatiotemporal blue-noise dither frame index override for deterministic exact-repeat A/B

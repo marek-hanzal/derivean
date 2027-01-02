@@ -1,7 +1,10 @@
 // GPU-Driven Band B/C Meshlet Culling (Frustum + Backface Normal Cone + Band A Inner Cutout + 2-Pass Reversed-Z Hi-Z
-// Occlusion Culling) emitting EXACTLY ONE compacted SDL_GPUIndexedIndirectDrawCommand (draw_count=1, first_instance=0).
-// References: Greene, Kass & Miller (1993); Haar & Aaltonen (2015) (docs/credits.md).
+// Occlusion Culling) with Nanite-style Two-Queue Screen-Space Classification routing non-near-clipped micro-triangle
+// meshlets to the Software Rasterizer compute dispatch queue and large/near-clipped/cutout meshlets to Hardware Raster.
+// References: Greene, Kass & Miller (1993); Haar & Aaltonen (2015); Karis, Stubbe & Wihlidal (2021) (docs/credits.md).
+#include "gpu-meshlets/GpuMeshletSoftwareRasterCommon.slang"
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
+#include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "visibility-buffer/HiZOcclusionCullCommon.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -12,16 +15,18 @@ RWStructuredBuffer<uint> visibleMeshletIndices : register(u0, space1);
 RWStructuredBuffer<uint> occludedCandidateIndices : register(u1, space1);
 RWStructuredBuffer<uint> indirectDrawCommands : register(u2, space1);
 RWStructuredBuffer<uint> cullCounters : register(u3, space1);
+RWStructuredBuffer<uint> softwareVisibleMeshletIndices : register(u4, space1);
 ConstantBuffer<GpuTerrainMeshletCullUniforms> cullUniforms : register(b0, space2);
 #else
-ConstantBuffer<GpuTerrainMeshletCullUniforms> cullUniforms;
-StructuredBuffer<GpuTerrainMeshletDescriptor> meshletDescriptors;
-StructuredBuffer<uint> inputCandidateMeshlets;
-RWStructuredBuffer<uint> visibleMeshletIndices;
-RWStructuredBuffer<uint> occludedCandidateIndices;
-RWStructuredBuffer<uint> indirectDrawCommands;
-RWStructuredBuffer<uint> cullCounters;
-Sampler2D hiZPyramidTexture;
+[[vk::binding(0, 2)]] ConstantBuffer<GpuTerrainMeshletCullUniforms> cullUniforms;
+[[vk::binding(1, 0)]] StructuredBuffer<GpuTerrainMeshletDescriptor> meshletDescriptors;
+[[vk::binding(2, 0)]] StructuredBuffer<uint> inputCandidateMeshlets;
+[[vk::binding(0, 1)]] RWStructuredBuffer<uint> visibleMeshletIndices;
+[[vk::binding(1, 1)]] RWStructuredBuffer<uint> occludedCandidateIndices;
+[[vk::binding(2, 1)]] RWStructuredBuffer<uint> indirectDrawCommands;
+[[vk::binding(3, 1)]] RWStructuredBuffer<uint> cullCounters;
+[[vk::binding(4, 1)]] RWStructuredBuffer<uint> softwareVisibleMeshletIndices;
+[[vk::binding(0, 0)]] Sampler2D hiZPyramidTexture;
 #endif
 
 GpuTerrainMeshletDescriptor loadMeshletDescriptor(uint meshletIndex) {
@@ -67,7 +72,7 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float boundingRadiusMeters = descriptor.projectedBoundingSphere.w;
 
     // 1. Band A horizontal cylindrical inner cutout cull + exact cutout-rim classification so 100% of Rings 1..13
-    //    and non-straddling outer Ring 0 meshlets route to the zero-discard Early-Z indirect draw slot.
+    //    and non-straddling outer Ring 0 meshlets route to the zero-discard Early-Z or Software Rasterizer queues.
     bool straddlesBandACutout = false;
     const float bandACutoutRadiusMeters = cullUniforms.hiZEyeDeltaAndBandACutout.w;
     if (bandACutoutRadiusMeters > 1.0) {
@@ -127,7 +132,75 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
         }
     }
 
-    // Emit into compacted visible list (slot + 0 = NoCutout Early-Z, slot + 1 = Band A cutout rim) & increment
+    // 5. Two-Queue Screen-Space Classifier (Karis SIGGRAPH 2021): project the tight 8-corner curved chart AABB from
+    //    the meshlet descriptor (avoiding bounding-sphere vertical overestimation) to route non-cutout Pass 1
+    //    micro-triangle meshlets to the Software Rasterizer indirect dispatch queue (cullCounters[4..7], bounds [16..19]).
+    const float maximumTriangleSpanPixels = cullUniforms.hiZNearFarAndOptions.w;
+    if (!straddlesBandACutout && cullPassMode != gpuTerrainCullModeCameraPassTwoCurrentHiZ &&
+        maximumTriangleSpanPixels > 0.0) {
+        const float originWestMeters = descriptor.chartOriginEdgeAndRing.x;
+        const float originNorthMeters = descriptor.chartOriginEdgeAndRing.y;
+        const float edgeMeters = descriptor.chartOriginEdgeAndRing.z;
+        const uint packedElevationBounds = descriptor.packedConeElevationAndFlags.z;
+        const float minimumElevationMeters = f16tof32(packedElevationBounds & 0xFFFFu);
+        const float maximumElevationMeters = f16tof32((packedElevationBounds >> 16u) & 0xFFFFu);
+        const float planetRadiusMeters = max(cullUniforms.eyeProjectedMetersAndRadius.w, 1.0);
+        const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(8.0 * planetRadiusMeters, 1.0);
+        const float skirtMarginMeters = clamp(edgeMeters * 0.08, 0.25, 180.0);
+        const float lowerElevationMeters = minimumElevationMeters - skirtMarginMeters - curvatureSagittaMeters;
+        const float upperElevationMeters = maximumElevationMeters + curvatureSagittaMeters;
+
+        float3 cornersEyeRelative[8];
+        [unroll]
+        for (uint cornerIndex = 0u; cornerIndex < 8u; ++cornerIndex) {
+            const float eastMeters = originWestMeters + ((cornerIndex & 1u) != 0u ? edgeMeters : 0.0);
+            const float southMeters = originNorthMeters + ((cornerIndex & 2u) != 0u ? edgeMeters : 0.0);
+            const float elevationMeters = (cornerIndex & 4u) != 0u ? upperElevationMeters : lowerElevationMeters;
+            float3 unusedOutwardUnit;
+            const float3 anchorPointMeters = projectPlanetChartPointToAnchorMeters(
+                planetRadiusMeters, float2(eastMeters, southMeters), elevationMeters, unusedOutwardUnit);
+            cornersEyeRelative[cornerIndex] = anchorPointMeters - cullUniforms.eyeProjectedMetersAndRadius.xyz;
+        }
+        const float targetWidthPixels = float(max(cullUniforms.hiZDimensionsAndMode.x, 1u));
+        const float targetHeightPixels = float(max(cullUniforms.hiZDimensionsAndMode.y, 1u));
+        const float viewportOriginX = cullUniforms.hiZViewportOriginAndScaleNormalized.x * targetWidthPixels;
+        const float viewportOriginY = cullUniforms.hiZViewportOriginAndScaleNormalized.y * targetHeightPixels;
+        const float viewportWidthPixels =
+            max(cullUniforms.hiZViewportOriginAndScaleNormalized.z * targetWidthPixels, 1.0);
+        const float viewportHeightPixels =
+            max(cullUniforms.hiZViewportOriginAndScaleNormalized.w * targetHeightPixels, 1.0);
+        const MeshletScreenSpaceClassification classification = classifyMeshletBoundingBoxForSoftwareRasterizer(
+            cornersEyeRelative, cullUniforms.cullViewProjection, viewportOriginX, viewportOriginY, viewportWidthPixels,
+            viewportHeightPixels, cullUniforms.hiZNearFarAndOptions.x, maximumTriangleSpanPixels,
+            cullUniforms.observerChartAndReserved.w, true);
+        if (classification.routeToSoftwareRasterizer) {
+            uint softwareSlot = 0u;
+            InterlockedAdd(cullCounters[4u], 1u, softwareSlot);
+            if (softwareSlot < cullUniforms.bufferOffsetsAndCounts.x) {
+                softwareVisibleMeshletIndices[softwareSlot] = meshletIndex;
+            }
+            if (softwareSlot == 0u) {
+                const uint clearRowGroupsX = max((uint(viewportWidthPixels) + 1023u) / 1024u, 1u);
+                const uint clearRowGroupsY = max(uint(viewportHeightPixels), 1u);
+                uint previousClearGroupsX = 0u;
+                uint previousClearGroupsY = 0u;
+                InterlockedMax(cullCounters[12u], clearRowGroupsX, previousClearGroupsX);
+                InterlockedMax(cullCounters[13u], clearRowGroupsY, previousClearGroupsY);
+                if ((previousClearGroupsX & previousClearGroupsY) == 0xFFFFFFFFu) {
+                    return;
+                }
+            }
+            const int viewportMinimumX = int(floor(viewportOriginX));
+            const int viewportMinimumY = int(floor(viewportOriginY));
+            const int viewportMaximumX = max(viewportMinimumX + int(viewportWidthPixels) - 1, viewportMinimumX);
+            const int viewportMaximumY = max(viewportMinimumY + int(viewportHeightPixels) - 1, viewportMinimumY);
+            expandSoftwareRasterScreenBounds(cullCounters, classification, viewportMinimumX, viewportMinimumY,
+                                             viewportMaximumX, viewportMaximumY);
+            return;
+        }
+    }
+
+    // Emit into compacted hardware visible list (slot + 0 = NoCutout Early-Z, slot + 1 = Band A cutout rim) & increment
     // num_instances in the matching single-command indirect draw slot.
     const uint targetSlotIndex = cullUniforms.bufferOffsetsAndCounts.z + (straddlesBandACutout ? 1u : 0u);
     const uint indirectCommandBase = targetSlotIndex * 5u;

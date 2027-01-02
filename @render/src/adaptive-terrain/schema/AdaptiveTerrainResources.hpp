@@ -20,12 +20,17 @@ struct AdaptiveTerrainFrameSlot {
     SDL_GPUBuffer* indirectDispatchBufferOdd = nullptr;
     SDL_GPUBuffer* patchVerticesBuffer = nullptr;
     SDL_GPUBuffer* patchQuantizationBoundsBuffer = nullptr;
+    SDL_GPUBuffer* hardwareVisibleLeafIndicesBuffer = nullptr;
+    SDL_GPUBuffer* softwareVisibleLeafIndicesBuffer = nullptr;
+    SDL_GPUBuffer* rasterQueueIndirectCommandsBuffer = nullptr;
 
     [[nodiscard]] bool isComplete() const noexcept {
         return nodeQueueBufferA != nullptr && nodeQueueBufferB != nullptr && nodeDecisionsBuffer != nullptr &&
                leafPatchNodesBuffer != nullptr && quadtreeCountersBuffer != nullptr &&
                indirectDispatchBufferEven != nullptr && indirectDispatchBufferOdd != nullptr &&
-               patchVerticesBuffer != nullptr && patchQuantizationBoundsBuffer != nullptr;
+               patchVerticesBuffer != nullptr && patchQuantizationBoundsBuffer != nullptr &&
+               hardwareVisibleLeafIndicesBuffer != nullptr && softwareVisibleLeafIndicesBuffer != nullptr &&
+               rasterQueueIndirectCommandsBuffer != nullptr;
     }
 };
 

@@ -9,6 +9,7 @@
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
+#include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
@@ -54,13 +55,24 @@ class GpuTerrainMeshletRenderer final {
         const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters,
         float farPlaneMeters, bool usePreviousFrameHiZ, SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels,
         std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
-        const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport) noexcept;
+        const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport,
+        float softwareRasterMaximumTriangleSpanPixels = 0.0f,
+        float softwareRasterMaximumMeshletExtentPixels =
+            gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels) noexcept;
 
     [[nodiscard]] bool cullCameraPassTwoDisoccluded(
         SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
         const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters, float nearPlaneMeters,
         float farPlaneMeters, SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels,
-        std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept;
+        std::uint32_t hiZHeightPixels, std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport,
+        float softwareRasterMaximumTriangleSpanPixels = 0.0f,
+        float softwareRasterMaximumMeshletExtentPixels =
+            gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels) noexcept;
+
+    [[nodiscard]] bool recordSoftwareRasterizePassOne(
+        SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+        SDL_GPUBuffer* softwareVisibilityBuffer) const noexcept;
 
     void drawVisibilityPassOne(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                const world::PlanetSurfaceUniforms& surfaceUniforms,
@@ -69,6 +81,14 @@ class GpuTerrainMeshletRenderer final {
     void drawVisibilityPassTwo(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                const world::PlanetSurfaceUniforms& surfaceUniforms,
                                const glm::vec3& observerChartMeters, float bandACutoutRadiusMeters) const noexcept;
+
+    [[nodiscard]] SDL_GPUBuffer* indirectDrawCommandsBuffer() const noexcept {
+        return resources_.indirectCommandsBuffer;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* cullCountersBuffer() const noexcept {
+        return resources_.cullCountersBuffer;
+    }
 
     void attachVisibilityChannelBindings(visibilityBuffer::VisibilityChannelBindings& channelBindingsInOut,
                                          SDL_GPUBuffer* columnContextClipmapBuffer, SDL_GPUBuffer* stackRecipesBuffer,

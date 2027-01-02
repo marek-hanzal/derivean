@@ -64,6 +64,7 @@ constexpr GpuContractSuite suites[]{
     {"render-graph-aliasing", "renderGraphTransientAliasing", runDeviceContract<verifyRenderGraphTransientAliasingGpu>},
     {"hdr-display-output", "hdrDisplayOutput", runDeviceContract<verifyHdrDisplayOutputGpu>},
     {"variable-rate-shading", "variableRateShading", runDeviceContract<verifyVariableRateShadingGpu>},
+    {"gpu-software-rasterizer", "gpuSoftwareRasterizer", runDeviceContract<verifyGpuSoftwareRasterizerGpu>},
 };
 
 } // namespace

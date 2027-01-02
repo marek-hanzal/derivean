@@ -1,6 +1,7 @@
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
+#include "gpu-meshlets/fn/AcquireGpuMeshletSoftwareRasterPipelines.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 
@@ -12,12 +13,15 @@ struct GpuTerrainMeshletPipelineSet {
     SDL_GPUComputePipeline* buildMeshletsPipeline = nullptr;
     SDL_GPUComputePipeline* resetIndirectPipeline = nullptr;
     SDL_GPUComputePipeline* cullMeshletsPipeline = nullptr;
+    SDL_GPUComputePipeline* clearSoftwareVisibilityPipeline = nullptr;
+    SDL_GPUComputePipeline* softwareRasterizePipeline = nullptr;
     SDL_GPUGraphicsPipeline* visibilityPipeline = nullptr;
     SDL_GPUGraphicsPipeline* visibilityNoCutoutPipeline = nullptr;
 
     [[nodiscard]] bool isComplete() const noexcept {
         return buildMeshletsPipeline != nullptr && resetIndirectPipeline != nullptr &&
-               cullMeshletsPipeline != nullptr && visibilityPipeline != nullptr &&
+               cullMeshletsPipeline != nullptr && clearSoftwareVisibilityPipeline != nullptr &&
+               softwareRasterizePipeline != nullptr && visibilityPipeline != nullptr &&
                visibilityNoCutoutPipeline != nullptr;
     }
 };
@@ -46,13 +50,15 @@ struct GpuTerrainMeshletPipelineSet {
     pipelines.cullMeshletsPipeline = graphicsDevice.acquireCachedComputePipeline({
         .resourcePath = "shader/gpu-meshlets/CullGpuTerrainMeshlets.comp",
         .readOnlyStorageBufferCount = 2U,
-        .readWriteStorageBufferCount = 4U,
+        .readWriteStorageBufferCount = 5U,
         .uniformBufferCount = 1U,
         .threadCountX = 64U,
         .threadCountY = 1U,
         .threadCountZ = 1U,
         .samplerCount = 1U,
     });
+    acquireGpuMeshletSoftwareRasterPipelines(graphicsDevice, pipelines.clearSoftwareVisibilityPipeline,
+                                             pipelines.softwareRasterizePipeline);
 
     constexpr device::ShaderLoadSpecification visibilityVertexSpecification{
         .resourcePath = "shader/gpu-meshlets/GpuTerrainMeshletVisibility.vert",

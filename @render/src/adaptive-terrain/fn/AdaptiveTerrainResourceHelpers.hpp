@@ -51,6 +51,9 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
         releaseBufferIfValid(device, slot.indirectDispatchBufferOdd);
         releaseBufferIfValid(device, slot.patchVerticesBuffer);
         releaseBufferIfValid(device, slot.patchQuantizationBoundsBuffer);
+        releaseBufferIfValid(device, slot.hardwareVisibleLeafIndicesBuffer);
+        releaseBufferIfValid(device, slot.softwareVisibleLeafIndicesBuffer);
+        releaseBufferIfValid(device, slot.rasterQueueIndirectCommandsBuffer);
     }
     releaseBufferIfValid(device, resources.staticPatchIndexBuffer);
     releaseBufferIfValid(device, resources.dummyIndirectDispatchBuffer);
@@ -72,6 +75,8 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
     const std::uint32_t quantizationBoundsBytes =
         adaptiveTerrainMaximumLeafPatches *
         static_cast<std::uint32_t>(sizeof(gpuMeshlets::GpuTerrainMeshletQuantizationBounds));
+    const std::uint32_t visibleLeafListBytes = adaptiveTerrainMaximumLeafPatches * sizeof(std::uint32_t);
+    const std::uint32_t rasterQueueCommandsBytes = adaptiveTerrainRasterQueueCommandWordCount * sizeof(std::uint32_t);
     const std::uint32_t index16Bytes = gpuMeshlets::gpuTerrainMeshletTotalIndexCount * sizeof(std::uint16_t);
 
     const SDL_GPUBufferUsageFlags queueUsage =
@@ -84,6 +89,8 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
     const SDL_GPUBufferUsageFlags vertexUsage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE |
                                                 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
                                                 SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    const SDL_GPUBufferUsageFlags hardwareVisibleUsage =
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
     for (AdaptiveTerrainFrameSlot& slot : resources.frameSlots) {
         slot.nodeQueueBufferA = createStorageBuffer(device, queueUsage, queueBytes);
         slot.nodeQueueBufferB = createStorageBuffer(device, queueUsage, queueBytes);
@@ -94,6 +101,9 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
         slot.indirectDispatchBufferOdd = createStorageBuffer(device, indirectDispatchUsage, indirectDispatchBytes);
         slot.patchVerticesBuffer = createStorageBuffer(device, vertexUsage, vertexBytes);
         slot.patchQuantizationBoundsBuffer = createStorageBuffer(device, vertexUsage, quantizationBoundsBytes);
+        slot.hardwareVisibleLeafIndicesBuffer = createStorageBuffer(device, hardwareVisibleUsage, visibleLeafListBytes);
+        slot.softwareVisibleLeafIndicesBuffer = createStorageBuffer(device, queueUsage, visibleLeafListBytes);
+        slot.rasterQueueIndirectCommandsBuffer = createStorageBuffer(device, counterUsage, rasterQueueCommandsBytes);
     }
     resources.staticPatchIndexBuffer =
         createStorageBuffer(device, SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, index16Bytes);
@@ -117,7 +127,8 @@ inline void releaseAdaptiveTerrainResources(SDL_GPUDevice* device, AdaptiveTerra
     }
     const std::size_t bytesPerSlot = static_cast<std::size_t>(queueBytes) * 2U + decisionBytes + leafBytes +
                                      counterBytes + static_cast<std::size_t>(indirectDispatchBytes) * 2U + vertexBytes +
-                                     quantizationBoundsBytes;
+                                     quantizationBoundsBytes + static_cast<std::size_t>(visibleLeafListBytes) * 2U +
+                                     rasterQueueCommandsBytes;
     resources.allocatedGpuBytes =
         bytesPerSlot * adaptiveTerrainFrameSlotCount + index16Bytes + indirectDispatchBytes + 4U;
     return true;

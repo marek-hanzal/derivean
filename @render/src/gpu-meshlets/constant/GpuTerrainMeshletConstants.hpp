@@ -41,6 +41,29 @@ inline constexpr std::uint32_t gpuTerrainIndirectSlotCameraPassTwoNoCutout = 2U;
 inline constexpr std::uint32_t gpuTerrainIndirectSlotCameraPassTwoCutout = 3U;
 inline constexpr std::uint32_t gpuTerrainIndirectSlotCount = 4U;
 
+// Cull counter buffer layout (20 uint32 words = 80 bytes, 16-byte aligned for indirect compute dispatches):
+// [0..3]   : occludedCandidateCount + reserved counters
+// [4..7]   : Pass 1 Software Rasterizer SDL_GPUIndirectDispatchCommand {swCount1, 1, 1, 0} (byte offset 16)
+// [8..11]  : Pass 2 Software Rasterizer SDL_GPUIndirectDispatchCommand {swCount2, 1, 1, 0} (byte offset 32)
+// [12..15] : ClearSoftwareVisibilityBuffer SDL_GPUIndirectDispatchCommand {clearGroupsX, 1, 1, 0} (byte offset 48)
+// [16..19] : Tight screen-space bounding rect [minX, minY, maxX, maxY] of SW-routed meshlets (byte offset 64)
+inline constexpr std::uint32_t gpuTerrainCullCounterWordCount = 20U;
+inline constexpr std::uint32_t gpuTerrainSoftwarePassOneDispatchWordOffset = 4U;
+inline constexpr std::uint32_t gpuTerrainSoftwarePassTwoDispatchWordOffset = 8U;
+inline constexpr std::uint32_t gpuTerrainSoftwareClearDispatchWordOffset = 12U;
+inline constexpr std::uint32_t gpuTerrainSoftwarePassOneDispatchByteOffset =
+    gpuTerrainSoftwarePassOneDispatchWordOffset * sizeof(std::uint32_t);
+inline constexpr std::uint32_t gpuTerrainSoftwarePassTwoDispatchByteOffset =
+    gpuTerrainSoftwarePassTwoDispatchWordOffset * sizeof(std::uint32_t);
+inline constexpr std::uint32_t gpuTerrainSoftwareClearDispatchByteOffset =
+    gpuTerrainSoftwareClearDispatchWordOffset * sizeof(std::uint32_t);
+
+// Default Nanite-style screen-space thresholds for routing micro-triangle meshlets to the compute software rasterizer
+// (Karis, Stubbe & Wihlidal, SIGGRAPH 2021; docs/credits.md).
+inline constexpr float gpuTerrainSoftwareRasterDefaultMaximumTriangleSpanPixels = 2.5f;
+inline constexpr float gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels = 96.0f;
+inline constexpr float gpuTerrainSoftwareRasterMaximumSafeExtentPixels = 112.0f;
+
 inline constexpr std::uint32_t gpuTerrainCullModeFrustumOnly = 0U;
 inline constexpr std::uint32_t gpuTerrainCullModeCameraPassOnePreviousHiZ = 1U;
 inline constexpr std::uint32_t gpuTerrainCullModeCameraPassTwoCurrentHiZ = 2U;

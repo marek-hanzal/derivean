@@ -1,4 +1,4 @@
-// Cohesive canonical compute pipeline pre-warm catalog (287 lines): single declarative table enumerating all 74
+// Cohesive canonical compute pipeline pre-warm catalog (289 lines): single declarative table enumerating all 77
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
@@ -63,10 +63,10 @@ constexpr std::uint32_t terrainCompressGroupSize = virtualTerrainTexturing::virt
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (74 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (77 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 74U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 77U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -86,10 +86,7 @@ constexpr std::array<ComputePrewarmRow, 74U> canonicalComputePrewarmTable{{
      0U},
 
     // Tier 1: Core Surface Visibility, Adaptive Terrain, Sparse SDF, Virtual Shadow Maps, Clipmaps, Procedural PBR.
-    {{"shader/visibility-buffer/SyncVisibilityDepth.comp", 0U, 1U, 0U, 0U, 1U, visibilityGroupSize, visibilityGroupSize,
-      1U, 1U},
-     false,
-     1U},
+    {{"shader/visibility-buffer/SyncVisibilityDepth.comp", 2U, 1U, 0U, 1U, 1U, 32U, 2U, 1U, 1U}, false, 1U},
     {{"shader/visibility-buffer/BuildHiZMultiMip.comp", 1U, 1U, 0U, 5U, 1U, 16U, 16U, 1U, 0U}, false, 1U},
     {{"shader/visibility-buffer/ResolveGpuMeshletVisibility.comp", 7U, 1U, 1U, 0U, 4U, visibilityGroupSize,
       visibilityGroupSize, 1U, 4U},
@@ -120,6 +117,11 @@ constexpr std::array<ComputePrewarmRow, 74U> canonicalComputePrewarmTable{{
      false,
      1U},
     {{"shader/adaptive-terrain/BuildAdaptiveTerrainPatchVertices.comp", 2U, 2U, 0U, 0U, 2U, 8U, 8U, 1U, 1U}, false, 1U},
+    {{"shader/adaptive-terrain/ClassifyAdaptiveTerrainRasterQueues.comp", 2U, 3U, 0U, 0U, 3U, 64U, 1U, 1U, 0U},
+     false,
+     1U},
+    {{"shader/gpu-meshlets/ClearSoftwareVisibilityBuffer.comp", 1U, 1U, 0U, 0U, 2U, 256U, 1U, 1U, 0U}, false, 1U},
+    {{"shader/gpu-meshlets/SoftwareRasterizeGpuMeshlets.comp", 4U, 1U, 0U, 0U, 3U, 192U, 1U, 1U, 0U}, false, 1U},
     {{"shader/sparse-sdf/UpdateSparseSdfIndirection.comp", 1U, 0U, 0U, 1U, 1U, 64U, 1U, 1U, 0U}, true, 1U},
     {{"shader/sparse-sdf/BakeSparseSdfBricks.comp", 4U, 0U, 0U, 1U, 2U, 9U, 9U, 1U, 0U}, true, 1U},
     {{"shader/sparse-sdf/EvaluateCollisionBubbleSdf.comp", 3U, 1U, 0U, 0U, 2U, 8U, 8U, 1U, 0U}, true, 1U},
@@ -229,7 +231,7 @@ constexpr std::array<ComputePrewarmRow, 74U> canonicalComputePrewarmTable{{
      2U},
     {{"shader/gpu-meshlets/BuildGpuTerrainMeshlets.comp", 1U, 3U, 0U, 0U, 3U, 8U, 8U, 1U, 1U}, false, 2U},
     {{"shader/gpu-meshlets/ResetGpuIndirectCommands.comp", 0U, 2U, 0U, 0U, 1U, 64U, 1U, 1U, 0U}, false, 2U},
-    {{"shader/gpu-meshlets/CullGpuTerrainMeshlets.comp", 2U, 4U, 0U, 0U, 1U, 64U, 1U, 1U, 1U}, false, 2U},
+    {{"shader/gpu-meshlets/CullGpuTerrainMeshlets.comp", 2U, 5U, 0U, 0U, 1U, 64U, 1U, 1U, 1U}, false, 2U},
     {{"shader/prismatic-meshlets/BuildPrismaticColumnMeshlets.comp", 2U, 3U, 0U, 0U, 2U, 8U, 8U, 1U, 0U}, true, 2U},
     {{"shader/gpu-fluid/BuildGpuFluidMeshlets.comp", 1U, 2U, 0U, 0U, 2U, 8U, 8U, 1U, 0U}, false, 2U},
     {{"shader/gpu-fluid/CullGpuFluidMeshlets.comp", 1U, 3U, 0U, 0U, 1U, 64U, 1U, 1U, 1U}, false, 2U},

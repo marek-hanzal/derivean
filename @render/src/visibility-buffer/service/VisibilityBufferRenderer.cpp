@@ -1,4 +1,4 @@
-// Cohesive RAII GPU service (485 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// Cohesive RAII GPU service (530 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
 // occlusion pyramid, analytical compute resolve dispatch, 32x32 TBDR SIMD tile classification with Motion- & Fog-Guided
 // 2x2 Variable Rate Shading (VRS), half-resolution coarse VRS shading pass, and full-resolution deferred shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
@@ -96,6 +96,20 @@ VariableRateShadingTelemetry VisibilityBufferRenderer::readbackVariableRateShadi
     return variableRateTelemetry_;
 }
 
+bool VisibilityBufferRenderer::ensurePersistentCoreBuffers(std::uint32_t widthPixels,
+                                                           std::uint32_t heightPixels) noexcept {
+    const bool coreChanged = resources_.widthPixels != widthPixels || resources_.heightPixels != heightPixels ||
+                             resources_.resolvedSurfaceBuffer == nullptr;
+    if (!detail::ensureVisibilityPersistentCoreBuffersAllocated(device_, widthPixels, heightPixels, resources_)) {
+        return false;
+    }
+    if (coreChanged) {
+        hasValidTileClassification_ = false;
+        hasPreparedCoarseVrsPass_ = false;
+    }
+    return true;
+}
+
 bool VisibilityBufferRenderer::ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels,
                                                const VisibilityBufferTransientOverrides& transientOverrides) noexcept {
     const bool alreadyAllocated = resources_.isAllocatedFor(widthPixels, heightPixels, transientOverrides);
@@ -110,6 +124,10 @@ bool VisibilityBufferRenderer::ensureResources(std::uint32_t widthPixels, std::u
                                                  transientOverrides.hierarchicalDepthScratchBufferA,
                                                  transientOverrides.hierarchicalDepthScratchBufferB);
     return visibilityReady && hiZReady;
+}
+
+bool VisibilityBufferRenderer::ensureSoftwareVisibilityBuffer() noexcept {
+    return detail::ensureVisibilitySoftwareVisibilityBufferAllocated(device_, resources_);
 }
 
 bool VisibilityBufferRenderer::ensureSurfelWinnerBuffer() noexcept {
@@ -171,24 +189,51 @@ SDL_GPURenderPass* VisibilityBufferRenderer::beginVisibilityOverlayRenderPass(
     return beginVisibilityPassWithLoadOp(commandBuffer, viewport, SDL_GPU_LOADOP_LOAD);
 }
 
-bool VisibilityBufferRenderer::recordSyncVisibilityDepthPass(
-    SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept {
+bool VisibilityBufferRenderer::recordSyncVisibilityDepthPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                             const VisibilityCameraFrameUniforms& cameraFrameUniforms,
+                                                             SDL_GPUBuffer* softwareVisibilityBufferOverride,
+                                                             SDL_GPUBuffer* softwareRasterIndirectCommandsBuffer,
+                                                             std::uint32_t softwareCountWordOffset) noexcept {
     if (device_ == nullptr || commandBuffer == nullptr || pipelines_.syncVisibilityDepthPipeline == nullptr ||
-        resources_.visibilityHardwareDepthTexture == nullptr || resources_.visibilityDepthBuffer == nullptr) {
+        resources_.visibilityHardwareDepthTexture == nullptr || resources_.visibilityPayloadTexture == nullptr ||
+        resources_.visibilityDepthBuffer == nullptr || fallbackTextures_.fallbackSoftwareVisibilityBuffer == nullptr) {
         return false;
     }
+    SDL_GPUBuffer* activeSoftwareVisibilityBuffer = softwareVisibilityBufferOverride != nullptr
+                                                        ? softwareVisibilityBufferOverride
+                                                        : resources_.softwareVisibilityBuffer;
+    const bool mergeSoftwareVisibility =
+        activeSoftwareVisibilityBuffer != nullptr && softwareRasterIndirectCommandsBuffer != nullptr;
+    const SDL_GPUStorageTextureReadWriteBinding payloadWriteBinding{
+        .texture = resources_.visibilityPayloadTexture,
+        .mip_level = 0U,
+        .layer = 0U,
+        .cycle = false,
+    };
     const SDL_GPUStorageBufferReadWriteBinding depthWriteBinding{resources_.visibilityDepthBuffer, false, 0U, 0U, 0U};
-    SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, &depthWriteBinding, 1U);
+    SDL_GPUComputePass* computePass =
+        SDL_BeginGPUComputePass(commandBuffer, &payloadWriteBinding, 1U, &depthWriteBinding, 1U);
     if (computePass == nullptr) {
         return false;
     }
     const SDL_GPUTextureSamplerBinding hardwareDepthBinding{resources_.visibilityHardwareDepthTexture,
                                                             nearestClampSampler_};
+    const std::array<SDL_GPUBuffer*, 2U> readOnlyBuffers{{
+        mergeSoftwareVisibility ? activeSoftwareVisibilityBuffer : fallbackTextures_.fallbackSoftwareVisibilityBuffer,
+        mergeSoftwareVisibility ? softwareRasterIndirectCommandsBuffer
+                                : fallbackTextures_.fallbackSoftwareVisibilityBuffer,
+    }};
+    VisibilityCameraFrameUniforms syncCameraUniforms = cameraFrameUniforms;
+    syncCameraUniforms.viewportExtentAndReserved.z = mergeSoftwareVisibility ? 1U : 0U;
+    syncCameraUniforms.viewportExtentAndReserved.w = mergeSoftwareVisibility ? softwareCountWordOffset : 0U;
     SDL_BindGPUComputePipeline(computePass, pipelines_.syncVisibilityDepthPipeline);
     SDL_BindGPUComputeSamplers(computePass, 0U, &hardwareDepthBinding, 1U);
-    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
-    SDL_DispatchGPUCompute(computePass, detail::computeVisibilityGroupCount(resources_.widthPixels),
-                           detail::computeVisibilityGroupCount(resources_.heightPixels), 1U);
+    SDL_BindGPUComputeStorageBuffers(computePass, 0U, readOnlyBuffers.data(),
+                                     static_cast<std::uint32_t>(readOnlyBuffers.size()));
+    SDL_PushGPUComputeUniformData(commandBuffer, 0U, &syncCameraUniforms, sizeof(syncCameraUniforms));
+    const std::uint32_t syncGroupsX = (resources_.widthPixels + 31U) / 32U;
+    const std::uint32_t syncGroupsY = (resources_.heightPixels + 1U) / 2U;
+    SDL_DispatchGPUCompute(computePass, syncGroupsX, syncGroupsY, 1U);
     SDL_EndGPUComputePass(computePass);
     return true;
 }

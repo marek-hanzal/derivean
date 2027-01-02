@@ -49,7 +49,7 @@ void appendSurfaceVisibilityRasterTasks(std::vector<PipelinePrewarmTask>& tasksO
                          constexpr device::ShaderLoadSpecification vertexSpecification{
                              .resourcePath = "shader/adaptive-terrain/AdaptiveTerrainVisibility.vert",
                              .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
-                             .storageBufferCount = 2U,
+                             .storageBufferCount = 3U,
                              .uniformBufferCount = 1U,
                          };
                          constexpr device::ShaderLoadSpecification fragmentSpecification{

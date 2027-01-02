@@ -13,6 +13,9 @@ struct GpuDrivenSceneTelemetry {
     std::uint32_t totalDirectDrawCalls = 0U;
     std::uint32_t totalIndirectComputeDispatches = 0U;
     std::uint32_t activeTerrainLeafCount = 0U;
+    std::uint32_t cameraVisibleTerrainLeafCount = 0U;
+    std::uint32_t hardwareRasterizedMeshletCount = 0U;
+    std::uint32_t softwareRasterizedMeshletCount = 0U;
     std::uint32_t hizCulledTerrainLeafCount = 0U;
     std::uint32_t hizCulledFluidMeshletCount = 0U;
     bool usedPreviousFrameHiZForTerrain = false;

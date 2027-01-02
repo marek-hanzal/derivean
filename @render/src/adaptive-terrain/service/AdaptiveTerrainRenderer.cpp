@@ -3,6 +3,7 @@
 #include "adaptive-terrain/fn/AcquireAdaptiveTerrainPipelines.hpp"
 #include "adaptive-terrain/fn/AdaptiveTerrainResourceHelpers.hpp"
 #include "adaptive-terrain/fn/RecordAdaptiveTerrainPasses.hpp"
+#include "adaptive-terrain/fn/RecordAdaptiveTerrainSoftwareRasterPasses.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 
@@ -39,6 +40,7 @@ void AdaptiveTerrainRenderer::releaseBufferResources() noexcept {
     pendingStaticUpload_ = false;
     readyForCurrentFrame_ = false;
     usedPreviousFrameHiZThisFrame_ = false;
+    softwareRasterPreparedThisFrame_ = false;
 }
 
 void AdaptiveTerrainRenderer::release() noexcept {
@@ -59,6 +61,7 @@ void AdaptiveTerrainRenderer::finishSubmission(bool wasSubmitted) noexcept {
         }
         readyForCurrentFrame_ = false;
         usedPreviousFrameHiZThisFrame_ = false;
+        softwareRasterPreparedThisFrame_ = false;
     }
     pendingStaticUpload_ = false;
 }
@@ -88,6 +91,7 @@ bool AdaptiveTerrainRenderer::prepareAndBuildFrame(
     float verticalFieldOfViewRadians, std::uint32_t /*viewportHeightPixels*/, float observerAltitudeMeters) noexcept {
     readyForCurrentFrame_ = false;
     usedPreviousFrameHiZThisFrame_ = false;
+    softwareRasterPreparedThisFrame_ = false;
     lastBuildEncodeMilliseconds_ = 0.0;
     if (device_ == nullptr || commandBuffer == nullptr || columnContextClipmapBuffer == nullptr ||
         nearestClampSampler_ == nullptr || !pipelines_.isComplete() ||
@@ -111,6 +115,25 @@ bool AdaptiveTerrainRenderer::prepareAndBuildFrame(
     readyForCurrentFrame_ = true;
     lastBuildEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    return true;
+}
+
+bool AdaptiveTerrainRenderer::classifyAndSoftwareRasterizeVisibility(
+    SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+    const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms, SDL_GPUBuffer* softwareVisibilityBuffer,
+    bool enableSoftwareRasterizer, float maximumTriangleSpanPixelsOverride,
+    float maximumMeshletExtentPixelsOverride) noexcept {
+    softwareRasterPreparedThisFrame_ = false;
+    if (!readyForCurrentFrame_ || commandBuffer == nullptr || !pipelines_.isComplete()) {
+        return true;
+    }
+    const AdaptiveTerrainFrameSlot& frameSlot = resources_.frameSlots[activeFrameSlotIndex_];
+    if (!recordAdaptiveTerrainClassifyAndSoftwareRasterPasses(
+            commandBuffer, pipelines_, frameSlot, softwareVisibilityBuffer, surfaceUniforms, cameraFrameUniforms,
+            enableSoftwareRasterizer, maximumTriangleSpanPixelsOverride, maximumMeshletExtentPixelsOverride)) {
+        return false;
+    }
+    softwareRasterPreparedThisFrame_ = enableSoftwareRasterizer && softwareVisibilityBuffer != nullptr;
     return true;
 }
 

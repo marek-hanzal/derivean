@@ -45,8 +45,10 @@ class VisibilityBufferRenderer final {
     void finishSubmission(bool wasSubmitted) noexcept;
     void pollCompletedReadbacks() noexcept;
 
+    [[nodiscard]] bool ensurePersistentCoreBuffers(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
     [[nodiscard]] bool ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels,
                                        const VisibilityBufferTransientOverrides& transientOverrides = {}) noexcept;
+    [[nodiscard]] bool ensureSoftwareVisibilityBuffer() noexcept;
     [[nodiscard]] bool ensureSurfelWinnerBuffer() noexcept;
 
     [[nodiscard]] bool initializeFallbackTexturesOnce(SDL_GPUCommandBuffer* commandBuffer) noexcept;
@@ -58,7 +60,10 @@ class VisibilityBufferRenderer final {
                                                                       const std::optional<SDL_Rect>& viewport) noexcept;
 
     [[nodiscard]] bool recordSyncVisibilityDepthPass(SDL_GPUCommandBuffer* commandBuffer,
-                                                     const VisibilityCameraFrameUniforms& cameraFrameUniforms) noexcept;
+                                                     const VisibilityCameraFrameUniforms& cameraFrameUniforms,
+                                                     SDL_GPUBuffer* softwareVisibilityBufferOverride = nullptr,
+                                                     SDL_GPUBuffer* softwareRasterIndirectCommandsBuffer = nullptr,
+                                                     std::uint32_t softwareCountWordOffset = 0U) noexcept;
 
     [[nodiscard]] bool recordBuildHiZPyramidPass(SDL_GPUCommandBuffer* commandBuffer) noexcept;
 
@@ -123,6 +128,10 @@ class VisibilityBufferRenderer final {
 
     [[nodiscard]] SDL_GPUBuffer* visibilityDepthBuffer() const noexcept {
         return resources_.visibilityDepthBuffer;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* softwareVisibilityBuffer() const noexcept {
+        return resources_.softwareVisibilityBuffer;
     }
 
     [[nodiscard]] SDL_GPUTexture* visibilityPayloadTexture() const noexcept {

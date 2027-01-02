@@ -14,6 +14,7 @@ namespace derivean::render::visibilityBuffer {
 struct VisibilityBufferTransientOverrides {
     SDL_GPUTexture* visibilityHardwareDepthTexture = nullptr;
     SDL_GPUTexture* coarseVrsRadianceTexture = nullptr;
+    SDL_GPUBuffer* softwareVisibilityBuffer = nullptr;
     SDL_GPUBuffer* deferredTileIndirectDrawBuffer = nullptr;
     SDL_GPUBuffer* deferredClassifiedTileRecordsBuffer = nullptr;
     SDL_GPUBuffer* hierarchicalDepthScratchBufferA = nullptr;
@@ -35,6 +36,7 @@ struct VisibilityBufferResources {
     SDL_GPUTexture* coarseVrsRadianceTexture = nullptr;
     SDL_GPUBuffer* visibilityDepthBuffer = nullptr;
     SDL_GPUBuffer* resolvedSurfaceBuffer = nullptr;
+    SDL_GPUBuffer* softwareVisibilityBuffer = nullptr;
     SDL_GPUBuffer* visibilitySurfelWinnerBuffer = nullptr;
     SDL_GPUBuffer* deferredTileIndirectDrawBuffer = nullptr;
     SDL_GPUBuffer* deferredClassifiedTileRecordsBuffer = nullptr;
@@ -48,6 +50,7 @@ struct VisibilityBufferResources {
     std::uint32_t deferredTileCapacityPerBin = 0U;
     bool ownsHardwareDepthTexture = false;
     bool ownsCoarseVrsRadianceTexture = false;
+    bool ownsSoftwareVisibilityBuffer = false;
     bool ownsDeferredTileIndirectDrawBuffer = false;
     bool ownsDeferredClassifiedTileRecordsBuffer = false;
 
@@ -65,6 +68,10 @@ struct VisibilityBufferResources {
                 ? (!ownsCoarseVrsRadianceTexture && coarseVrsRadianceTexture == overrides.coarseVrsRadianceTexture)
                 : (ownsCoarseVrsRadianceTexture && coarseVrsRadianceTexture != nullptr &&
                    coarseVrsWidthPixels == requestedHalfWidth && coarseVrsHeightPixels == requestedHalfHeight);
+        const bool softwareVisibilityMatches =
+            overrides.softwareVisibilityBuffer != nullptr
+                ? (!ownsSoftwareVisibilityBuffer && softwareVisibilityBuffer == overrides.softwareVisibilityBuffer)
+                : (ownsSoftwareVisibilityBuffer || softwareVisibilityBuffer == nullptr);
         const bool tileIndirectMatches =
             overrides.deferredTileIndirectDrawBuffer != nullptr
                 ? (!ownsDeferredTileIndirectDrawBuffer &&
@@ -77,7 +84,7 @@ struct VisibilityBufferResources {
                 : (ownsDeferredClassifiedTileRecordsBuffer && deferredClassifiedTileRecordsBuffer != nullptr);
         return visibilityPayloadTexture != nullptr && visibilityDepthBuffer != nullptr &&
                resolvedSurfaceBuffer != nullptr && vrsTelemetrySnapshotBuffer != nullptr && hardwareDepthMatches &&
-               coarseRadianceMatches && tileIndirectMatches && tileRecordsMatches &&
+               coarseRadianceMatches && softwareVisibilityMatches && tileIndirectMatches && tileRecordsMatches &&
                widthPixels == requestedWidthPixels && heightPixels == requestedHeightPixels;
     }
 
@@ -102,6 +109,9 @@ struct VisibilityBufferResources {
         }
         if (resolvedSurfaceBuffer != nullptr) {
             totalBytes += pixelCount * static_cast<std::size_t>(resolvedSurfaceSampleByteSize);
+        }
+        if (ownsSoftwareVisibilityBuffer && softwareVisibilityBuffer != nullptr) {
+            totalBytes += pixelCount * sizeof(std::uint64_t);
         }
         if (visibilitySurfelWinnerBuffer != nullptr) {
             totalBytes += pixelCount * sizeof(std::uint32_t);

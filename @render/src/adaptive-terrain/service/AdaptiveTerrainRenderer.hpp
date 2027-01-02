@@ -8,6 +8,7 @@
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
 #include "sparse-sdf/schema/SparseSdfGridUniforms.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
+#include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <cstddef>
@@ -39,6 +40,12 @@ class AdaptiveTerrainRenderer {
         const AdaptiveTerrainHiZCullingInputs& hiZCullingInputs, double planetRadiusMeters,
         float verticalFieldOfViewRadians, std::uint32_t viewportHeightPixels, float observerAltitudeMeters) noexcept;
 
+    [[nodiscard]] bool classifyAndSoftwareRasterizeVisibility(
+        SDL_GPUCommandBuffer* commandBuffer, const world::PlanetSurfaceUniforms& surfaceUniforms,
+        const visibilityBuffer::VisibilityCameraFrameUniforms& cameraFrameUniforms,
+        SDL_GPUBuffer* softwareVisibilityBuffer, bool enableSoftwareRasterizer,
+        float maximumTriangleSpanPixelsOverride = 0.0f, float maximumMeshletExtentPixelsOverride = 0.0f) noexcept;
+
     void drawVisibility(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                         const world::PlanetSurfaceUniforms& surfaceUniforms) const noexcept;
 
@@ -49,6 +56,15 @@ class AdaptiveTerrainRenderer {
 
     [[nodiscard]] bool isReadyForCurrentFrame() const noexcept {
         return readyForCurrentFrame_;
+    }
+
+    [[nodiscard]] bool softwareRasterPreparedThisFrame() const noexcept {
+        return softwareRasterPreparedThisFrame_;
+    }
+
+    [[nodiscard]] SDL_GPUBuffer* activeRasterQueueIndirectCommandsBuffer() const noexcept {
+        return readyForCurrentFrame_ ? resources_.frameSlots[activeFrameSlotIndex_].rasterQueueIndirectCommandsBuffer
+                                     : nullptr;
     }
 
     [[nodiscard]] SDL_GPUBuffer* staticPatchIndexBuffer() const noexcept {
@@ -97,6 +113,7 @@ class AdaptiveTerrainRenderer {
     bool pendingStaticUpload_ = false;
     bool readyForCurrentFrame_ = false;
     bool usedPreviousFrameHiZThisFrame_ = false;
+    bool softwareRasterPreparedThisFrame_ = false;
     double lastBuildEncodeMilliseconds_ = 0.0;
 };
 

@@ -85,7 +85,8 @@ namespace derivean::render::gpuMeshlets {
                                                              SDL_GPUComputePipeline* resetIndirectPipeline,
                                                              SDL_GPUBuffer* indirectCommandsBuffer,
                                                              SDL_GPUBuffer* cullCountersBuffer,
-                                                             std::uint32_t commandSlotCount) noexcept {
+                                                             std::uint32_t commandSlotCount,
+                                                             bool resetSoftwareDispatchSlots = false) noexcept {
     const std::array<SDL_GPUStorageBufferReadWriteBinding, 2U> resetBindings{{
         {.buffer = indirectCommandsBuffer, .cycle = false},
         {.buffer = cullCountersBuffer, .cycle = false},
@@ -95,7 +96,8 @@ namespace derivean::render::gpuMeshlets {
         return false;
     }
     const ResetGpuIndirectUniforms resetUniforms{
-        .countsAndIndices = {commandSlotCount, gpuTerrainMeshletTotalIndexCount, 1U, 0U},
+        .countsAndIndices = {commandSlotCount, gpuTerrainMeshletTotalIndexCount, 1U,
+                             resetSoftwareDispatchSlots ? 1U : 0U},
     };
     SDL_BindGPUComputePipeline(resetPass, resetIndirectPipeline);
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &resetUniforms, sizeof(resetUniforms));
@@ -111,14 +113,18 @@ namespace derivean::render::gpuMeshlets {
     float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters, bool enableHiZ,
     SDL_GPUTexture* hiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
     std::uint32_t hiZMipCount, const glm::mat4& previousHiZViewProjection,
-    const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport) noexcept {
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 4U> cullWriteBindings{{
+    const glm::vec3& previousHiZEyeProjectedMeters, const std::optional<SDL_Rect>& viewport,
+    float softwareRasterMaximumTriangleSpanPixels = 0.0f,
+    float softwareRasterMaximumMeshletExtentPixels =
+        gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels) noexcept {
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 5U> cullWriteBindings{{
         {.buffer = resources.visibleMeshletIndicesBuffer, .cycle = false},
         {.buffer = resources.occludedCandidateBuffer, .cycle = false},
         {.buffer = resources.indirectCommandsBuffer, .cycle = false},
         {.buffer = resources.cullCountersBuffer, .cycle = false},
+        {.buffer = resources.softwareVisibleMeshletIndicesBuffer, .cycle = false},
     }};
-    SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 4U);
+    SDL_GPUComputePass* cullPass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 5U);
     if (cullPass == nullptr) {
         return false;
     }
@@ -138,7 +144,7 @@ namespace derivean::render::gpuMeshlets {
         .frustumPlanes = extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection),
         .eyeProjectedMetersAndRadius = surfaceUniforms.eyeMetersAndRadius,
         .hiZEyeDeltaAndBandACutout = {currentEyeProjected - previousHiZEyeProjectedMeters, bandACutoutRadiusMeters},
-        .observerChartAndReserved = {observerChartMeters, 0.0f},
+        .observerChartAndReserved = {observerChartMeters, softwareRasterMaximumMeshletExtentPixels},
         .hiZDimensionsAndMode = {std::max(hiZWidthPixels, 1U), std::max(hiZHeightPixels, 1U), std::max(hiZMipCount, 1U),
                                  enableHiZ ? gpuTerrainCullModeCameraPassOnePreviousHiZ
                                            : gpuTerrainCullModeFrustumOnly},
@@ -147,7 +153,7 @@ namespace derivean::render::gpuMeshlets {
                                    gpuTerrainIndirectSlotCameraPassOneNoCutout, gpuTerrainMeshletTotalIndexCount},
         .hiZViewportOriginAndScaleNormalized =
             computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
-        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, 0.0f},
+        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, softwareRasterMaximumTriangleSpanPixels},
     };
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &cameraCullUniforms, sizeof(cameraCullUniforms));
     SDL_DispatchGPUCompute(cullPass, dispatchGroups, 1U, 1U);
@@ -161,14 +167,18 @@ namespace derivean::render::gpuMeshlets {
     const world::PlanetSurfaceUniforms& surfaceUniforms, const glm::vec3& observerChartMeters,
     float bandACutoutRadiusMeters, float nearPlaneMeters, float farPlaneMeters,
     SDL_GPUTexture* currentHiZPyramidTexture, std::uint32_t hiZWidthPixels, std::uint32_t hiZHeightPixels,
-    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport) noexcept {
-    const std::array<SDL_GPUStorageBufferReadWriteBinding, 4U> cullWriteBindings{{
+    std::uint32_t hiZMipCount, const std::optional<SDL_Rect>& viewport,
+    float softwareRasterMaximumTriangleSpanPixels = 0.0f,
+    float softwareRasterMaximumMeshletExtentPixels =
+        gpuTerrainSoftwareRasterDefaultMaximumMeshletExtentPixels) noexcept {
+    const std::array<SDL_GPUStorageBufferReadWriteBinding, 5U> cullWriteBindings{{
         {.buffer = resources.visibleMeshletIndicesBuffer, .cycle = false},
         {.buffer = resources.passTwoDummySinkBuffer, .cycle = false},
         {.buffer = resources.indirectCommandsBuffer, .cycle = false},
         {.buffer = resources.cullCountersBuffer, .cycle = false},
+        {.buffer = resources.softwareVisibleMeshletIndicesBuffer, .cycle = false},
     }};
-    SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 4U);
+    SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(commandBuffer, nullptr, 0U, cullWriteBindings.data(), 5U);
     if (computePass == nullptr) {
         return false;
     }
@@ -185,7 +195,7 @@ namespace derivean::render::gpuMeshlets {
         .frustumPlanes = extractNormalizedFrustumPlanesZeroToOneDepth(surfaceUniforms.viewProjection),
         .eyeProjectedMetersAndRadius = surfaceUniforms.eyeMetersAndRadius,
         .hiZEyeDeltaAndBandACutout = {0.0f, 0.0f, 0.0f, bandACutoutRadiusMeters},
-        .observerChartAndReserved = {observerChartMeters, 0.0f},
+        .observerChartAndReserved = {observerChartMeters, softwareRasterMaximumMeshletExtentPixels},
         .hiZDimensionsAndMode = {std::max(hiZWidthPixels, 1U), std::max(hiZHeightPixels, 1U), std::max(hiZMipCount, 1U),
                                  gpuTerrainCullModeCameraPassTwoCurrentHiZ},
         .bufferOffsetsAndCounts = {gpuTerrainMeshletTotalCount,
@@ -193,7 +203,7 @@ namespace derivean::render::gpuMeshlets {
                                    gpuTerrainIndirectSlotCameraPassTwoNoCutout, gpuTerrainMeshletTotalIndexCount},
         .hiZViewportOriginAndScaleNormalized =
             computeHiZViewportNormalizedOriginAndScale(viewport, hiZWidthPixels, hiZHeightPixels),
-        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, 0.0f},
+        .hiZNearFarAndOptions = {nearPlaneMeters, farPlaneMeters, 1.0f, softwareRasterMaximumTriangleSpanPixels},
     };
     SDL_PushGPUComputeUniformData(commandBuffer, 0U, &passTwoUniforms, sizeof(passTwoUniforms));
     SDL_DispatchGPUCompute(computePass, (gpuTerrainMeshletTotalCount + 63U) / 64U, 1U, 1U);

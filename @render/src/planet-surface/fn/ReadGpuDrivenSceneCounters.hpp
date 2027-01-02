@@ -12,14 +12,18 @@
 
 namespace derivean::render::world {
 
-// Synchronously downloads the tiny GPU-driven counter buffers (256 B AdaptiveTerrain quadtree counters + 16 B
-// GpuFluid cull counters) for diagnostic verification and tests without stalling normal live play frames.
+// Synchronously downloads the tiny GPU-driven counter buffers (256 B AdaptiveTerrain quadtree counters + 64 B
+// AdaptiveTerrain HW/SW raster queue counters + 16 B GpuFluid cull counters) for diagnostic verification and tests
+// without stalling normal live play frames.
 [[nodiscard]] inline bool readGpuDrivenSceneCounters(SDL_GPUDevice* device,
                                                      const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrain,
                                                      const gpuFluid::GpuFluidRenderer& gpuFluid,
                                                      GpuDrivenSceneTelemetry& telemetryInOut) noexcept {
     telemetryInOut.gpuCountersSynchronized = false;
     telemetryInOut.activeTerrainLeafCount = 0U;
+    telemetryInOut.cameraVisibleTerrainLeafCount = 0U;
+    telemetryInOut.hardwareRasterizedMeshletCount = 0U;
+    telemetryInOut.softwareRasterizedMeshletCount = 0U;
     telemetryInOut.hizCulledTerrainLeafCount = 0U;
     telemetryInOut.hizCulledFluidMeshletCount = 0U;
     if (device == nullptr) {
@@ -27,16 +31,20 @@ namespace derivean::render::world {
     }
 
     SDL_GPUBuffer* terrainCountersBuffer = adaptiveTerrain.activeQuadtreeCountersBuffer();
+    SDL_GPUBuffer* rasterQueueCountersBuffer = adaptiveTerrain.activeRasterQueueIndirectCommandsBuffer();
     SDL_GPUBuffer* fluidCountersBuffer = gpuFluid.cullCountersBuffer();
-    if (terrainCountersBuffer == nullptr && fluidCountersBuffer == nullptr) {
+    if (terrainCountersBuffer == nullptr && rasterQueueCountersBuffer == nullptr && fluidCountersBuffer == nullptr) {
         telemetryInOut.gpuCountersSynchronized = true;
         return true;
     }
 
     constexpr std::uint32_t terrainCounterBytes =
         adaptiveTerrain::adaptiveTerrainCounterWordCount * sizeof(std::uint32_t);
+    constexpr std::uint32_t rasterQueueCounterBytes =
+        adaptiveTerrain::adaptiveTerrainRasterQueueCommandWordCount * sizeof(std::uint32_t);
     constexpr std::uint32_t fluidCounterBytes = 4U * sizeof(std::uint32_t);
     const std::uint32_t totalDownloadBytes = (terrainCountersBuffer != nullptr ? terrainCounterBytes : 0U) +
+                                             (rasterQueueCountersBuffer != nullptr ? rasterQueueCounterBytes : 0U) +
                                              (fluidCountersBuffer != nullptr ? fluidCounterBytes : 0U);
 
     const SDL_GPUTransferBufferCreateInfo downloadInfo{
@@ -62,6 +70,7 @@ namespace derivean::render::world {
 
     std::uint32_t downloadOffset = 0U;
     std::uint32_t terrainOffset = 0U;
+    std::uint32_t rasterQueueOffset = 0U;
     std::uint32_t fluidOffset = 0U;
     if (terrainCountersBuffer != nullptr) {
         terrainOffset = downloadOffset;
@@ -69,6 +78,13 @@ namespace derivean::render::world {
         const SDL_GPUTransferBufferLocation destination{downloadTransferBuffer, terrainOffset};
         SDL_DownloadFromGPUBuffer(copyPass, &source, &destination);
         downloadOffset += terrainCounterBytes;
+    }
+    if (rasterQueueCountersBuffer != nullptr) {
+        rasterQueueOffset = downloadOffset;
+        const SDL_GPUBufferRegion source{rasterQueueCountersBuffer, 0U, rasterQueueCounterBytes};
+        const SDL_GPUTransferBufferLocation destination{downloadTransferBuffer, rasterQueueOffset};
+        SDL_DownloadFromGPUBuffer(copyPass, &source, &destination);
+        downloadOffset += rasterQueueCounterBytes;
     }
     if (fluidCountersBuffer != nullptr) {
         fluidOffset = downloadOffset;
@@ -102,6 +118,16 @@ namespace derivean::render::world {
         telemetryInOut.activeTerrainLeafCount = terrainWords[1U];
         telemetryInOut.hizCulledTerrainLeafCount =
             terrainWords[adaptiveTerrain::adaptiveTerrainHiZCulledCountWordOffset];
+    }
+    if (rasterQueueCountersBuffer != nullptr) {
+        std::array<std::uint32_t, adaptiveTerrain::adaptiveTerrainRasterQueueCommandWordCount> rasterWords{};
+        std::memcpy(rasterWords.data(), mappedBytes + rasterQueueOffset, rasterQueueCounterBytes);
+        telemetryInOut.hardwareRasterizedMeshletCount =
+            rasterWords[adaptiveTerrain::adaptiveTerrainRasterQueueHardwareInstanceWordOffset];
+        telemetryInOut.softwareRasterizedMeshletCount =
+            rasterWords[adaptiveTerrain::adaptiveTerrainRasterQueueSoftwareDispatchWordOffset];
+        telemetryInOut.cameraVisibleTerrainLeafCount =
+            telemetryInOut.hardwareRasterizedMeshletCount + telemetryInOut.softwareRasterizedMeshletCount;
     }
     if (fluidCountersBuffer != nullptr) {
         std::array<std::uint32_t, 4U> fluidWords{};

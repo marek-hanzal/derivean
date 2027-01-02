@@ -233,14 +233,15 @@ inline void recordAdaptiveTerrainIndirectDraw(SDL_GPURenderPass* renderPass, SDL
                                               const world::PlanetSurfaceUniforms& uniforms) noexcept {
     SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
     SDL_PushGPUVertexUniformData(commandBuffer, 0U, &uniforms, sizeof(uniforms));
-    const std::array<SDL_GPUBuffer*, 2U> vertexBuffers{frameSlot.patchVerticesBuffer,
-                                                       frameSlot.patchQuantizationBoundsBuffer};
+    const std::array<SDL_GPUBuffer*, 3U> vertexBuffers{frameSlot.patchVerticesBuffer,
+                                                       frameSlot.patchQuantizationBoundsBuffer,
+                                                       frameSlot.hardwareVisibleLeafIndicesBuffer};
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, vertexBuffers.data(),
                                     static_cast<std::uint32_t>(vertexBuffers.size()));
     const SDL_GPUBufferBinding indexBinding{staticPatchIndexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    device::drawGpuIndexedPrimitivesIndirect(renderPass, frameSlot.quadtreeCountersBuffer,
-                                             adaptiveTerrainIndirectDrawByteOffset, 1U);
+    device::drawGpuIndexedPrimitivesIndirect(renderPass, frameSlot.rasterQueueIndirectCommandsBuffer,
+                                             adaptiveTerrainRasterQueueHardwareDrawByteOffset, 1U);
 }
 
 } // namespace derivean::render::adaptiveTerrain

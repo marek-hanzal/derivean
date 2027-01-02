@@ -30,6 +30,8 @@ enum class PlanetSurfaceTransientBufferIdentifier : std::uint32_t {
     DeferredClassifiedTileRecords = 6U,
     EpipolarSliceEndpoints = 7U,
     EpipolarRaymarchWorkList = 8U,
+    ResolvedSurfaceBuffer = 9U,
+    SoftwareVisibilityBuffer = 10U,
 };
 
 // Resolved physical SDL_GPU handles for all transient resources participating in a single planetary surface frame.
@@ -43,6 +45,7 @@ struct PlanetSurfaceTransientHandles {
     SDL_GPUTexture* filmicBloomMipZeroTexture = nullptr;
     SDL_GPUTexture* coarseVrsRadianceTexture = nullptr;
 
+    SDL_GPUBuffer* softwareVisibilityBuffer = nullptr;
     SDL_GPUBuffer* hierarchicalDepthScratchBufferA = nullptr;
     SDL_GPUBuffer* hierarchicalDepthScratchBufferB = nullptr;
     SDL_GPUBuffer* virtualShadowDirtyPageWorkListBuffer = nullptr;

@@ -49,6 +49,7 @@ namespace derivean::render::world {
     const visibilityBuffer::VisibilityBufferTransientOverrides visibilityTransientOverrides{
         .visibilityHardwareDepthTexture = transientHandles.visibilityHardwareDepthTexture,
         .coarseVrsRadianceTexture = transientHandles.coarseVrsRadianceTexture,
+        .softwareVisibilityBuffer = transientHandles.softwareVisibilityBuffer,
         .deferredTileIndirectDrawBuffer = transientHandles.deferredTileIndirectDrawBuffer,
         .deferredClassifiedTileRecordsBuffer = transientHandles.deferredClassifiedTileRecordsBuffer,
         .hierarchicalDepthScratchBufferA = transientHandles.hierarchicalDepthScratchBufferA,
@@ -112,6 +113,26 @@ namespace derivean::render::world {
         return false;
     }
     const auto visibilityStarted = std::chrono::steady_clock::now();
+    bool softwareTerrainRasterActive = false;
+    if (hasOpaqueTerrain && inputs.adaptiveTerrainRenderer != nullptr) {
+        const PlanetSurfaceDrawOptions& drawOptions = *inputs.drawOptions;
+        SDL_GPUBuffer* activeSoftwareVisibilityBuffer = visibilityRenderer.softwareVisibilityBuffer();
+        if (drawOptions.enableSoftwareMeshletRasterizer && activeSoftwareVisibilityBuffer == nullptr) {
+            if (!visibilityRenderer.ensureSoftwareVisibilityBuffer()) {
+                return false;
+            }
+            activeSoftwareVisibilityBuffer = visibilityRenderer.softwareVisibilityBuffer();
+        }
+        if (!inputs.adaptiveTerrainRenderer->classifyAndSoftwareRasterizeVisibility(
+                inputs.commandBuffer, surfaceUniforms, cameraFrameUniforms, activeSoftwareVisibilityBuffer,
+                drawOptions.enableSoftwareMeshletRasterizer,
+                drawOptions.softwareMeshletMaximumTriangleSpanPixelsOverride,
+                drawOptions.softwareMeshletMaximumExtentPixelsOverride)) {
+            return false;
+        }
+        softwareTerrainRasterActive = inputs.adaptiveTerrainRenderer->softwareRasterPreparedThisFrame();
+    }
+
     SDL_GPURenderPass* visibilityPass =
         visibilityRenderer.beginVisibilityRenderPass(inputs.commandBuffer, activeRenderViewport);
     if (visibilityPass == nullptr) {
@@ -131,7 +152,12 @@ namespace derivean::render::world {
     }
     SDL_EndGPURenderPass(visibilityPass);
 
-    if (!visibilityRenderer.recordSyncVisibilityDepthPass(inputs.commandBuffer, cameraFrameUniforms)) {
+    if (!visibilityRenderer.recordSyncVisibilityDepthPass(
+            inputs.commandBuffer, cameraFrameUniforms,
+            softwareTerrainRasterActive ? visibilityRenderer.softwareVisibilityBuffer() : nullptr,
+            softwareTerrainRasterActive ? inputs.adaptiveTerrainRenderer->activeRasterQueueIndirectCommandsBuffer()
+                                        : nullptr,
+            adaptiveTerrain::adaptiveTerrainRasterQueueSoftwareDispatchWordOffset)) {
         return false;
     }
     visibilityRenderer.setLastVisibilityPassEncodeMilliseconds(

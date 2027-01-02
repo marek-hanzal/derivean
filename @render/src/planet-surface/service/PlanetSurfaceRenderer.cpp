@@ -1,5 +1,5 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (361 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// surface renderer (364 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
 // AdaptiveTerrainRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility, contact shadows,
 // visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven telemetry, and filmic post-process
 // passes).
@@ -307,6 +307,9 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .totalIndirectComputeDispatches = countersAfterDrawPasses.indirectComputeDispatchCount -
                                           countersBeforeDrawPasses.indirectComputeDispatchCount,
         .activeTerrainLeafCount = gpuDrivenTelemetry_.activeTerrainLeafCount,
+        .cameraVisibleTerrainLeafCount = gpuDrivenTelemetry_.cameraVisibleTerrainLeafCount,
+        .hardwareRasterizedMeshletCount = gpuDrivenTelemetry_.hardwareRasterizedMeshletCount,
+        .softwareRasterizedMeshletCount = gpuDrivenTelemetry_.softwareRasterizedMeshletCount,
         .hizCulledTerrainLeafCount = gpuDrivenTelemetry_.hizCulledTerrainLeafCount,
         .hizCulledFluidMeshletCount = gpuDrivenTelemetry_.hizCulledFluidMeshletCount,
         .usedPreviousFrameHiZForTerrain = adaptiveTerrainRenderer_.usedPreviousFrameHiZThisFrame(),

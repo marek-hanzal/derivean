@@ -26,6 +26,24 @@ inline constexpr std::uint32_t adaptiveTerrainIndirectDispatchSlotByteStride =
 inline constexpr std::uint32_t adaptiveTerrainIndirectCompactCommandByteOffsetInSlot = 4U * sizeof(std::uint32_t);
 inline constexpr std::uint32_t adaptiveTerrainQuadtreeNodeByteSize = 16U;
 
+// Two-queue HW/SW rasterizer indirect command buffer layout (20 uint32 words = 80 bytes, 16-byte aligned):
+// [0..4]   : Hardware SDL_GPUIndexedIndirectDrawCommand {576, hwLeafCount, 0, 0, 0} (byte offset 0)
+// [6]      : Frustum-skipped shadow-only leaf count
+// [7]      : Active leaf count snapshot
+// [8..10]  : Software Rasterizer SDL_GPUIndirectDispatchCommand {swLeafCount, 1, 1} (byte offset 32)
+// [12..14] : ClearSoftwareVisibilityBuffer SDL_GPUIndirectDispatchCommand {clearGroupsX, 1, 1} (byte offset 48)
+// [16..19] : Tight screen-space bounding rect [minX, minY, maxX, maxY] of SW-routed leaves (byte offset 64)
+inline constexpr std::uint32_t adaptiveTerrainRasterQueueCommandWordCount = 20U;
+inline constexpr std::uint32_t adaptiveTerrainRasterQueueHardwareInstanceWordOffset = 1U;
+inline constexpr std::uint32_t adaptiveTerrainRasterQueueSkippedShadowWordOffset = 6U;
+inline constexpr std::uint32_t adaptiveTerrainRasterQueueSoftwareDispatchWordOffset = 8U;
+inline constexpr std::uint32_t adaptiveTerrainRasterQueueClearDispatchWordOffset = 12U;
+inline constexpr std::uint32_t adaptiveTerrainRasterQueueHardwareDrawByteOffset = 0U;
+inline constexpr std::uint32_t adaptiveTerrainRasterQueueSoftwareDispatchByteOffset =
+    adaptiveTerrainRasterQueueSoftwareDispatchWordOffset * sizeof(std::uint32_t);
+inline constexpr std::uint32_t adaptiveTerrainRasterQueueClearDispatchByteOffset =
+    adaptiveTerrainRasterQueueClearDispatchWordOffset * sizeof(std::uint32_t);
+
 // Resolution-independent angular error reference height [pixels] so 720p, 1080p, 1440p, 4K, and Retina displays
 // generate identical, deterministic quadtrees with sub-pixel silhouette fidelity (zero peak morphing or sawtooth!).
 inline constexpr float adaptiveTerrainCanonicalReferenceHeightPixels = 1080.0f;
