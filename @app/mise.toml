@@ -63,3 +63,20 @@ quiet = true
 depends = ["build-bench"]
 description = "Build and run deterministic 5s headless Seed 42 performance regression gate (JSON report + baseline check)"
 run = "{% if os() == 'windows' %}..\\.out\\app\\derivean-performance-benchmark.exe --baseline test\\performance-benchmark\\baseline_seed42.json --output ..\\.out\\bench\\latest.json{% else %}../.out/app/derivean-performance-benchmark --baseline test/performance-benchmark/baseline_seed42.json --output ../.out/bench/latest.json{% endif %}"
+
+[tasks.build-tour-verify]
+hide = true
+quiet = true
+run = """
+{% if os() == 'windows' %}
+(if not exist .xmake\\windows\\x64\\xmake.conf xmake f -m release -y) && xmake build -q derivean-planet-tour-verifier
+{% else %}
+([ -f .xmake/macosx/arm64/xmake.conf ] || xmake f -m release -y) && xmake build -q derivean-planet-tour-verifier
+{% endif %}
+"""
+
+[tasks.tour-verify]
+quiet = true
+depends = ["build-tour-verify"]
+description = "Run deterministic 10-stop Seed 42 Planet Tour Contact-Sheet, Zero-NaN HDR, GPU validation & Jolt fall-through verifier"
+run = "{% if os() == 'windows' %}..\\.out\\app\\derivean-planet-tour-verifier.exe --output-sheet ..\\.out\\tour\\contact_sheet.png --output-json ..\\.out\\tour\\latest.json{% else %}MTL_DEBUG_LAYER=1 ../.out/app/derivean-planet-tour-verifier --output-sheet ../.out/tour/contact_sheet.png --output-json ../.out/tour/latest.json{% endif %}"

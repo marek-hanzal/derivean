@@ -73,6 +73,11 @@ quiet = true
 description = "Run deterministic 5s headless Seed 42 performance regression gate (JSON report -> .out/bench/latest.json)"
 run = "mise -C @app run bench"
 
+[tasks.tour-verify]
+quiet = true
+description = "Run deterministic 10-stop Seed 42 Planet Tour Contact-Sheet & Zero-NaN/Validation/Jolt verifier (.out/tour/contact_sheet.png)"
+run = "mise -C @app run tour-verify"
+
 [tasks.clangd]
 description = "Generate compile_commands.json databases for clangd and clang-tidy under .out/clangd"
 dir = "{{ config_root }}"

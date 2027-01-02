@@ -1,4 +1,4 @@
-// Cohesive GPU Sparse 3D SDF renderer service (277 lines): coordinates toroidal ColumnContextClipmap updates,
+// Cohesive GPU Sparse 3D SDF renderer service (375 lines): coordinates toroidal ColumnContextClipmap updates,
 // 4-ring brick atlas baking, raymarch visibility dispatch, and 288 KiB collision bubble readback lifecycle.
 #include "sparse-sdf/service/SparseSignedDistanceRenderer.hpp"
 
@@ -268,8 +268,24 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
         if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
             double mesoDeltaMeters = 0.0;
             if (liveMesoSurfaceTilePool->sampleGroundElevationDeltaMeters(explorer.chartMeters.x,
-                                                                          explorer.chartMeters.y, mesoDeltaMeters)) {
-                bubbleRequest.centerChartMeters.y += static_cast<float>(mesoDeltaMeters);
+                                                                          explorer.chartMeters.y, mesoDeltaMeters) &&
+                std::isfinite(mesoDeltaMeters)) {
+                // Bias the 31.5 m vertical collision bubble toward meso-sculpted ground while strictly keeping the
+                // player's feet (+2.5 m) and head (+2.0 m) inside the bubble so high-relief peaks never deadlock WALK.
+                static_assert(engine::surfaceExplorer::surfacePlayerClearanceMeters + 4.5 <
+                              engine::surfaceExplorer::localCollisionFieldExtentElevationMeters);
+                const float playerFeetElevationMeters =
+                    observerChartMeters.y - static_cast<float>(engine::surfaceExplorer::eyeHeightMeters);
+                const float halfBubbleHeightMeters =
+                    0.5f * static_cast<float>(engine::surfaceExplorer::localCollisionFieldExtentElevationMeters);
+                const float minimumSafeCenterMeters =
+                    playerFeetElevationMeters +
+                    static_cast<float>(engine::surfaceExplorer::surfacePlayerClearanceMeters) + 2.0f -
+                    halfBubbleHeightMeters;
+                const float maximumSafeCenterMeters = playerFeetElevationMeters - 2.5f + halfBubbleHeightMeters;
+                bubbleRequest.centerChartMeters.y =
+                    std::clamp(bubbleRequest.centerChartMeters.y + static_cast<float>(mesoDeltaMeters),
+                               minimumSafeCenterMeters, maximumSafeCenterMeters);
             }
         }
         collisionBubbleController_.requestRefreshIfNeeded(bubbleRequest.centerChartMeters, explorer.up, explorer.east,

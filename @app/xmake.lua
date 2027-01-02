@@ -155,7 +155,8 @@ target("derivean-gpu-tests")
     set_policy("build.ccache", false)
     set_pcxxheader("xmake/ApplicationPrecompiledHeader.hpp")
     add_files("test/**.cpp")
-    remove_files("test/TerrainArchetypeShowcaseMain.cpp", "test/performance-benchmark/**.cpp")
+    remove_files("test/TerrainArchetypeShowcaseMain.cpp", "test/performance-benchmark/**.cpp",
+                 "test/planet-tour-verifier/**.cpp")
     add_includedirs("test", "../@simulation/test", "../@engine/test")
     add_deps("derivean-app-core")
     set_targetdir("../.out/app")
@@ -189,6 +190,22 @@ target("derivean-performance-benchmark")
     set_default(false)
     set_warnings("all", "extra")
     add_files("test/performance-benchmark/**.cpp")
+    add_includedirs("test")
+    add_deps("derivean-app-core")
+    set_targetdir("../.out/app")
+
+    if is_plat("macosx") then
+        add_frameworks("Cocoa", "Metal", "QuartzCore", "IOKit", "CoreVideo")
+        if is_mode("release") then
+            add_ldflags("-Wl,-dead_strip", {force = true})
+        end
+    end
+
+target("derivean-planet-tour-verifier")
+    set_kind("binary")
+    set_default(false)
+    set_warnings("all", "extra")
+    add_files("test/planet-tour-verifier/**.cpp")
     add_includedirs("test")
     add_deps("derivean-app-core")
     set_targetdir("../.out/app")

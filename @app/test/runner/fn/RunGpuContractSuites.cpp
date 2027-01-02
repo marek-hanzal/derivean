@@ -48,6 +48,7 @@ constexpr GpuContractSuite suites[]{
     {"surface-anchor-slots", "surfaceAnchorSlots", runDeviceContract<verifySurfaceAnchorSlotsGpu>},
     {"material-inventory", "materialInventory", runDeviceContract<verifyMaterialInventoryGpu>},
     {"performance-benchmark-gate", "performanceBenchmarkGate", runDeviceContract<verifyPerformanceBenchmarkGate>},
+    {"planet-tour-verifier", "planetTourVerifier", runDeviceContract<verifyPlanetTourVerifierContracts>},
 };
 
 } // namespace

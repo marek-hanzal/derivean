@@ -293,6 +293,10 @@ class PlanetSurfaceRenderer {
         return hdrBloom_;
     }
 
+    [[nodiscard]] const HdrBloomPostProcess& hdrBloomPostProcess() const noexcept {
+        return hdrBloom_;
+    }
+
     void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
         clockAndExposure_.currentLandingGeneration = landingGeneration;
     }

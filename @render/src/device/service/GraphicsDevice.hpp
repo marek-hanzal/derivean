@@ -26,7 +26,7 @@ class GraphicsDevice {
     GraphicsDevice(const GraphicsDevice&) = delete;
     GraphicsDevice& operator=(const GraphicsDevice&) = delete;
 
-    bool initialize(SDL_Window* window);
+    bool initialize(SDL_Window* window, bool enableGpuValidation = false);
     void shutdown() noexcept;
     void releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
     [[nodiscard]] SDL_GPUTexture* prepareDepthTarget(
@@ -84,6 +84,10 @@ class GraphicsDevice {
         return depthHeightPixels_;
     }
 
+    [[nodiscard]] bool gpuValidationEnabled() const noexcept {
+        return gpuValidationEnabled_;
+    }
+
     [[nodiscard]] std::size_t depthTargetAllocatedGpuBytes() const noexcept {
         return depthTexture_ != nullptr
                    ? static_cast<std::size_t>(depthWidthPixels_) * static_cast<std::size_t>(depthHeightPixels_) * 4ULL
@@ -99,6 +103,7 @@ class GraphicsDevice {
     SDL_GPUSampler* nearestClampSampler_ = nullptr;
     std::uint32_t depthWidthPixels_ = 0;
     std::uint32_t depthHeightPixels_ = 0;
+    bool gpuValidationEnabled_ = false;
 
     mutable std::mutex pipelineCacheMutex_;
     mutable std::unordered_map<engine::stringIdentifier::StringIdentifier, SDL_GPUGraphicsPipeline*,

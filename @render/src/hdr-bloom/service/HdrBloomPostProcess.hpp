@@ -43,6 +43,38 @@ class HdrBloomPostProcess final {
                upsamplePipeline_ != nullptr;
     }
 
+    [[nodiscard]] SDL_GPUTexture* hdrSceneTexture() const noexcept {
+        return hdrSceneTexture_;
+    }
+
+    [[nodiscard]] std::uint32_t hdrSceneWidthPixels() const noexcept {
+        return sceneWidthPixels_;
+    }
+
+    [[nodiscard]] std::uint32_t hdrSceneHeightPixels() const noexcept {
+        return sceneHeightPixels_;
+    }
+
+    [[nodiscard]] SDL_GPUTextureFormat hdrSceneFormat() const noexcept {
+        return hdrSceneTextureFormat;
+    }
+
+    [[nodiscard]] SDL_GPUTexture* bloomMipTexture(std::size_t mipIndex) const noexcept {
+        return mipIndex < bloomMips_.size() ? bloomMips_[mipIndex].texture : nullptr;
+    }
+
+    [[nodiscard]] std::uint32_t bloomMipWidthPixels(std::size_t mipIndex) const noexcept {
+        return mipIndex < bloomMips_.size() ? bloomMips_[mipIndex].widthPixels : 0U;
+    }
+
+    [[nodiscard]] std::uint32_t bloomMipHeightPixels(std::size_t mipIndex) const noexcept {
+        return mipIndex < bloomMips_.size() ? bloomMips_[mipIndex].heightPixels : 0U;
+    }
+
+    [[nodiscard]] SDL_GPUTextureFormat bloomMipFormat() const noexcept {
+        return bloomMipFormat_;
+    }
+
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         std::size_t totalBytes = 0U;
         if (hdrSceneTexture_ != nullptr) {

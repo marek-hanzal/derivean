@@ -50,9 +50,10 @@ GraphicsDevice::~GraphicsDevice() {
     shutdown();
 }
 
-bool GraphicsDevice::initialize(SDL_Window* window) {
+bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation) {
     window_ = window;
-    gpuDevice_ = SDL_CreateGPUDevice(embeddedGpuShaderFormat, false, nullptr);
+    gpuValidationEnabled_ = enableGpuValidation;
+    gpuDevice_ = SDL_CreateGPUDevice(embeddedGpuShaderFormat, enableGpuValidation, nullptr);
     if (gpuDevice_ == nullptr) {
         std::fprintf(stderr, "[render] SDL_CreateGPUDevice failed: %s\n", SDL_GetError());
         return false;
@@ -129,6 +130,7 @@ void GraphicsDevice::shutdown() noexcept {
     gpuDevice_ = nullptr;
     depthWidthPixels_ = 0U;
     depthHeightPixels_ = 0U;
+    gpuValidationEnabled_ = false;
 }
 
 void GraphicsDevice::releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept {

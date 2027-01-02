@@ -30,6 +30,7 @@ bool verifyLiveMesoPlanetIntegrationGpu(render::device::GraphicsDevice& graphics
 bool verifySurfaceAnchorSlotsGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyMaterialInventoryGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyPerformanceBenchmarkGate(render::device::GraphicsDevice& graphicsDevice);
+bool verifyPlanetTourVerifierContracts(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

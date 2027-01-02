@@ -79,7 +79,7 @@ inline void releaseProceduralPbrGpuResources(SDL_GPUDevice* device,
     const SDL_GPUTextureCreateInfo dummyDescription{
         .type = SDL_GPU_TEXTURETYPE_2D_ARRAY,
         .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-        .usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
+        .usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE,
         .width = 1U,
         .height = 1U,
         .layer_count_or_depth = 1U,
