@@ -16,6 +16,7 @@ enum class PlanetSurfaceTransientTextureIdentifier : std::uint32_t {
     FluidOpaqueColorCopy = 6U,
     FilmicHdrSceneTarget = 7U,
     FilmicBloomMipZero = 8U,
+    CoarseVrsRadiance = 9U,
 };
 
 // Canonical logical transient linear GPU buffer identifiers for a single planetary surface frame.
@@ -40,6 +41,7 @@ struct PlanetSurfaceTransientHandles {
     SDL_GPUTexture* skyAtmosphereInscatterTexture = nullptr;
     SDL_GPUTexture* fluidOpaqueColorCopyTexture = nullptr;
     SDL_GPUTexture* filmicBloomMipZeroTexture = nullptr;
+    SDL_GPUTexture* coarseVrsRadianceTexture = nullptr;
 
     SDL_GPUBuffer* hierarchicalDepthScratchBufferA = nullptr;
     SDL_GPUBuffer* hierarchicalDepthScratchBufferB = nullptr;

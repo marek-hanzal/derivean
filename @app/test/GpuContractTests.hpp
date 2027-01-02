@@ -46,6 +46,7 @@ bool verifyUnifiedMemoryFastPathGpu(render::device::GraphicsDevice& graphicsDevi
 bool verifyRadianceCascadesGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyRenderGraphTransientAliasingGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyHdrDisplayOutputGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyVariableRateShadingGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

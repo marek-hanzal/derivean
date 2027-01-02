@@ -27,6 +27,11 @@ struct PlanetSurfaceRendererTelemetry {
     double epipolarGodRaysPassMilliseconds = 0.0;
     double epipolarRaymarchedSampleFraction = 0.0;
     bool epipolarGodRaysActive = false;
+    std::uint32_t coarseVrsTileCount = 0U;
+    std::uint32_t fullRateTileCount = 0U;
+    double coarseVrsCoverageFraction = 0.0;
+    double vrsPassMilliseconds = 0.0;
+    bool variableRateShadingEnabled = false;
     temporalSuperResolution::TemporalSuperResolutionTelemetry temporalSuperResolution{};
     virtualTerrainTexturing::VirtualTerrainTexturingTelemetry virtualTerrainTexturing{};
     renderGraph::TransientPoolTelemetry renderGraphTransientPool{};

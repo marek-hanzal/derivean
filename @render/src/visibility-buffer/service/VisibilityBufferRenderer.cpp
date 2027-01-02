@@ -1,15 +1,17 @@
-// Cohesive RAII GPU service (360 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
-// occlusion pyramid, analytical compute resolve dispatch, 32x32 TBDR SIMD tile classification, and deferred shading.
+// Cohesive RAII GPU service (469 lines): owns portable 32-bit Visibility Buffer targets, shared Reversed-Z Hi-Z
+// occlusion pyramid, analytical compute resolve dispatch, 32x32 TBDR SIMD tile classification with Motion- & Fog-Guided
+// 2x2 Variable Rate Shading (VRS), half-resolution coarse VRS shading pass, and full-resolution deferred shading.
 #include "visibility-buffer/service/VisibilityBufferRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "visibility-buffer/fn/HierarchicalDepthPyramidHelpers.hpp"
 #include "visibility-buffer/fn/RecordVisibilityBufferPasses.hpp"
+#include "visibility-buffer/fn/VisibilityVariableRateTelemetryHelpers.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstring>
 
 namespace derivean::render::visibilityBuffer {
 
@@ -40,12 +42,17 @@ void VisibilityBufferRenderer::release() noexcept {
     detail::releaseVisibilityBufferResources(device_, resources_);
     detail::releaseHiZPyramidResources(device_, hiZResources_);
     fallbackTextures_.release(device_);
+    previousCameraHistory_ = {};
+    variableRateTelemetry_ = {};
+    nextVariableRateTelemetrySlotIndex_ = 0U;
     device_ = nullptr;
     linearClampSampler_ = nearestClampSampler_ = nullptr;
     pipelines_ = {};
     lastVisibilityPassEncodeMilliseconds_ = lastResolvePassEncodeMilliseconds_ =
         lastDeferredShadingEncodeMilliseconds_ = 0.0;
     hasValidTileClassification_ = false;
+    hasPreparedCoarseVrsPass_ = false;
+    hasPendingVariableRateTelemetrySnapshot_ = false;
 }
 
 void VisibilityBufferRenderer::finishSubmission(bool wasSubmitted) noexcept {
@@ -62,6 +69,29 @@ void VisibilityBufferRenderer::finishSubmission(bool wasSubmitted) noexcept {
         hiZResources_.hasValidPreviousFrame = true;
     }
     hiZResources_.hasPendingCommit = false;
+    if (wasSubmitted && previousCameraHistory_.hasPendingCommit) {
+        previousCameraHistory_.previousUnjitteredViewProjection =
+            previousCameraHistory_.pendingUnjitteredViewProjection;
+        previousCameraHistory_.previousEyeProjectedMeters = previousCameraHistory_.pendingEyeProjectedMeters;
+        previousCameraHistory_.previousCameraLookUnit = previousCameraHistory_.pendingCameraLookUnit;
+        previousCameraHistory_.previousFrameIdentity = previousCameraHistory_.pendingFrameIdentity;
+        previousCameraHistory_.hasValidPreviousFrame = true;
+    }
+    previousCameraHistory_.hasPendingCommit = false;
+    if (wasSubmitted && hasPendingVariableRateTelemetrySnapshot_) {
+        detail::enqueueVariableRateTelemetryReadback(device_, resources_, nextVariableRateTelemetrySlotIndex_,
+                                                     variableRateTelemetry_);
+    }
+    hasPendingVariableRateTelemetrySnapshot_ = false;
+}
+
+void VisibilityBufferRenderer::pollCompletedReadbacks() noexcept {
+    detail::pollVariableRateTelemetryReadbacks(device_, resources_, variableRateTelemetry_);
+}
+
+VariableRateShadingTelemetry VisibilityBufferRenderer::readbackVariableRateShadingTelemetrySynchronously() noexcept {
+    detail::waitAllVariableRateTelemetryReadbacks(device_, resources_, variableRateTelemetry_);
+    return variableRateTelemetry_;
 }
 
 bool VisibilityBufferRenderer::ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels,
@@ -71,6 +101,7 @@ bool VisibilityBufferRenderer::ensureResources(std::uint32_t widthPixels, std::u
                                                                                   resources_, transientOverrides);
     if (!alreadyAllocated) {
         hasValidTileClassification_ = false;
+        hasPreparedCoarseVrsPass_ = false;
     }
     const bool hiZReady = visibilityReady && detail::ensureHiZPyramidResourcesAllocated(
                                                  device_, widthPixels, heightPixels, hiZResources_,
@@ -177,9 +208,22 @@ void VisibilityBufferRenderer::stageHiZFrameCommit(const glm::mat4& viewProjecti
     hiZResources_.hasPendingCommit = true;
 }
 
+void VisibilityBufferRenderer::stageCameraMotionHistory(const glm::mat4& unjitteredViewProjectionMatrix,
+                                                        const glm::vec3& eyeProjectedMeters,
+                                                        const glm::vec3& cameraLookUnit,
+                                                        const world::SurfaceFrameIdentity& frameIdentity) noexcept {
+    previousCameraHistory_.pendingUnjitteredViewProjection = unjitteredViewProjectionMatrix;
+    previousCameraHistory_.pendingEyeProjectedMeters = eyeProjectedMeters;
+    previousCameraHistory_.pendingCameraLookUnit = cameraLookUnit;
+    previousCameraHistory_.pendingFrameIdentity = frameIdentity;
+    previousCameraHistory_.hasPendingCommit = true;
+}
+
 void VisibilityBufferRenderer::invalidateHiZHistory() noexcept {
     hiZResources_.hasValidPreviousFrame = false;
     hiZResources_.hasPendingCommit = false;
+    previousCameraHistory_.hasValidPreviousFrame = false;
+    previousCameraHistory_.hasPendingCommit = false;
 }
 
 bool VisibilityBufferRenderer::hasValidPreviousHiZ(const world::SurfaceFrameIdentity& currentFrameIdentity,
@@ -191,6 +235,13 @@ bool VisibilityBufferRenderer::hasValidPreviousHiZ(const world::SurfaceFrameIden
     return detail::isPreviousHiZReusableForCamera(hiZResources_, currentFrameIdentity, currentEyeProjectedMeters,
                                                   currentCameraLookUnit, currentViewport, targetWidthPixels,
                                                   targetHeightPixels);
+}
+
+bool VisibilityBufferRenderer::hasValidPreviousCameraMotion(const world::SurfaceFrameIdentity& currentFrameIdentity,
+                                                            const glm::vec3& currentEyeProjectedMeters,
+                                                            const glm::vec3& currentCameraLookUnit) const noexcept {
+    return detail::isPreviousCameraHistoryValidForMotion(previousCameraHistory_, currentFrameIdentity,
+                                                         currentEyeProjectedMeters, currentCameraLookUnit);
 }
 
 bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
@@ -224,9 +275,12 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
                                                     fallbackTextures_, linearClampSampler_, channelBindings,
                                                     groupCountX, groupCountY);
     SDL_EndGPUComputePass(computePass);
-    hasValidTileClassification_ = classifyDeferredTiles && detail::recordDeferredTileClassificationComputePass(
-                                                               commandBuffer, pipelines_, resources_, fallbackTextures_,
-                                                               cameraFrameUniforms, surfaceUniforms, nullptr);
+    hasPreparedCoarseVrsPass_ = false;
+    hasValidTileClassification_ =
+        classifyDeferredTiles &&
+        detail::recordDeferredTileClassificationComputePass(commandBuffer, pipelines_, resources_, fallbackTextures_,
+                                                            linearClampSampler_, cameraFrameUniforms, surfaceUniforms,
+                                                            nullptr, VariableRateShadingClassificationInputs{});
     lastResolvePassEncodeMilliseconds_ =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     return true;
@@ -235,11 +289,98 @@ bool VisibilityBufferRenderer::recordResolveVisibilitySurfacePass(
 bool VisibilityBufferRenderer::recordClassifyDeferredShadingTilesPass(
     SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
     const world::PlanetSurfaceUniforms& surfaceUniforms,
-    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer) noexcept {
+    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer,
+    const VariableRateShadingClassificationInputs& variableRateInputs) noexcept {
+    pollCompletedReadbacks();
+    hasPreparedCoarseVrsPass_ = false;
+    variableRateTelemetry_.variableRateShadingEnabled = variableRateInputs.enableVariableRateShading;
+    variableRateTelemetry_.vrsPassMilliseconds = 0.0;
     hasValidTileClassification_ = detail::recordDeferredTileClassificationComputePass(
-        commandBuffer, pipelines_, resources_, fallbackTextures_, cameraFrameUniforms, surfaceUniforms,
-        virtualTerrainTexturingRenderer);
+        commandBuffer, pipelines_, resources_, fallbackTextures_, linearClampSampler_, cameraFrameUniforms,
+        surfaceUniforms, virtualTerrainTexturingRenderer, variableRateInputs);
+    hasPendingVariableRateTelemetrySnapshot_ =
+        hasValidTileClassification_ && variableRateInputs.captureTelemetryCounters;
     return hasValidTileClassification_;
+}
+
+bool VisibilityBufferRenderer::recordCoarseVariableRateShadingPass(
+    SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
+    const world::PlanetSurfaceUniforms& surfaceUniforms, const DeferredSurfaceShadingBindings& bindings) noexcept {
+    hasPreparedCoarseVrsPass_ = false;
+    variableRateTelemetry_.vrsPassMilliseconds = 0.0;
+    if (!hasValidTileClassification_ || commandBuffer == nullptr || resources_.coarseVrsRadianceTexture == nullptr ||
+        resources_.deferredTileIndirectDrawBuffer == nullptr ||
+        resources_.deferredClassifiedTileRecordsBuffer == nullptr || resources_.deferredTileCapacityPerBin == 0U ||
+        resources_.visibilityDepthBuffer == nullptr || resources_.resolvedSurfaceBuffer == nullptr) {
+        return false;
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    const SDL_GPUColorTargetInfo coarseColorTarget{
+        .texture = resources_.coarseVrsRadianceTexture,
+        .clear_color = SDL_FColor{0.0f, 0.0f, 0.0f, 1.0f},
+        .load_op = SDL_GPU_LOADOP_DONT_CARE,
+        .store_op = SDL_GPU_STOREOP_STORE,
+    };
+    SDL_GPURenderPass* coarsePass = SDL_BeginGPURenderPass(commandBuffer, &coarseColorTarget, 1U, nullptr);
+    if (coarsePass == nullptr) {
+        return false;
+    }
+    const std::uint32_t viewportWidthPixels = cameraFrameUniforms.viewportExtentAndReserved.x > 0U
+                                                  ? cameraFrameUniforms.viewportExtentAndReserved.x
+                                                  : resources_.widthPixels;
+    const std::uint32_t viewportHeightPixels = cameraFrameUniforms.viewportExtentAndReserved.y > 0U
+                                                   ? cameraFrameUniforms.viewportExtentAndReserved.y
+                                                   : resources_.heightPixels;
+    const std::uint32_t halfViewportWidthPixels =
+        std::min(std::max(1U, (viewportWidthPixels + 1U) / 2U), resources_.coarseVrsWidthPixels);
+    const std::uint32_t halfViewportHeightPixels =
+        std::min(std::max(1U, (viewportHeightPixels + 1U) / 2U), resources_.coarseVrsHeightPixels);
+    const SDL_GPUViewport halfViewport{
+        0.0f, 0.0f, static_cast<float>(halfViewportWidthPixels), static_cast<float>(halfViewportHeightPixels),
+        0.0f, 1.0f};
+    const SDL_Rect halfScissor{0, 0, static_cast<int>(halfViewportWidthPixels),
+                               static_cast<int>(halfViewportHeightPixels)};
+    SDL_SetGPUViewport(coarsePass, &halfViewport);
+    SDL_SetGPUScissor(coarsePass, &halfScissor);
+
+    const bool proceduralPbrCacheReady = detail::bindDeferredShadingCommonResources(
+        coarsePass, commandBuffer, cameraFrameUniforms, surfaceUniforms, bindings, resources_, fallbackTextures_,
+        linearClampSampler_, nearestClampSampler_);
+    SDL_BindGPUVertexStorageBuffers(coarsePass, 0U, &resources_.deferredClassifiedTileRecordsBuffer, 1U);
+    const std::uint32_t capacity = resources_.deferredTileCapacityPerBin;
+    SDL_GPUBuffer* indirectBuffer = resources_.deferredTileIndirectDrawBuffer;
+    if (proceduralPbrCacheReady) {
+        detail::recordClassifiedDeferredTileBinDraw(
+            coarsePass, commandBuffer, pipelines_.deferredTileCoarseFastVirtualTerrainHdrPipeline, indirectBuffer,
+            deferredTileBinCoarseFastVirtualTerrain, capacity, true, true);
+        detail::recordClassifiedDeferredTileBinDraw(
+            coarsePass, commandBuffer, pipelines_.deferredTileCoarseFastDrySingleHdrPipeline, indirectBuffer,
+            deferredTileBinCoarseFastDrySingleHorizontal, capacity, true, true);
+        detail::recordClassifiedDeferredTileBinDraw(coarsePass, commandBuffer,
+                                                    pipelines_.deferredTileCoarseFastDryDualHdrPipeline, indirectBuffer,
+                                                    deferredTileBinCoarseFastDryDualHorizontal, capacity, true, true);
+        detail::recordClassifiedDeferredTileBinDraw(
+            coarsePass, commandBuffer, pipelines_.deferredTileCoarseFastWetSingleHdrPipeline, indirectBuffer,
+            deferredTileBinCoarseFastWetSingleHorizontal, capacity, true, true);
+        detail::recordClassifiedDeferredTileBinDraw(
+            coarsePass, commandBuffer, pipelines_.deferredTileCoarseFastDryTriplanarHdrPipeline, indirectBuffer,
+            deferredTileBinCoarseFastDryTriplanar, capacity, true, true);
+        detail::recordClassifiedDeferredTileBinDraw(coarsePass, commandBuffer,
+                                                    pipelines_.deferredTileCoarseGeneralFastFroxelHdrPipeline,
+                                                    indirectBuffer, deferredTileBinCoarseGeneral, capacity, true, true);
+    } else {
+        for (std::uint32_t binOffset = 0U; binOffset < deferredFullRateTileBinCount; ++binOffset) {
+            detail::recordClassifiedDeferredTileBinDraw(
+                coarsePass, commandBuffer, pipelines_.deferredTileCoarseGeneralFastFroxelHdrPipeline, indirectBuffer,
+                deferredFullRateTileBinCount + binOffset, capacity, binOffset == 0U, true);
+        }
+    }
+    SDL_EndGPURenderPass(coarsePass);
+    variableRateTelemetry_.vrsPassMilliseconds =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    hasPreparedCoarseVrsPass_ = true;
+    return true;
 }
 
 void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
@@ -269,60 +410,14 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
         return;
     }
     const auto started = std::chrono::steady_clock::now();
-    detail::bindDeferredShadingSamplers(renderPass, bindings.surfaceClipmap, bindings.volumetricCloudNoise,
-                                        bindings.atmosphereLookupTextures, bindings.sparseSignedDistanceRenderer,
-                                        bindings.proceduralPbrTextureCache, bindings.virtualShadowMapRenderer,
-                                        bindings.contactShadowsRenderer, bindings.visibilityBitmaskOcclusionRenderer,
-                                        bindings.virtualTerrainTexturingRenderer, bindings.radianceCascadesRenderer,
-                                        fallbackTextures_, linearClampSampler_, nearestClampSampler_);
-    SDL_GPUBuffer* sparseSdfGridStateBuffer =
-        (bindings.sparseSignedDistanceRenderer != nullptr &&
-         bindings.sparseSignedDistanceRenderer->isActiveForCurrentFrame() &&
-         bindings.sparseSignedDistanceRenderer->gridStateStorageBuffer() != nullptr)
-            ? bindings.sparseSignedDistanceRenderer->gridStateStorageBuffer()
-            : fallbackTextures_.fallbackSparseSdfGridStateBuffer;
-    SDL_GPUBuffer* virtualShadowPageTableBuffer =
-        (bindings.virtualShadowMapRenderer != nullptr && bindings.virtualShadowMapRenderer->isActiveForCurrentFrame() &&
-         bindings.virtualShadowMapRenderer->virtualPageTableBuffer() != nullptr)
-            ? bindings.virtualShadowMapRenderer->virtualPageTableBuffer()
-            : fallbackTextures_.fallbackVirtualShadowPageTableBuffer;
-    const bool virtualTerrainActive = bindings.virtualTerrainTexturingRenderer != nullptr &&
-                                      bindings.virtualTerrainTexturingRenderer->isActiveForCurrentFrame() &&
-                                      bindings.virtualTerrainTexturingRenderer->stateStorageBuffer() != nullptr &&
-                                      bindings.virtualTerrainTexturingRenderer->virtualPageTableBuffer() != nullptr;
-    SDL_GPUBuffer* virtualTerrainStateBuffer = virtualTerrainActive
-                                                   ? bindings.virtualTerrainTexturingRenderer->stateStorageBuffer()
-                                                   : fallbackTextures_.fallbackVirtualTerrainStateBuffer;
-    SDL_GPUBuffer* virtualTerrainPageTableBuffer =
-        virtualTerrainActive ? bindings.virtualTerrainTexturingRenderer->virtualPageTableBuffer()
-                             : fallbackTextures_.fallbackVirtualTerrainPageTableBuffer;
-    const std::array<SDL_GPUBuffer*, 6U> fragmentStorageBuffers{
-        resources_.visibilityDepthBuffer, resources_.resolvedSurfaceBuffer, sparseSdfGridStateBuffer,
-        virtualShadowPageTableBuffer,     virtualTerrainStateBuffer,        virtualTerrainPageTableBuffer,
-    };
-    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 6U);
-
-    const world::AtmosphereLookupSamplingUniforms resolvedLookup = bindings.atmosphereLookupUniforms != nullptr
-                                                                       ? *bindings.atmosphereLookupUniforms
-                                                                       : world::AtmosphereLookupSamplingUniforms{};
-    const proceduralPbrCache::ProceduralPbrCacheUniforms resolvedProceduralPbr =
-        bindings.proceduralPbrTextureCache != nullptr ? bindings.proceduralPbrTextureCache->cacheUniforms()
-                                                      : proceduralPbrCache::ProceduralPbrCacheUniforms{};
-    const virtualShadowMaps::VirtualShadowMapUniforms resolvedVirtualShadow =
-        (bindings.virtualShadowMapRenderer != nullptr && bindings.virtualShadowMapRenderer->isActiveForCurrentFrame())
-            ? bindings.virtualShadowMapRenderer->currentUniforms()
-            : virtualShadowMaps::VirtualShadowMapUniforms{};
-    SDL_PushGPUVertexUniformData(commandBuffer, 0U, &cameraFrameUniforms, sizeof(cameraFrameUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &surfaceUniforms, sizeof(surfaceUniforms));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 1U, &resolvedLookup, sizeof(resolvedLookup));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 2U, &resolvedProceduralPbr, sizeof(resolvedProceduralPbr));
-    SDL_PushGPUFragmentUniformData(commandBuffer, 3U, &resolvedVirtualShadow, sizeof(resolvedVirtualShadow));
+    const bool proceduralPbrCacheReady = detail::bindDeferredShadingCommonResources(
+        renderPass, commandBuffer, cameraFrameUniforms, surfaceUniforms, bindings, resources_, fallbackTextures_,
+        linearClampSampler_, nearestClampSampler_);
 
     if (tilePathAvailable) {
         SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &resources_.deferredClassifiedTileRecordsBuffer, 1U);
         const std::uint32_t capacity = resources_.deferredTileCapacityPerBin;
         SDL_GPUBuffer* indirectBuffer = resources_.deferredTileIndirectDrawBuffer;
-        const bool proceduralPbrCacheReady = resolvedProceduralPbr.cacheStatusAndCounts.x != 0U;
         if (useClayFastPipeline) {
             detail::recordClassifiedDeferredTileBinDraw(renderPass, commandBuffer,
                                                         pipelines_.deferredTileClayHdrPipeline, indirectBuffer,
@@ -347,11 +442,21 @@ void VisibilityBufferRenderer::recordDeferredSurfaceShadingDraw(
                                                         pipelines_.deferredTileGeneralFastFroxelHdrPipeline,
                                                         indirectBuffer, deferredTileBinGeneral, capacity, true);
         } else {
-            for (std::uint32_t binIndex = 0U; binIndex < deferredTileBinCount; ++binIndex) {
+            for (std::uint32_t binIndex = 0U; binIndex < deferredFullRateTileBinCount; ++binIndex) {
                 detail::recordClassifiedDeferredTileBinDraw(renderPass, commandBuffer,
                                                             pipelines_.deferredTileGeneralFastFroxelHdrPipeline,
                                                             indirectBuffer, binIndex, capacity, binIndex == 0U);
             }
+        }
+        if (hasPreparedCoarseVrsPass_ && !useClayFastPipeline && resources_.coarseVrsRadianceTexture != nullptr &&
+            pipelines_.deferredTileCoarseVrsCompositeHdrPipeline != nullptr) {
+            const SDL_GPUTextureSamplerBinding coarseRadianceSampler{resources_.coarseVrsRadianceTexture,
+                                                                     linearClampSampler_};
+            SDL_BindGPUFragmentSamplers(renderPass, 0U, &coarseRadianceSampler, 1U);
+            SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, &resources_.visibilityDepthBuffer, 1U);
+            detail::recordClassifiedDeferredTileBinDraw(
+                renderPass, commandBuffer, pipelines_.deferredTileCoarseVrsCompositeHdrPipeline, indirectBuffer,
+                deferredTileBinCoarseVrsComposite, capacity, true, false);
         }
     } else {
         SDL_BindGPUGraphicsPipeline(renderPass, fullscreenPipeline);

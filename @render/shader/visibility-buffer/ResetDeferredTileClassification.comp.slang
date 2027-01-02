@@ -1,4 +1,4 @@
-// Resets the 6 indirect draw command slots for SIMD-classified Deferred Visibility Buffer tile bins directly on GPU.
+// Resets all 13 indirect draw command slots (6 full-rate, 6 coarse 2x2 VRS, 1 coarse composite) directly on GPU.
 #include "visibility-buffer/WaveTileClassificationCommon.slang"
 
 #ifdef DERIVEAN_DXIL
@@ -7,7 +7,7 @@ RWStructuredBuffer<uint> indirectDrawCommands : register(u0, space1);
 [[vk::binding(0, 1)]] RWStructuredBuffer<uint> indirectDrawCommands;
 #endif
 
-[numthreads(8, 1, 1)]
+[numthreads(16, 1, 1)]
 [shader("compute")]
 void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const uint binIndex = threadIdentifier.x;

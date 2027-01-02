@@ -49,6 +49,10 @@ class AtmosphereLookupTextures final {
         return directTransmittanceTexture_;
     }
 
+    [[nodiscard]] SDL_GPUTexture* aerialOpticalDepthTexture() const noexcept {
+        return aerialOpticalDepthTexture_;
+    }
+
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
         const std::size_t froxelVolumeBytes = static_cast<std::size_t>(aerialPerspectiveFroxelWidthTexels) *
                                               static_cast<std::size_t>(aerialPerspectiveFroxelHeightTexels) *

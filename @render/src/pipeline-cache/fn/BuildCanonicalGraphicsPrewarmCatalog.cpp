@@ -1,5 +1,6 @@
-// Cohesive canonical graphics pipeline pre-warm catalog (298 lines): registers all shipping surface, deferred tile,
-// sky, fluid, shadow, horizon panorama, epipolar god rays, TSR RCAS, SDR/EDR/HDR10 filmic composite, and UI PSOs.
+// Cohesive canonical graphics pipeline pre-warm catalog (325 lines): registers all shipping surface, deferred tile,
+// coarse VRS, sky, fluid, shadow, horizon panorama, epipolar god rays, TSR RCAS, SDR/EDR/HDR10 filmic composite, and UI
+// PSOs.
 #include "pipeline-cache/fn/BuildCanonicalGraphicsPrewarmCatalog.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -151,6 +152,32 @@ void appendDeferredAndVirtualShadowTasks(SDL_GPUTextureFormat swapchainFormat,
                         "shader/visibility-buffer/DeferredTileGeneralFastFroxel.frag");
     pushDeferredTileHdr("visibility-buffer-tile-clay", "shader/visibility-buffer/DeferredTileClay.frag");
 
+    const auto pushDeferredCoarseVrsTileHdr = [&](CompileTimeStringIdentifier cacheIdentifier,
+                                                  CompileTimeStringIdentifier fragmentPath) {
+        pushGraphicsTask(tasksOut, cacheIdentifier.debugTextView(), hdrFormat, 1U,
+                         [cacheIdentifier, fragmentPath](const device::GraphicsDevice& graphicsDevice) {
+                             return visibilityBuffer::acquireDeferredCoarseVrsShadingPipeline(
+                                        graphicsDevice, cacheIdentifier, hdrFormat, fragmentPath, 4U) != nullptr;
+                         });
+    };
+    pushDeferredCoarseVrsTileHdr("visibility-buffer-tile-coarse-fast-virtual-terrain",
+                                 "shader/visibility-buffer/DeferredTileCoarseFastVirtualTerrain.frag");
+    pushDeferredCoarseVrsTileHdr("visibility-buffer-tile-coarse-fast-dry-single",
+                                 "shader/visibility-buffer/DeferredTileCoarseFastDrySingle.frag");
+    pushDeferredCoarseVrsTileHdr("visibility-buffer-tile-coarse-fast-dry-dual",
+                                 "shader/visibility-buffer/DeferredTileCoarseFastDryDual.frag");
+    pushDeferredCoarseVrsTileHdr("visibility-buffer-tile-coarse-fast-wet-single",
+                                 "shader/visibility-buffer/DeferredTileCoarseFastWetSingle.frag");
+    pushDeferredCoarseVrsTileHdr("visibility-buffer-tile-coarse-fast-dry-triplanar",
+                                 "shader/visibility-buffer/DeferredTileCoarseFastDryTriplanar.frag");
+    pushDeferredCoarseVrsTileHdr("visibility-buffer-tile-coarse-general-fast-froxel",
+                                 "shader/visibility-buffer/DeferredTileCoarseGeneralFastFroxel.frag");
+    pushGraphicsTask(tasksOut, "visibility-buffer-tile-coarse-vrs-composite", hdrFormat, 1U,
+                     [](const device::GraphicsDevice& graphicsDevice) {
+                         return visibilityBuffer::acquireDeferredCoarseVrsCompositePipeline(graphicsDevice,
+                                                                                            hdrFormat) != nullptr;
+                     });
+
     pushGraphicsTask(tasksOut, "virtual-shadow-maps-clear-dirty-pages", SDL_GPU_TEXTUREFORMAT_D32_FLOAT, 1U,
                      [](const device::GraphicsDevice& graphicsDevice) {
                          constexpr device::ShaderLoadSpecification vertexSpecification{
@@ -193,7 +220,7 @@ void appendCanonicalGraphicsPipelinePrewarmTasks(SDL_GPUTextureFormat swapchainF
                                                  std::vector<PipelinePrewarmTask>& tasksOut) {
     constexpr SDL_GPUTextureFormat hdrFormat = filmicPostProcess::hdrSceneTextureFormat;
     constexpr SDL_GPUTextureFormat fluidHdrFormat = gpuFluid::gpuFluidHdrColorFormat;
-    tasksOut.reserve(tasksOut.size() + 40U);
+    tasksOut.reserve(tasksOut.size() + 48U);
 
     // Tier 0: Orbital globe + Filmic post-process pipelines.
     forEachDistinctTargetFormat(hdrFormat, swapchainFormat, [&](SDL_GPUTextureFormat targetFormat) {

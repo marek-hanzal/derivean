@@ -1,4 +1,4 @@
-// Cohesive Deferred Surface Shading Body (514 lines): single shared fragment entry point across Fullscreen
+// Cohesive Deferred Surface Shading Body (540 lines): single shared fragment entry point across Fullscreen
 // Clay/FastFroxel/Full and 32x32 TBDR SIMD-classified tile-binned FastVirtualTerrain/FastDrySingle/FastDryDual/
 // FastWetSingle/FastDryTriplanar/General/Clay PSOs, stacking Sparse Virtual Terrain Texturing (#732), Virtual Shadow
 // Maps, Visibility Bitmask AO & 1-bounce micro-bounce (#810), native fp16 wave math & octahedral normals (#820), and
@@ -159,12 +159,16 @@ struct DeferredFullscreenFragmentInput {
     nointerpolation uint2 targetDimensions : TEXCOORD2;
 #ifdef DERIVEAN_DEFERRED_TILE_QUAD_INPUT
     nointerpolation uint packedTileMetadata : TEXCOORD3;
+    nointerpolation uint2 viewportOrigin : TEXCOORD4;
+    nointerpolation uint2 tileCoordinate : TEXCOORD5;
 #endif
 };
 
 struct DeferredSurfaceShadingOutput {
     half4 color : SV_Target;
+#ifndef DERIVEAN_DEFERRED_COARSE_VRS_HALF_RES
     float depth : SV_Depth;
+#endif
 };
 
 uint loadDeferredVisibilityDepthBits(uint pixelLinearIndex) {
@@ -239,7 +243,13 @@ half3 composeDeferredFastFroxelAtmosphereHalf(
 
 [shader("fragment")]
 DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input) {
+#ifdef DERIVEAN_DEFERRED_COARSE_VRS_HALF_RES
+    const uint2 pixelCoordinate = input.viewportOrigin + uint2(floor(input.clipPosition.xy)) * 2u;
+    const float2 shadingScreenPositionPixels = float2(pixelCoordinate) + float2(0.5, 0.5);
+#else
     const uint2 pixelCoordinate = uint2(floor(input.clipPosition.xy));
+    const float2 shadingScreenPositionPixels = input.clipPosition.xy;
+#endif
     const bool pixelInBounds =
         pixelCoordinate.x < input.targetDimensions.x && pixelCoordinate.y < input.targetDimensions.y;
     const uint pixelLinearIndex = pixelInBounds ? (pixelCoordinate.y * input.targetDimensions.x + pixelCoordinate.x) : 0u;
@@ -373,9 +383,10 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         screenSpaceContactShadow, bentAmbientNormalUnit, screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive,
         visibilityBitmaskOcclusion, visibilityBitmaskMicroBounceRgb, radianceCascadesActive,
         radianceCascadesIndirectRgb, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
-        virtualShadowPageTableBuffer, visibilityChannelGpuTerrainMeshlet, false, false, false, input.clipPosition.xy,
-        anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters,
-        radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
+        virtualShadowPageTableBuffer, visibilityChannelGpuTerrainMeshlet, false, false, false,
+        shadingScreenPositionPixels, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters,
+        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters,
+        eyeDistanceMeters);
     const ResolvedSurfaceSample sample = loadDeferredResolvedSurfaceSample(pixelLinearIndex);
 #ifdef DERIVEAN_DEFERRED_TILE_VIRTUAL_TERRAIN_ONLY
     const float3 reflectedRadiance = evaluateDeferredVirtualTerrainOnlyRadiance(
@@ -395,9 +406,12 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
 #endif
     const half3 surfaceRadianceHalf = composeDeferredFastFroxelAtmosphereHalf(
         reflectedRadiance, float3(0.0, 0.0, 0.0), surfacePointMeters, surfaceOffsetFromEyeMeters, eyeDistanceMeters,
-        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, input.clipPosition.xy, lighting.atmospherePressureScale);
+        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, shadingScreenPositionPixels,
+        lighting.atmospherePressureScale);
     DeferredSurfaceShadingOutput output;
+#ifndef DERIVEAN_DEFERRED_COARSE_VRS_HALF_RES
     output.depth = deviceDepth;
+#endif
     output.color = half4(resolveSurfaceDisplayOutput(
         float3(surfaceRadianceHalf), 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
     return output;
@@ -425,7 +439,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive, visibilityBitmaskOcclusion,
         visibilityBitmaskMicroBounceRgb, radianceCascadesActive, radianceCascadesIndirectRgb,
         atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer,
-        channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft, input.clipPosition.xy,
+        channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft, shadingScreenPositionPixels,
         anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters,
         radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
 
@@ -483,14 +497,17 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
 #endif
 
     DeferredSurfaceShadingOutput output;
+#ifndef DERIVEAN_DEFERRED_COARSE_VRS_HALF_RES
     output.depth = deviceDepth;
+#endif
 #ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
     const float3 emissionRadiance = useDirectEmissionRadiance
         ? directEmissionRadiance
         : resolveSurfaceEmissionRadiance(resolvedEmissionTemperatureKelvin, uniforms.ambientMoltenSkinParameters);
     const half3 surfaceRadianceHalf = composeDeferredFastFroxelAtmosphereHalf(
         reflectedRadiance, emissionRadiance, surfacePointMeters, surfaceOffsetFromEyeMeters, eyeDistanceMeters,
-        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, input.clipPosition.xy, lighting.atmospherePressureScale);
+        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, shadingScreenPositionPixels,
+        lighting.atmospherePressureScale);
     output.color = half4(resolveSurfaceDisplayOutput(
         float3(surfaceRadianceHalf), 1.0, uniforms.cameraExposureScale, uniforms.linearHdrOutput > 0.5));
     return output;

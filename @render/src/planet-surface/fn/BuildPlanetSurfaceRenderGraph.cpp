@@ -1,4 +1,4 @@
-// Cohesive planetary surface render-graph topology declaration and handle binder (420 lines): maps every intra-frame
+// Cohesive planetary surface render-graph topology declaration and handle binder (439 lines): maps every intra-frame
 // transient texture and work buffer across Visibility, Hi-Z, VSM, SVT, Deferred Tile Classification, VBAO, Radiance
 // Cascades, Atmospheric Sky, Translucent Fluid, Epipolar God Rays, TSR, and Filmic Bloom into one declarative
 // Frostbite FrameGraph definition (O'Donnell GDC 2017; docs/credits.md).
@@ -127,6 +127,9 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
                                   false, true});
     }
     if (inputs.useLinearHdrPipeline) {
+        graph.textures.push_back({textureId(PlanetSurfaceTransientTextureIdentifier::CoarseVrsRadiance),
+                                  "CoarseVrsRadiance", filmicPostProcess::hdrSceneTextureFormat, colorSampledUsage,
+                                  halfWidthPixels, halfHeightPixels, 1U, SDL_GPU_SAMPLECOUNT_1, false, true});
         graph.textures.push_back({textureId(PlanetSurfaceTransientTextureIdentifier::FluidOpaqueColorCopy),
                                   "FluidOpaqueColorCopy", filmicPostProcess::hdrSceneTextureFormat, colorSampledUsage,
                                   halfWidthPixels, halfHeightPixels, 1U, SDL_GPU_SAMPLECOUNT_1, false, true});
@@ -250,6 +253,16 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
          {}},
     };
 
+    if (inputs.useLinearHdrPipeline) {
+        graph.passes.push_back({18U,
+                                "CoarseVariableRateShading",
+                                {textureId(PlanetSurfaceTransientTextureIdentifier::VisibilityBitmaskFiltered)},
+                                {textureId(PlanetSurfaceTransientTextureIdentifier::CoarseVrsRadiance)},
+                                {bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredTileIndirectDraw),
+                                 bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredClassifiedTileRecords)},
+                                {}});
+    }
+
     if (skyInscatterActive) {
         graph.passes.push_back({19U,
                                 "SkyAtmosphereLayer",
@@ -267,6 +280,10 @@ renderGraph::RenderGraphDefinition buildPlanetSurfaceRenderGraphDefinition(
         .readBufferIdentifiers = {bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredTileIndirectDraw),
                                   bufferId(PlanetSurfaceTransientBufferIdentifier::DeferredClassifiedTileRecords)},
     };
+    if (inputs.useLinearHdrPipeline) {
+        deferredCompositePass.readTextureIdentifiers.push_back(
+            textureId(PlanetSurfaceTransientTextureIdentifier::CoarseVrsRadiance));
+    }
     if (skyInscatterActive) {
         deferredCompositePass.readTextureIdentifiers.push_back(
             textureId(PlanetSurfaceTransientTextureIdentifier::SkyAtmosphereInscatter));
@@ -391,6 +408,8 @@ bool preparePlanetSurfaceTransientPoolHandles(renderGraph::TransientGpuResourceP
                 toTransientResourceIdentifier(PlanetSurfaceTransientTextureIdentifier::FluidOpaqueColorCopy)),
             .filmicBloomMipZeroTexture = transientPool.resolveTexture(
                 toTransientResourceIdentifier(PlanetSurfaceTransientTextureIdentifier::FilmicBloomMipZero)),
+            .coarseVrsRadianceTexture = transientPool.resolveTexture(
+                toTransientResourceIdentifier(PlanetSurfaceTransientTextureIdentifier::CoarseVrsRadiance)),
             .hierarchicalDepthScratchBufferA = transientPool.resolveBuffer(
                 toTransientResourceIdentifier(PlanetSurfaceTransientBufferIdentifier::HierarchicalDepthScratchA)),
             .hierarchicalDepthScratchBufferB = transientPool.resolveBuffer(

@@ -1,4 +1,4 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (337 lines): owns fallback textures/buffers and
+// Cohesive Visibility Buffer GPU resource & fallback allocator (450 lines): owns fallback textures/buffers and
 // resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, surfel, and
 // 32x32 TBDR SIMD tile-classification indirect draw buffers.
 #pragma once
@@ -202,6 +202,9 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         if (resources.ownsHardwareDepthTexture && resources.visibilityHardwareDepthTexture != nullptr) {
             SDL_ReleaseGPUTexture(device, resources.visibilityHardwareDepthTexture);
         }
+        if (resources.ownsCoarseVrsRadianceTexture && resources.coarseVrsRadianceTexture != nullptr) {
+            SDL_ReleaseGPUTexture(device, resources.coarseVrsRadianceTexture);
+        }
         if (resources.visibilityDepthBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.visibilityDepthBuffer);
         }
@@ -217,6 +220,18 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         if (resources.ownsDeferredClassifiedTileRecordsBuffer &&
             resources.deferredClassifiedTileRecordsBuffer != nullptr) {
             SDL_ReleaseGPUBuffer(device, resources.deferredClassifiedTileRecordsBuffer);
+        }
+        if (resources.vrsTelemetrySnapshotBuffer != nullptr) {
+            SDL_ReleaseGPUBuffer(device, resources.vrsTelemetrySnapshotBuffer);
+        }
+        for (VariableRateShadingTelemetryReadbackSlot& slot : resources.vrsTelemetryRingSlots) {
+            if (slot.pendingFence != nullptr) {
+                SDL_WaitForGPUFences(device, true, &slot.pendingFence, 1U);
+                SDL_ReleaseGPUFence(device, slot.pendingFence);
+            }
+            if (slot.downloadTransferBuffer != nullptr) {
+                SDL_ReleaseGPUTransferBuffer(device, slot.downloadTransferBuffer);
+            }
         }
     }
     resources = {};
@@ -237,13 +252,15 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
     const std::uint32_t tileGridHeight =
         (heightPixels + deferredShadingTileSizePixels - 1U) / deferredShadingTileSizePixels;
     const std::uint32_t tileCapacityPerBin = std::max(tileGridWidth * tileGridHeight, 1U);
+    const std::uint32_t halfWidthPixels = std::max(1U, (widthPixels + 1U) / 2U);
+    const std::uint32_t halfHeightPixels = std::max(1U, (heightPixels + 1U) / 2U);
 
     // Fast path when core persistent/full-resolution buffers already match the requested backing extent and only
     // transient override bindings changed (for example switching aliasing modes or external depth targets).
-    const bool coreBuffersMatch = resources.visibilityPayloadTexture != nullptr &&
-                                  resources.visibilityDepthBuffer != nullptr &&
-                                  resources.resolvedSurfaceBuffer != nullptr && resources.widthPixels == widthPixels &&
-                                  resources.heightPixels == heightPixels;
+    const bool coreBuffersMatch =
+        resources.visibilityPayloadTexture != nullptr && resources.visibilityDepthBuffer != nullptr &&
+        resources.resolvedSurfaceBuffer != nullptr && resources.vrsTelemetrySnapshotBuffer != nullptr &&
+        resources.widthPixels == widthPixels && resources.heightPixels == heightPixels;
     if (!coreBuffersMatch) {
         releaseVisibilityBufferResources(device, resources);
 
@@ -272,11 +289,31 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
             .size = pixelCount * resolvedSurfaceSampleByteSize,
             .props = 0U,
         };
+        constexpr std::uint32_t telemetrySnapshotByteSize = deferredTileBinCount * deferredIndirectDrawCommandByteSize;
+        const SDL_GPUBufferCreateInfo telemetrySnapshotDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
+            .size = telemetrySnapshotByteSize,
+            .props = 0U,
+        };
+        const SDL_GPUTransferBufferCreateInfo telemetryDownloadDescription{
+            .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+            .size = telemetrySnapshotByteSize,
+            .props = 0U,
+        };
         resources.visibilityPayloadTexture = SDL_CreateGPUTexture(device, &payloadTextureDescription);
         resources.visibilityDepthBuffer = SDL_CreateGPUBuffer(device, &depthBufferDescription);
         resources.resolvedSurfaceBuffer = SDL_CreateGPUBuffer(device, &resolvedSurfaceBufferDescription);
+        resources.vrsTelemetrySnapshotBuffer = SDL_CreateGPUBuffer(device, &telemetrySnapshotDescription);
+        bool telemetrySlotsCreated = true;
+        for (VariableRateShadingTelemetryReadbackSlot& slot : resources.vrsTelemetryRingSlots) {
+            slot.downloadTransferBuffer = SDL_CreateGPUTransferBuffer(device, &telemetryDownloadDescription);
+            slot.pendingFence = nullptr;
+            slot.inFlight = false;
+            telemetrySlotsCreated &= (slot.downloadTransferBuffer != nullptr);
+        }
         if (resources.visibilityPayloadTexture == nullptr || resources.visibilityDepthBuffer == nullptr ||
-            resources.resolvedSurfaceBuffer == nullptr) {
+            resources.resolvedSurfaceBuffer == nullptr || resources.vrsTelemetrySnapshotBuffer == nullptr ||
+            !telemetrySlotsCreated) {
             releaseVisibilityBufferResources(device, resources);
             return false;
         }
@@ -304,6 +341,37 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         };
         resources.visibilityHardwareDepthTexture = SDL_CreateGPUTexture(device, &hardwareDepthTextureDescription);
         resources.ownsHardwareDepthTexture = resources.visibilityHardwareDepthTexture != nullptr;
+    }
+
+    if (overrides.coarseVrsRadianceTexture != nullptr) {
+        if (resources.ownsCoarseVrsRadianceTexture && resources.coarseVrsRadianceTexture != nullptr) {
+            SDL_ReleaseGPUTexture(device, resources.coarseVrsRadianceTexture);
+        }
+        resources.coarseVrsRadianceTexture = overrides.coarseVrsRadianceTexture;
+        resources.coarseVrsWidthPixels = halfWidthPixels;
+        resources.coarseVrsHeightPixels = halfHeightPixels;
+        resources.ownsCoarseVrsRadianceTexture = false;
+    } else if (!resources.ownsCoarseVrsRadianceTexture || resources.coarseVrsRadianceTexture == nullptr ||
+               resources.coarseVrsWidthPixels != halfWidthPixels ||
+               resources.coarseVrsHeightPixels != halfHeightPixels) {
+        if (resources.ownsCoarseVrsRadianceTexture && resources.coarseVrsRadianceTexture != nullptr) {
+            SDL_ReleaseGPUTexture(device, resources.coarseVrsRadianceTexture);
+        }
+        const SDL_GPUTextureCreateInfo coarseRadianceDescription{
+            .type = SDL_GPU_TEXTURETYPE_2D,
+            .format = filmicPostProcess::hdrSceneTextureFormat,
+            .usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+            .width = halfWidthPixels,
+            .height = halfHeightPixels,
+            .layer_count_or_depth = 1U,
+            .num_levels = 1U,
+            .sample_count = SDL_GPU_SAMPLECOUNT_1,
+            .props = 0U,
+        };
+        resources.coarseVrsRadianceTexture = SDL_CreateGPUTexture(device, &coarseRadianceDescription);
+        resources.coarseVrsWidthPixels = halfWidthPixels;
+        resources.coarseVrsHeightPixels = halfHeightPixels;
+        resources.ownsCoarseVrsRadianceTexture = resources.coarseVrsRadianceTexture != nullptr;
     }
 
     if (overrides.deferredTileIndirectDrawBuffer != nullptr) {
@@ -340,7 +408,8 @@ inline void releaseVisibilityBufferResources(SDL_GPUDevice* device, VisibilityBu
         resources.ownsDeferredClassifiedTileRecordsBuffer = resources.deferredClassifiedTileRecordsBuffer != nullptr;
     }
 
-    if (resources.visibilityHardwareDepthTexture == nullptr || resources.deferredTileIndirectDrawBuffer == nullptr ||
+    if (resources.visibilityHardwareDepthTexture == nullptr || resources.coarseVrsRadianceTexture == nullptr ||
+        resources.deferredTileIndirectDrawBuffer == nullptr ||
         resources.deferredClassifiedTileRecordsBuffer == nullptr) {
         releaseVisibilityBufferResources(device, resources);
         return false;

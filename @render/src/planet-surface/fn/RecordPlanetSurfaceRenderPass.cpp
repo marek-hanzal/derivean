@@ -1,4 +1,4 @@
-// Cohesive pass-recording unit (559 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// Cohesive pass-recording unit (706 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
 // lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
 // contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
 // composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve + RCAS
@@ -360,13 +360,6 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
-    if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
-        if (!inputs.visibilityBufferRenderer->recordClassifyDeferredShadingTilesPass(
-                inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, inputs.virtualTerrainTexturingRenderer)) {
-            return false;
-        }
-    }
-
     bool contactShadowsActive = false;
     if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr && inputs.contactShadowsRenderer != nullptr &&
         options.enableScreenSpaceContactShadows) {
@@ -377,6 +370,59 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             return false;
         }
         contactShadowsActive = true;
+    }
+
+    const bool useFastFroxelPipeline =
+        visibilityResolved &&
+        selectFastFroxelDeferredShadingPipeline(inputs, surfaceUniforms, sharedAtmosphereLookupUniforms);
+    const bool proceduralPbrCacheReady = inputs.proceduralPbrTextureCache != nullptr &&
+                                         inputs.proceduralPbrTextureCache->cacheUniforms().cacheStatusAndCounts.x != 0U;
+    const bool variableRateShadingActive = options.enableVariableRateShading && visibilityResolved &&
+                                           useLinearHdrPipeline && useFastFroxelPipeline && !options.clayGeometryMode &&
+                                           proceduralPbrCacheReady;
+    if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
+        const SurfaceFrameIdentity currentFrameIdentity = resolveTemporalSurfaceFrameIdentity(
+            inputs.sparseSignedDistanceRenderer, preparedFrame, unjitteredSurfaceUniforms);
+        const glm::vec3 currentEyeProjectedMeters{unjitteredSurfaceUniforms.eyeMetersAndRadius};
+        const glm::vec3 currentCameraLookUnit = glm::normalize(glm::vec3(preparedFrame.explorerView.look));
+        const bool useTemporalMotionHistory = useTemporalSuperResolution && temporalFramePlan.historyValid;
+        const bool useVisibilityMotionHistory =
+            !useTemporalMotionHistory && inputs.visibilityBufferRenderer->hasValidPreviousCameraMotion(
+                                             currentFrameIdentity, currentEyeProjectedMeters, currentCameraLookUnit);
+        const glm::mat4 previousUnjitteredViewProjection =
+            useTemporalMotionHistory ? temporalFramePlan.previousUnjitteredViewProjection
+                                     : (useVisibilityMotionHistory
+                                            ? inputs.visibilityBufferRenderer->previousCameraUnjitteredViewProjection()
+                                            : unjitteredSurfaceUniforms.viewProjection);
+        const glm::vec3 cameraDisplacementProjectedMeters =
+            useTemporalMotionHistory
+                ? temporalFramePlan.cameraDisplacementProjectedMeters
+                : (useVisibilityMotionHistory ? (currentEyeProjectedMeters -
+                                                 inputs.visibilityBufferRenderer->previousCameraEyeProjectedMeters())
+                                              : glm::vec3{0.0f, 0.0f, 0.0f});
+        const visibilityBuffer::VariableRateShadingClassificationInputs variableRateInputs{
+            .enableVariableRateShading = variableRateShadingActive,
+            .hasValidPreviousCamera = useTemporalMotionHistory || useVisibilityMotionHistory,
+            .captureTelemetryCounters = variableRateShadingActive,
+            .previousUnjitteredViewProjection = previousUnjitteredViewProjection,
+            .cameraDisplacementProjectedMeters = cameraDisplacementProjectedMeters,
+            .currentJitterViewportCoordinates =
+                useTemporalSuperResolution ? temporalFramePlan.jitterViewportCoordinates : glm::vec2{0.0f, 0.0f},
+            .aerialPerspectiveOpticalDepthTexture = inputs.atmosphereLookupTextures != nullptr
+                                                        ? inputs.atmosphereLookupTextures->aerialOpticalDepthTexture()
+                                                        : nullptr,
+            .contactShadowBentNormalTexture =
+                contactShadowsActive ? inputs.contactShadowsRenderer->outputTexture() : nullptr,
+            .atmosphereLookupUniforms = sharedAtmosphereLookupUniforms,
+        };
+        if (!inputs.visibilityBufferRenderer->recordClassifyDeferredShadingTilesPass(
+                inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, inputs.virtualTerrainTexturingRenderer,
+                variableRateInputs)) {
+            return false;
+        }
+        inputs.visibilityBufferRenderer->stageCameraMotionHistory(unjitteredSurfaceUniforms.viewProjection,
+                                                                  currentEyeProjectedMeters, currentCameraLookUnit,
+                                                                  currentFrameIdentity);
     }
 
     bool visibilityBitmaskOcclusionActive = false;
@@ -460,6 +506,32 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                                          (visibilityBitmaskOcclusionActive ? 2U : 0U) |
                                          (radianceCascadesActive ? 4U : 0U);
 
+    const AtmosphereLookupSamplingUniforms* const sharedAtmosphereLookupPointer =
+        inputs.atmosphereLookupTextures != nullptr ? &sharedAtmosphereLookupUniforms : nullptr;
+    const visibilityBuffer::DeferredSurfaceShadingBindings deferredShadingBindings{
+        .atmosphereLookupUniforms = sharedAtmosphereLookupPointer,
+        .surfaceClipmap = inputs.surfaceClipmap,
+        .volumetricCloudNoise = inputs.volumetricCloudNoise,
+        .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
+        .sparseSignedDistanceRenderer = inputs.sparseSignedDistanceRenderer,
+        .proceduralPbrTextureCache = inputs.proceduralPbrTextureCache,
+        .virtualShadowMapRenderer = inputs.virtualShadowMapRenderer,
+        .contactShadowsRenderer = contactShadowsActive ? inputs.contactShadowsRenderer : nullptr,
+        .visibilityBitmaskOcclusionRenderer =
+            visibilityBitmaskOcclusionActive ? inputs.visibilityBitmaskOcclusionRenderer : nullptr,
+        .virtualTerrainTexturingRenderer = inputs.virtualTerrainTexturingRenderer,
+        .radianceCascadesRenderer = radianceCascadesActive ? inputs.radianceCascadesRenderer : nullptr,
+    };
+
+    // Pass 18: Shade 2x2 coarse VRS tiles at half resolution (4x fewer shading evaluations) into the Render-Graph
+    // aliased CoarseVrsRadiance texture before the main deferred + sky render pass.
+    if (variableRateShadingActive && inputs.visibilityBufferRenderer != nullptr) {
+        if (!inputs.visibilityBufferRenderer->recordCoarseVariableRateShadingPass(
+                inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, deferredShadingBindings)) {
+            return false;
+        }
+    }
+
     // Prepare the half-resolution atmospheric sky layer immediately before the deferred composite render pass so its
     // transient inscatter target aliases cleanly after VisibilityBitmaskRaw and RadianceCascadesSceneProxy complete.
     if (inputs.skyRenderer != nullptr && hasAtmosphere &&
@@ -502,27 +574,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         SDL_SetGPUScissor(renderPass, &viewportRectangle);
     }
 
-    const AtmosphereLookupSamplingUniforms* const sharedAtmosphereLookupPointer =
-        inputs.atmosphereLookupTextures != nullptr ? &sharedAtmosphereLookupUniforms : nullptr;
     if (visibilityResolved && inputs.visibilityBufferRenderer != nullptr) {
-        const bool useFastFroxelPipeline =
-            selectFastFroxelDeferredShadingPipeline(inputs, surfaceUniforms, sharedAtmosphereLookupUniforms);
         inputs.visibilityBufferRenderer->recordDeferredSurfaceShadingDraw(
-            renderPass, inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms,
-            visibilityBuffer::DeferredSurfaceShadingBindings{
-                .atmosphereLookupUniforms = sharedAtmosphereLookupPointer,
-                .surfaceClipmap = inputs.surfaceClipmap,
-                .volumetricCloudNoise = inputs.volumetricCloudNoise,
-                .atmosphereLookupTextures = inputs.atmosphereLookupTextures,
-                .sparseSignedDistanceRenderer = inputs.sparseSignedDistanceRenderer,
-                .proceduralPbrTextureCache = inputs.proceduralPbrTextureCache,
-                .virtualShadowMapRenderer = inputs.virtualShadowMapRenderer,
-                .contactShadowsRenderer = contactShadowsActive ? inputs.contactShadowsRenderer : nullptr,
-                .visibilityBitmaskOcclusionRenderer =
-                    visibilityBitmaskOcclusionActive ? inputs.visibilityBitmaskOcclusionRenderer : nullptr,
-                .virtualTerrainTexturingRenderer = inputs.virtualTerrainTexturingRenderer,
-                .radianceCascadesRenderer = radianceCascadesActive ? inputs.radianceCascadesRenderer : nullptr,
-            },
+            renderPass, inputs.commandBuffer, cameraFrameUniforms, surfaceUniforms, deferredShadingBindings,
             useLinearHdrPipeline, useFastFroxelPipeline);
     }
     if (inputs.skyRenderer != nullptr) {

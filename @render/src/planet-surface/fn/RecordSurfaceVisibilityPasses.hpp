@@ -48,6 +48,7 @@ namespace derivean::render::world {
     visibilityBuffer::VisibilityBufferRenderer& visibilityRenderer = *inputs.visibilityBufferRenderer;
     const visibilityBuffer::VisibilityBufferTransientOverrides visibilityTransientOverrides{
         .visibilityHardwareDepthTexture = transientHandles.visibilityHardwareDepthTexture,
+        .coarseVrsRadianceTexture = transientHandles.coarseVrsRadianceTexture,
         .deferredTileIndirectDrawBuffer = transientHandles.deferredTileIndirectDrawBuffer,
         .deferredClassifiedTileRecordsBuffer = transientHandles.deferredClassifiedTileRecordsBuffer,
         .hierarchicalDepthScratchBufferA = transientHandles.hierarchicalDepthScratchBufferA,

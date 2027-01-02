@@ -1,4 +1,4 @@
-// Cohesive RAII orchestrator header (453 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
+// Cohesive RAII orchestrator header (496 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
 // clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
 // surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and filmic
 // post-processing).
@@ -87,6 +87,7 @@ class PlanetSurfaceRenderer {
         virtualTerrainTexturingRenderer_.pollCompletedReadbacks();
         horizonPanoramaRenderer_.pollCompletedReadbacks();
         epipolarGodRaysRenderer_.pollCompletedReadbacks();
+        visibilityBufferRenderer_.pollCompletedReadbacks();
     }
 
     [[nodiscard]] terrain::asyncReadback::AsyncGpuReadbackRingTelemetry mesoReadbackTelemetry() const noexcept {
@@ -119,6 +120,13 @@ class PlanetSurfaceRenderer {
 
     [[nodiscard]] const visibilityBuffer::VisibilityBufferRenderer& visibilityBufferRenderer() const noexcept {
         return visibilityBufferRenderer_;
+    }
+
+    [[nodiscard]] visibilityBuffer::VariableRateShadingTelemetry
+    readbackVariableRateShadingTelemetrySynchronously() noexcept {
+        return surfaceResourcesInitialized_
+                   ? visibilityBufferRenderer_.readbackVariableRateShadingTelemetrySynchronously()
+                   : visibilityBuffer::VariableRateShadingTelemetry{};
     }
 
     [[nodiscard]] const virtualShadowMaps::VirtualShadowMapRenderer& virtualShadowMapRenderer() const noexcept {
@@ -248,6 +256,9 @@ class PlanetSurfaceRenderer {
         const epipolarGodRays::EpipolarGodRaysTelemetry epipolarTelemetry =
             surfaceResourcesInitialized_ ? epipolarGodRaysRenderer_.telemetry()
                                          : epipolarGodRays::EpipolarGodRaysTelemetry{};
+        const visibilityBuffer::VariableRateShadingTelemetry variableRateTelemetry =
+            surfaceResourcesInitialized_ ? visibilityBufferRenderer_.variableRateShadingTelemetry()
+                                         : visibilityBuffer::VariableRateShadingTelemetry{};
         return PlanetSurfaceRendererTelemetry{
             .brickPoolUsedCount = 0U,
             .brickPoolCapacityCount = 0U,
@@ -268,6 +279,11 @@ class PlanetSurfaceRenderer {
             .epipolarGodRaysPassMilliseconds = epipolarTelemetry.epipolarGodRaysPassMilliseconds,
             .epipolarRaymarchedSampleFraction = epipolarTelemetry.epipolarRaymarchedSampleFraction,
             .epipolarGodRaysActive = epipolarTelemetry.epipolarGodRaysActive,
+            .coarseVrsTileCount = variableRateTelemetry.coarseVrsTileCount,
+            .fullRateTileCount = variableRateTelemetry.fullRateTileCount,
+            .coarseVrsCoverageFraction = variableRateTelemetry.coarseVrsCoverageFraction,
+            .vrsPassMilliseconds = variableRateTelemetry.vrsPassMilliseconds,
+            .variableRateShadingEnabled = variableRateTelemetry.variableRateShadingEnabled,
             .temporalSuperResolution = surfaceResourcesInitialized_
                                            ? temporalSuperResolutionPass_.telemetry()
                                            : temporalSuperResolution::TemporalSuperResolutionTelemetry{},

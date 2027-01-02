@@ -5,10 +5,14 @@
 #include "planet-surface/schema/SurfaceFrameIdentity.hpp"
 #include "visibility-buffer/fn/AcquireVisibilityBufferPipelines.hpp"
 #include "visibility-buffer/fn/VisibilityBufferResourceHelpers.hpp"
+#include "visibility-buffer/schema/DeferredSurfaceShadingBindings.hpp"
 #include "visibility-buffer/schema/HierarchicalDepthPyramidResources.hpp"
+#include "visibility-buffer/schema/VariableRateShadingClassificationInputs.hpp"
+#include "visibility-buffer/schema/VariableRateShadingTelemetry.hpp"
 #include "visibility-buffer/schema/VisibilityBufferResources.hpp"
 #include "visibility-buffer/schema/VisibilityChannelBindings.hpp"
 #include "visibility-buffer/schema/VisibilityFrameUniforms.hpp"
+#include "visibility-buffer/schema/VisibilityPreviousCameraHistory.hpp"
 
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_rect.h>
@@ -23,60 +27,12 @@ namespace device {
 class GraphicsDevice;
 } // namespace device
 
-namespace contactShadows {
-class ContactShadowsRenderer;
-} // namespace contactShadows
-
-namespace proceduralPbrCache {
-class ProceduralPbrTextureCache;
-} // namespace proceduralPbrCache
-
-namespace radianceCascades {
-class RadianceCascadesRenderer;
-} // namespace radianceCascades
-
-namespace sparseSdf {
-class SparseSignedDistanceRenderer;
-} // namespace sparseSdf
-
-namespace virtualShadowMaps {
-class VirtualShadowMapRenderer;
-} // namespace virtualShadowMaps
-
-namespace virtualTerrainTexturing {
-class VirtualTerrainTexturingRenderer;
-} // namespace virtualTerrainTexturing
-
-namespace visibilityBitmaskOcclusion {
-class VisibilityBitmaskOcclusionRenderer;
-} // namespace visibilityBitmaskOcclusion
-
-namespace world {
-class AtmosphereLookupTextures;
-class SurfaceLightingClipmap;
-class VolumetricCloudNoiseTextures;
-} // namespace world
-
 namespace visibilityBuffer {
-
-// Non-owning read-only shading inputs for the fullscreen deferred surface lighting pass.
-struct DeferredSurfaceShadingBindings {
-    const world::AtmosphereLookupSamplingUniforms* atmosphereLookupUniforms = nullptr;
-    const world::SurfaceLightingClipmap* surfaceClipmap = nullptr;
-    const world::VolumetricCloudNoiseTextures* volumetricCloudNoise = nullptr;
-    const world::AtmosphereLookupTextures* atmosphereLookupTextures = nullptr;
-    const sparseSdf::SparseSignedDistanceRenderer* sparseSignedDistanceRenderer = nullptr;
-    const proceduralPbrCache::ProceduralPbrTextureCache* proceduralPbrTextureCache = nullptr;
-    const virtualShadowMaps::VirtualShadowMapRenderer* virtualShadowMapRenderer = nullptr;
-    const contactShadows::ContactShadowsRenderer* contactShadowsRenderer = nullptr;
-    const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer = nullptr;
-    const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer = nullptr;
-    const radianceCascades::RadianceCascadesRenderer* radianceCascadesRenderer = nullptr;
-};
 
 // RAII owner for the portable Unified Visibility Buffer (R32G32_UINT payload + D32_FLOAT hardware depth +
 // RWStructuredBuffer<uint> merged depth + compact 32 B/px ResolvedSurfaceSample), shared Reversed-Z Hi-Z occlusion
-// pyramid (reused by #617 GPU Meshlets and #616 3D Surfels), and the Single Fullscreen Deferred Shading Pass.
+// pyramid, 32x32 TBDR SIMD tile classification with Motion- & Fog-Guided 2x2 Variable Rate Shading (VRS), and deferred
+// shading passes.
 class VisibilityBufferRenderer final {
   public:
     VisibilityBufferRenderer() = default;
@@ -87,6 +43,7 @@ class VisibilityBufferRenderer final {
     [[nodiscard]] bool initialize(const device::GraphicsDevice& graphicsDevice);
     void release() noexcept;
     void finishSubmission(bool wasSubmitted) noexcept;
+    void pollCompletedReadbacks() noexcept;
 
     [[nodiscard]] bool ensureResources(std::uint32_t widthPixels, std::uint32_t heightPixels,
                                        const VisibilityBufferTransientOverrides& transientOverrides = {}) noexcept;
@@ -109,6 +66,10 @@ class VisibilityBufferRenderer final {
                              const glm::vec3& cameraLookUnit, const world::SurfaceFrameIdentity& frameIdentity,
                              const std::optional<SDL_Rect>& viewport) noexcept;
 
+    void stageCameraMotionHistory(const glm::mat4& unjitteredViewProjectionMatrix, const glm::vec3& eyeProjectedMeters,
+                                  const glm::vec3& cameraLookUnit,
+                                  const world::SurfaceFrameIdentity& frameIdentity) noexcept;
+
     void invalidateHiZHistory() noexcept;
 
     [[nodiscard]] bool hasValidPreviousHiZ(const world::SurfaceFrameIdentity& currentFrameIdentity,
@@ -117,6 +78,10 @@ class VisibilityBufferRenderer final {
                                            const std::optional<SDL_Rect>& currentViewport,
                                            std::uint32_t targetWidthPixels,
                                            std::uint32_t targetHeightPixels) const noexcept;
+
+    [[nodiscard]] bool hasValidPreviousCameraMotion(const world::SurfaceFrameIdentity& currentFrameIdentity,
+                                                    const glm::vec3& currentEyeProjectedMeters,
+                                                    const glm::vec3& currentCameraLookUnit) const noexcept;
 
     [[nodiscard]] bool recordResolveVisibilitySurfacePass(SDL_GPUCommandBuffer* commandBuffer,
                                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
@@ -127,14 +92,25 @@ class VisibilityBufferRenderer final {
     [[nodiscard]] bool recordClassifyDeferredShadingTilesPass(
         SDL_GPUCommandBuffer* commandBuffer, const VisibilityCameraFrameUniforms& cameraFrameUniforms,
         const world::PlanetSurfaceUniforms& surfaceUniforms,
-        const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer =
-            nullptr) noexcept;
+        const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer = nullptr,
+        const VariableRateShadingClassificationInputs& variableRateInputs = {}) noexcept;
+
+    [[nodiscard]] bool recordCoarseVariableRateShadingPass(SDL_GPUCommandBuffer* commandBuffer,
+                                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
+                                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
+                                                           const DeferredSurfaceShadingBindings& bindings) noexcept;
 
     void recordDeferredSurfaceShadingDraw(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                           const VisibilityCameraFrameUniforms& cameraFrameUniforms,
                                           const world::PlanetSurfaceUniforms& surfaceUniforms,
                                           const DeferredSurfaceShadingBindings& bindings, bool useLinearHdrPipeline,
                                           bool useFastFroxelPipeline, bool useTileClassification = true) const noexcept;
+
+    [[nodiscard]] VariableRateShadingTelemetry readbackVariableRateShadingTelemetrySynchronously() noexcept;
+
+    [[nodiscard]] VariableRateShadingTelemetry variableRateShadingTelemetry() const noexcept {
+        return variableRateTelemetry_;
+    }
 
     [[nodiscard]] const VisibilityBufferPipelineSet& pipelines() const noexcept {
         return pipelines_;
@@ -188,6 +164,14 @@ class VisibilityBufferRenderer final {
         return hiZResources_.previousViewport;
     }
 
+    [[nodiscard]] const glm::mat4& previousCameraUnjitteredViewProjection() const noexcept {
+        return previousCameraHistory_.previousUnjitteredViewProjection;
+    }
+
+    [[nodiscard]] const glm::vec3& previousCameraEyeProjectedMeters() const noexcept {
+        return previousCameraHistory_.previousEyeProjectedMeters;
+    }
+
     [[nodiscard]] std::size_t hiZAllocatedGpuBytes() const noexcept {
         return hiZResources_.allocatedGpuBytes();
     }
@@ -227,12 +211,17 @@ class VisibilityBufferRenderer final {
     VisibilityBufferPipelineSet pipelines_{};
     VisibilityBufferResources resources_{};
     HierarchicalDepthPyramidResources hiZResources_{};
+    VisibilityPreviousCameraHistory previousCameraHistory_{};
     detail::VisibilityFallbackTextures fallbackTextures_{};
 
+    VariableRateShadingTelemetry variableRateTelemetry_{};
+    std::uint32_t nextVariableRateTelemetrySlotIndex_ = 0U;
     double lastVisibilityPassEncodeMilliseconds_ = 0.0;
     double lastResolvePassEncodeMilliseconds_ = 0.0;
     mutable double lastDeferredShadingEncodeMilliseconds_ = 0.0;
     bool hasValidTileClassification_ = false;
+    bool hasPreparedCoarseVrsPass_ = false;
+    bool hasPendingVariableRateTelemetrySnapshot_ = false;
 };
 
 } // namespace visibilityBuffer

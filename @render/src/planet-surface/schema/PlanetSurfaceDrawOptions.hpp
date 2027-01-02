@@ -69,6 +69,9 @@ struct PlanetSurfaceDrawOptions {
     // Enables Frostbite FrameGraph (O'Donnell GDC 2017) intra-frame transient GPU memory aliasing across
     // non-overlapping surface passes (disable only for forced non-aliased visual parity verification).
     bool enableRenderGraphTransientAliasing = true;
+    // Enables Motion- & Fog-Guided 2x2 Variable Rate Shading (VRS) on peripheral fast-moving and deeply fogged
+    // non-silhouette terrain tiles while locking the central 45% fovea and all silhouette/edge tiles at 1x1.
+    bool enableVariableRateShading = true;
     // Selects the AgX display look baked into the 32x32x32 filmic lookup texture.
     filmicPostProcess::AgxLookPreset agxLookPreset = filmicPostProcess::AgxLookPreset::Punchy;
     // Temporal Super-Resolution (TSR), Dynamic Resolution Scaling (60-100%), and live FPS governor configuration.

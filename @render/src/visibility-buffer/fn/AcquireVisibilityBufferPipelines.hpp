@@ -1,3 +1,6 @@
+// Cohesive Visibility Buffer pipeline acquisition helper (342 lines): builds visibility raster, Hi-Z, analytical
+// resolve, 32x32 SIMD tile classifier, full-resolution deferred shading, half-resolution 2x2 coarse VRS shading,
+// and full-resolution coarse VRS depth+color composite pipelines with shared cache identifiers.
 #pragma once
 
 #include "device/service/GraphicsDevice.hpp"
@@ -7,6 +10,7 @@
 #include "visibility-buffer/constant/VisibilityBufferConstants.hpp"
 
 #include <SDL3/SDL_gpu.h>
+#include <memory>
 
 namespace derivean::render::visibilityBuffer {
 
@@ -37,6 +41,14 @@ struct VisibilityBufferPipelineSet {
     SDL_GPUGraphicsPipeline* deferredTileGeneralFastFroxelHdrPipeline = nullptr;
     SDL_GPUGraphicsPipeline* deferredTileClayHdrPipeline = nullptr;
 
+    SDL_GPUGraphicsPipeline* deferredTileCoarseFastVirtualTerrainHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileCoarseFastDrySingleHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileCoarseFastDryDualHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileCoarseFastWetSingleHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileCoarseFastDryTriplanarHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileCoarseGeneralFastFroxelHdrPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* deferredTileCoarseVrsCompositeHdrPipeline = nullptr;
+
     [[nodiscard]] bool isComplete() const noexcept {
         return dynamicVoxelVisibilityPipeline != nullptr && syncVisibilityDepthPipeline != nullptr &&
                buildHiZMultiMipPipeline != nullptr && resolveGpuTerrainMeshletPipeline != nullptr &&
@@ -48,7 +60,14 @@ struct VisibilityBufferPipelineSet {
                deferredShadingFullSdrPipeline != nullptr && deferredTileFastVirtualTerrainHdrPipeline != nullptr &&
                deferredTileFastDrySingleHdrPipeline != nullptr && deferredTileFastDryDualHdrPipeline != nullptr &&
                deferredTileFastWetSingleHdrPipeline != nullptr && deferredTileFastDryTriplanarHdrPipeline != nullptr &&
-               deferredTileGeneralFastFroxelHdrPipeline != nullptr && deferredTileClayHdrPipeline != nullptr;
+               deferredTileGeneralFastFroxelHdrPipeline != nullptr && deferredTileClayHdrPipeline != nullptr &&
+               deferredTileCoarseFastVirtualTerrainHdrPipeline != nullptr &&
+               deferredTileCoarseFastDrySingleHdrPipeline != nullptr &&
+               deferredTileCoarseFastDryDualHdrPipeline != nullptr &&
+               deferredTileCoarseFastWetSingleHdrPipeline != nullptr &&
+               deferredTileCoarseFastDryTriplanarHdrPipeline != nullptr &&
+               deferredTileCoarseGeneralFastFroxelHdrPipeline != nullptr &&
+               deferredTileCoarseVrsCompositeHdrPipeline != nullptr;
     }
 };
 
@@ -97,6 +116,73 @@ struct VisibilityBufferPipelineSet {
     return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, cacheIdentifier, colorTargetFormat,
                                                       vertexSpecification, fragmentSpecification, true,
                                                       SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_CULLMODE_NONE);
+}
+
+[[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDeferredCoarseVrsShadingPipeline(
+    const device::GraphicsDevice& graphicsDevice, engine::stringIdentifier::CompileTimeStringIdentifier cacheIdentifier,
+    SDL_GPUTextureFormat colorTargetFormat, engine::stringIdentifier::CompileTimeStringIdentifier fragmentResourcePath,
+    std::uint32_t fragmentUniformBufferCount) {
+    return graphicsDevice.acquireCachedGraphicsPipeline(
+        cacheIdentifier, colorTargetFormat,
+        [&graphicsDevice, colorTargetFormat, fragmentResourcePath,
+         fragmentUniformBufferCount](SDL_GPUDevice* deviceHandle) -> SDL_GPUGraphicsPipeline* {
+            const auto releaseShader = [deviceHandle](SDL_GPUShader* shaderHandle) {
+                SDL_ReleaseGPUShader(deviceHandle, shaderHandle);
+            };
+            const std::unique_ptr<SDL_GPUShader, decltype(releaseShader)> vertexShader(
+                graphicsDevice.createEmbeddedShader({
+                    .resourcePath = "shader/visibility-buffer/DeferredTileQuad.vert",
+                    .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+                    .storageBufferCount = 1U,
+                    .uniformBufferCount = 2U,
+                }),
+                releaseShader);
+            const std::unique_ptr<SDL_GPUShader, decltype(releaseShader)> fragmentShader(
+                graphicsDevice.createEmbeddedShader({
+                    .resourcePath = fragmentResourcePath,
+                    .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+                    .samplerCount = 16U,
+                    .storageTextureCount = 1U,
+                    .storageBufferCount = 6U,
+                    .uniformBufferCount = fragmentUniformBufferCount,
+                }),
+                releaseShader);
+            if (!vertexShader || !fragmentShader) {
+                return nullptr;
+            }
+            const SDL_GPUColorTargetDescription colorTargetDescription{.format = colorTargetFormat};
+            SDL_GPUGraphicsPipelineCreateInfo pipelineDescription{};
+            pipelineDescription.vertex_shader = vertexShader.get();
+            pipelineDescription.fragment_shader = fragmentShader.get();
+            pipelineDescription.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+            pipelineDescription.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+            pipelineDescription.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            pipelineDescription.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+            pipelineDescription.target_info.num_color_targets = 1U;
+            pipelineDescription.target_info.color_target_descriptions = &colorTargetDescription;
+            pipelineDescription.target_info.has_depth_stencil_target = false;
+            return SDL_CreateGPUGraphicsPipeline(deviceHandle, &pipelineDescription);
+        });
+}
+
+[[nodiscard]] inline SDL_GPUGraphicsPipeline* acquireDeferredCoarseVrsCompositePipeline(
+    const device::GraphicsDevice& graphicsDevice, SDL_GPUTextureFormat colorTargetFormat) {
+    constexpr device::ShaderLoadSpecification vertexSpecification{
+        .resourcePath = "shader/visibility-buffer/DeferredTileQuad.vert",
+        .shaderStage = SDL_GPU_SHADERSTAGE_VERTEX,
+        .storageBufferCount = 1U,
+        .uniformBufferCount = 2U,
+    };
+    constexpr device::ShaderLoadSpecification fragmentSpecification{
+        .resourcePath = "shader/visibility-buffer/DeferredTileCoarseVrsComposite.frag",
+        .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
+        .samplerCount = 1U,
+        .storageBufferCount = 1U,
+        .uniformBufferCount = 0U,
+    };
+    return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, "visibility-buffer-tile-coarse-vrs-composite",
+                                                      colorTargetFormat, vertexSpecification, fragmentSpecification,
+                                                      true, SDL_GPU_COMPAREOP_ALWAYS, SDL_GPU_CULLMODE_NONE);
 }
 
 [[nodiscard]] inline VisibilityBufferPipelineSet acquireVisibilityBufferPipelineSet(
@@ -185,6 +271,7 @@ struct VisibilityBufferPipelineSet {
         .threadCountX = deferredTileClassifyThreadGroupSize,
         .threadCountY = deferredTileClassifyThreadGroupSize,
         .threadCountZ = 1U,
+        .samplerCount = 2U,
     });
 
     pipelines.deferredShadingClayHdrPipeline =
@@ -227,6 +314,27 @@ struct VisibilityBufferPipelineSet {
     pipelines.deferredTileClayHdrPipeline =
         acquireDeferredSurfaceShadingPipeline(graphicsDevice, "visibility-buffer-tile-clay", hdrFormat,
                                               "shader/visibility-buffer/DeferredTileClay.frag", 4U, true);
+
+    pipelines.deferredTileCoarseFastVirtualTerrainHdrPipeline = acquireDeferredCoarseVrsShadingPipeline(
+        graphicsDevice, "visibility-buffer-tile-coarse-fast-virtual-terrain", hdrFormat,
+        "shader/visibility-buffer/DeferredTileCoarseFastVirtualTerrain.frag", 4U);
+    pipelines.deferredTileCoarseFastDrySingleHdrPipeline = acquireDeferredCoarseVrsShadingPipeline(
+        graphicsDevice, "visibility-buffer-tile-coarse-fast-dry-single", hdrFormat,
+        "shader/visibility-buffer/DeferredTileCoarseFastDrySingle.frag", 4U);
+    pipelines.deferredTileCoarseFastDryDualHdrPipeline = acquireDeferredCoarseVrsShadingPipeline(
+        graphicsDevice, "visibility-buffer-tile-coarse-fast-dry-dual", hdrFormat,
+        "shader/visibility-buffer/DeferredTileCoarseFastDryDual.frag", 4U);
+    pipelines.deferredTileCoarseFastWetSingleHdrPipeline = acquireDeferredCoarseVrsShadingPipeline(
+        graphicsDevice, "visibility-buffer-tile-coarse-fast-wet-single", hdrFormat,
+        "shader/visibility-buffer/DeferredTileCoarseFastWetSingle.frag", 4U);
+    pipelines.deferredTileCoarseFastDryTriplanarHdrPipeline = acquireDeferredCoarseVrsShadingPipeline(
+        graphicsDevice, "visibility-buffer-tile-coarse-fast-dry-triplanar", hdrFormat,
+        "shader/visibility-buffer/DeferredTileCoarseFastDryTriplanar.frag", 4U);
+    pipelines.deferredTileCoarseGeneralFastFroxelHdrPipeline = acquireDeferredCoarseVrsShadingPipeline(
+        graphicsDevice, "visibility-buffer-tile-coarse-general-fast-froxel", hdrFormat,
+        "shader/visibility-buffer/DeferredTileCoarseGeneralFastFroxel.frag", 4U);
+    pipelines.deferredTileCoarseVrsCompositeHdrPipeline =
+        acquireDeferredCoarseVrsCompositePipeline(graphicsDevice, hdrFormat);
 
     return pipelines;
 }

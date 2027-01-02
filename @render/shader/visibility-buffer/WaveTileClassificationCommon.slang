@@ -4,6 +4,7 @@
 // (docs/credits.md).
 #pragma once
 
+#include "planet-surface/AtmosphereLookupUniforms.slang"
 #include "surface-matter/SurfaceMatterClassTable.slang"
 #include "virtual-terrain-texturing/VirtualTerrainTexturingShared.slang"
 #include "visibility-buffer/VisibilityBufferCommon.slang"
@@ -16,7 +17,15 @@ static const uint deferredTileBinFastDryDualHorizontal = 2u;
 static const uint deferredTileBinFastWetSingleHorizontal = 3u;
 static const uint deferredTileBinFastDryTriplanar = 4u;
 static const uint deferredTileBinGeneral = 5u;
-static const uint deferredTileBinCount = 6u;
+static const uint deferredFullRateTileBinCount = 6u;
+static const uint deferredTileBinCoarseFastVirtualTerrain = 6u;
+static const uint deferredTileBinCoarseFastDrySingleHorizontal = 7u;
+static const uint deferredTileBinCoarseFastDryDualHorizontal = 8u;
+static const uint deferredTileBinCoarseFastWetSingleHorizontal = 9u;
+static const uint deferredTileBinCoarseFastDryTriplanar = 10u;
+static const uint deferredTileBinCoarseGeneral = 11u;
+static const uint deferredTileBinCoarseVrsComposite = 12u;
+static const uint deferredTileBinCount = 13u;
 
 static const uint deferredTileNonUniformMatterClassSentinel = 31u;
 static const uint deferredTileMetadataAllLanesValidBit = 1u << 10u;
@@ -36,15 +45,23 @@ static const uint deferredWaveFeatureDirectMoonVisible = 1u << 10u;
 static const uint deferredWaveFeatureNotFullVirtualTerrain = 1u << 11u;
 static const uint deferredWaveFeatureHasAnyVirtualTerrain = 1u << 12u;
 
-// Matches C++ DeferredTileClassificationUniforms (16 bytes, std140).
+// Matches C++ DeferredTileClassificationUniforms (160 bytes, std140).
 struct DeferredTileClassificationUniforms {
-    // x: tileCapacityPerBin, y: tileGridWidth, z: tileGridHeight, w: reserved.
+    // x: tileCapacityPerBin, y: tileGridWidth, z: tileGridHeight,
+    // w: flags (bit 0: variableRateShadingEnabled, bit 1: hasValidPreviousCamera, bit 2: aerialLookupActive,
+    //           bit 3: contactShadowsActive).
     uint4 dimensionsAndCapacity;
+    float4x4 previousUnjitteredViewProjection;
+    // xyz: cameraDisplacementProjectedMeters (currentEye - previousEye), w: foveaNormalizedRadius.
+    float4 cameraDisplacementAndFoveaRadius;
+    // x: motionThresholdPixels, y: fogTransmittanceThreshold, zw: currentJitterViewportCoordinates.
+    float4 variableRateThresholdsAndJitter;
+    AtmosphereLookupSamplingUniforms atmosphereLookup;
 };
 
 // Matches C++ DeferredTileDispatchUniforms (16 bytes, std140).
 struct DeferredTileDispatchUniforms {
-    // x: tileListBaseOffset, y: tileSizePixels, z: reserved, w: reserved.
+    // x: tileListBaseOffset, y: tileSizePixels, z: coarseHalfResolutionMode (0 or 1), w: reserved.
     uint4 dispatchRangeAndTileSize;
 };
 

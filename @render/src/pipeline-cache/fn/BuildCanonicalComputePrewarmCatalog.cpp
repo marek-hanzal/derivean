@@ -112,7 +112,7 @@ constexpr std::array<ComputePrewarmRow, 76U> canonicalComputePrewarmTable{{
      false,
      1U},
     {{"shader/visibility-buffer/ClassifyDeferredShadingTiles.comp", 4U, 2U, 0U, 0U, 3U, deferredTileClassifyGroupSize,
-      deferredTileClassifyGroupSize, 1U, 0U},
+      deferredTileClassifyGroupSize, 1U, 2U},
      false,
      1U},
     {{"shader/adaptive-terrain/SubdivideAdaptiveTerrainQuadtree.comp", 3U, 1U, 0U, 0U, 3U, 64U, 1U, 1U, 2U}, false, 1U},
