@@ -90,12 +90,12 @@ namespace derivean::render::adaptiveTerrain {
     }
 
     // Altitude-aware maximum subdivision depth eliminates redundant sub-meter compute passes during high-altitude
-    // flight.
+    // flight while keeping low-to-mid flight silhouettes ultra-crisp.
     const std::uint32_t activeMaximumLevel =
-        observerAltitudeMeters > 400.0f
+        observerAltitudeMeters > 1200.0f
             ? 12U
-            : (observerAltitudeMeters > 100.0f ? 13U
-                                               : (observerAltitudeMeters > 25.0f ? 14U : adaptiveTerrainMaximumLevel));
+            : (observerAltitudeMeters > 450.0f ? 13U
+                                               : (observerAltitudeMeters > 120.0f ? 14U : adaptiveTerrainMaximumLevel));
 
     // Passes 1..activeMaximumLevel+1: Ping-pong GPU quadtree subdivision.
     for (std::uint32_t level = 0U; level <= activeMaximumLevel; ++level) {

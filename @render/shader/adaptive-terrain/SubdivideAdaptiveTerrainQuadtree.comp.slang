@@ -128,18 +128,39 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float planetRadiusMeters = max(subdivideUniforms.eyeProjectedAndPlanetRadius.w, 1.0);
     const float spacingHintMeters = edgeMeters * (1.0 / float(gpuTerrainMeshletQuadsPerSide));
 
+    // 9-point elevation probe (4 corners + 4 edge midpoints + center) captures sharp alpine peaks, knife ridges, and
+    // saddle notches inside every patch for true Ulrich (2002) screen-space geometric error subdivision.
     const float elevationCenter = sampleAdaptiveElevationPoint(centerMeters, spacingHintMeters);
     const float elevation00 = sampleAdaptiveElevationPoint(originMeters, spacingHintMeters);
     const float elevation10 = sampleAdaptiveElevationPoint(originMeters + float2(edgeMeters, 0.0), spacingHintMeters);
     const float elevation01 = sampleAdaptiveElevationPoint(originMeters + float2(0.0, edgeMeters), spacingHintMeters);
     const float elevation11 =
         sampleAdaptiveElevationPoint(originMeters + float2(edgeMeters, edgeMeters), spacingHintMeters);
+    const float elevationNorth =
+        sampleAdaptiveElevationPoint(originMeters + float2(halfEdgeMeters, 0.0), spacingHintMeters);
+    const float elevationSouth =
+        sampleAdaptiveElevationPoint(originMeters + float2(halfEdgeMeters, edgeMeters), spacingHintMeters);
+    const float elevationWest =
+        sampleAdaptiveElevationPoint(originMeters + float2(0.0, halfEdgeMeters), spacingHintMeters);
+    const float elevationEast =
+        sampleAdaptiveElevationPoint(originMeters + float2(edgeMeters, halfEdgeMeters), spacingHintMeters);
 
-    const float minimumElevation = min(elevationCenter, min(min(elevation00, elevation10), min(elevation01, elevation11)));
-    const float maximumElevation = max(elevationCenter, max(max(elevation00, elevation10), max(elevation01, elevation11)));
+    const float minimumCorner = min(min(elevation00, elevation10), min(elevation01, elevation11));
+    const float maximumCorner = max(max(elevation00, elevation10), max(elevation01, elevation11));
+    const float minimumMidpoint = min(min(elevationNorth, elevationSouth), min(elevationWest, elevationEast));
+    const float maximumMidpoint = max(max(elevationNorth, elevationSouth), max(elevationWest, elevationEast));
+    const float minimumElevation = min(elevationCenter, min(minimumCorner, minimumMidpoint));
+    const float maximumElevation = max(elevationCenter, max(maximumCorner, maximumMidpoint));
     const float elevationRangeMeters = maximumElevation - minimumElevation;
-    const float midpointDeviationMeters =
+    const float centerDeviationMeters =
         abs(elevationCenter - 0.25 * (elevation00 + elevation10 + elevation01 + elevation11));
+    const float northDeviationMeters = abs(elevationNorth - 0.5 * (elevation00 + elevation10));
+    const float southDeviationMeters = abs(elevationSouth - 0.5 * (elevation01 + elevation11));
+    const float westDeviationMeters = abs(elevationWest - 0.5 * (elevation00 + elevation01));
+    const float eastDeviationMeters = abs(elevationEast - 0.5 * (elevation10 + elevation11));
+    const float midpointDeviationMeters =
+        max(centerDeviationMeters, max(max(northDeviationMeters, southDeviationMeters),
+                                       max(westDeviationMeters, eastDeviationMeters)));
     const float midElevationMeters = 0.5 * (minimumElevation + maximumElevation);
 
     float3 unusedOutwardUnit;
@@ -193,17 +214,22 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float targetPatchPixels = max(subdivideUniforms.projectionAndErrorThresholds.y, 8.0) * deterministicPressureScale;
     const float projectedEdgePixels = (edgeMeters * focalLengthPixels) / centerDistanceMeters;
 
-    // Adaptive relief & silhouette weighting: steep walls and curved ridges receive up to 1.8x finer triangulation
-    // while flat plains collapse to 0.65x (minimum triangles).
+    // Adaptive screen-space geometric error (Ulrich 2002) + angular patch size: steep ridges & curved peaks subdivide
+    // until projected silhouette chord error <= 1.2 px (eliminating visible peak morphing & sawtooth ridge teeth)
+    // while flat valleys stay coarse.
     const float slopeRatio = elevationRangeMeters / max(edgeMeters, 4.0);
     const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
-    const float reliefPriorityFactor = clamp(0.65 + 0.55 * slopeRatio + 1.25 * curvatureRatio, 0.65, 1.80);
+    const float reliefPriorityFactor = clamp(0.60 + 0.65 * slopeRatio + 1.45 * curvatureRatio, 0.60, 2.20);
+    const float geometricErrorMeters = max(midpointDeviationMeters * 0.25, elevationRangeMeters * 0.045);
+    const float projectedGeometricErrorPixels = (geometricErrorMeters * focalLengthPixels) / centerDistanceMeters;
+    const float maximumGeometricErrorPixels = adaptiveTerrainMaximumGeometricErrorPixels * deterministicPressureScale;
 
     const bool wantsSplit =
         (maximumSafeSplitsThisLevel > 0u) &&
         (insideCameraFrustum
              ? ((currentLevel < maximumLevel) &&
-                (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels)))
+                (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels) ||
+                 (projectedGeometricErrorPixels > maximumGeometricErrorPixels)))
              : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel));
 
     if (wantsSplit && nextLevelCapacity >= 4u) {
