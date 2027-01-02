@@ -69,7 +69,8 @@ struct MortonZOrderLayout2D {
         constexpr explicit mapping(const extents_type& extentsValue) noexcept : Base(extentsValue) {
             const auto rowCount = static_cast<std::uint32_t>(this->extents_.extent(0U));
             const auto columnCount = static_cast<std::uint32_t>(this->extents_.extent(1U));
-            const std::uint32_t maximumSide = (rowCount > 0U && columnCount > 0U) ? std::max(rowCount, columnCount) : 0U;
+            const std::uint32_t maximumSide =
+                (rowCount > 0U && columnCount > 0U) ? std::max(rowCount, columnCount) : 0U;
             paddedSideDimension_ = maximumSide > 0U ? std::bit_ceil(maximumSide) : 0U;
         }
 
