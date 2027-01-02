@@ -19,6 +19,10 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
     if (uploadedGpuMillisecondsOut != nullptr) {
         *uploadedGpuMillisecondsOut = 0.0;
     }
+    if (inputs.explorer == nullptr || inputs.explorerView == nullptr || inputs.drawOptions == nullptr ||
+        inputs.dynamicVoxelRenderer == nullptr || inputs.volumetricPlumeRenderer == nullptr) {
+        return false;
+    }
 
     DynamicSurfaceVoxelRenderer& dynamicVoxelRenderer = *inputs.dynamicVoxelRenderer;
     VolumetricPlumeRenderer& volumetricPlumeRenderer = *inputs.volumetricPlumeRenderer;
@@ -38,8 +42,7 @@ bool uploadPlanetSurfaceFrameResources(const PlanetSurfaceUploadInputs& inputs, 
         accumulatedGpuUploadMilliseconds += sdfRenderer.lastBakeEncodeMilliseconds();
 
         // Unified single-tree GPU adaptive quadtree terrain (0.5 m .. 524 km, zero rings, zero Band A/B/C cutouts).
-        if (inputs.adaptiveTerrainRenderer != nullptr && inputs.surfaceUniforms != nullptr &&
-            inputs.explorer != nullptr) {
+        if (inputs.adaptiveTerrainRenderer != nullptr && inputs.surfaceUniforms != nullptr) {
             if (!inputs.adaptiveTerrainRenderer->prepareAndBuildFrame(
                     inputs.commandBuffer, *inputs.surfaceUniforms, gridUniforms, columnContextBuffer,
                     inputs.liveMesoTilePoolBindings, inputs.radiusMeters, inputs.verticalFieldOfViewRadians,

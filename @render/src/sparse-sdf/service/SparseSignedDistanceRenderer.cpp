@@ -134,15 +134,6 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
                                                         allowProgressiveStreaming, workQueue, deferMesoBakeThisFrame);
     }
 
-    float groundElevation = sampleColumnContextCenterSurfaceElevationMeters(
-        clipmapState_, static_cast<float>(explorer.chartMeters.x), static_cast<float>(explorer.chartMeters.y));
-    if (liveMesoSurfaceTilePool != nullptr && mesoPoolResult.active) {
-        double mesoDeltaMeters = 0.0;
-        if (liveMesoSurfaceTilePool->sampleGroundElevationDeltaMeters(explorer.chartMeters.x, explorer.chartMeters.y,
-                                                                      mesoDeltaMeters)) {
-            groundElevation += static_cast<float>(mesoDeltaMeters);
-        }
-    }
     const glm::vec3 observerChartMeters =
         terrain::sparseSdf::detail::reconstructObserverChartMeters(surfaceUniforms.eyeMetersAndRadius);
 
@@ -189,19 +180,11 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
 
     const bool planetaryTerrainEligible = engine::surfaceExplorer::isPlanetarySurfaceTerrainEligible(relief);
     // Legacy Band A 3D Sparse SDF visual raymarching/cutout gutted for clean-slate unified adaptive GPU terrain (#816).
-    const bool bandAEligible = false;
+    constexpr bool bandAEligible = false;
     const bool forceBrickReset = identityChanged;
     scratchIndirectionUpdates_.clear();
     scratchBakeJobs_.clear();
-    if (bandAEligible) {
-        planSparseSdfFrameBrickStreaming(brickPoolState_, observerChartMeters, groundElevation, clipmapState_,
-                                         frameCounter_, forceBrickReset, allowProgressiveStreaming,
-                                         scratchIndirectionUpdates_, scratchBakeJobs_,
-                                         mesoPoolResult.active ? liveMesoSurfaceTilePool : nullptr);
-        if (forceBrickReset || !scratchIndirectionUpdates_.empty() || !scratchBakeJobs_.empty()) {
-            ++brickPoolGeneration_;
-        }
-    } else if (forceBrickReset) {
+    if (forceBrickReset) {
         // Evict with 3-frame slot quarantine so in-flight GPU atlas slots are never overwritten on chart reanchor.
         if (brickPoolState_.initialized) {
             evictAllSparseSdfRingSlots(brickPoolState_, frameCounter_);
@@ -211,9 +194,7 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
         ++brickPoolGeneration_;
     }
 
-    const bool ringThreeReady = brickPoolState_.ringThreeWarmedUp || !brickPoolState_.hasPendingRingThreeBricks;
-    const bool bandAActive = bandAEligible && ringThreeReady && brickPoolState_.activeAllocatedSlotCount > 0U &&
-                             brickPoolState_.minimumDistanceToActiveBrickMeters <= sparseSdfBandAOuterRadiusMeters;
+    constexpr bool bandAActive = false;
     activeGridUniforms_ = terrain::sparseSdf::detail::buildSparseSdfGridUniforms(
         explorer, *relief, planetRadiusMeters, surfaceUniforms.solarIrradianceAndLightingOptions.y,
         surfaceUniforms.solarIrradianceAndLightingOptions.z, observerChartMeters, clipmapState_, brickPoolState_,
