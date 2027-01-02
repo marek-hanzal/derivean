@@ -1,7 +1,9 @@
 #pragma once
 
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
+#include "planet-columns/fn/DecompressionSolidusChebyshevTable.hpp"
 #include "thermodynamics/constant/MaterialEquationsOfState.hpp"
+#include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
 #include "thermodynamics/fn/MaterialEvaluation.hpp"
 
 #include <algorithm>
@@ -37,29 +39,8 @@ namespace detail {
     return {depthMeters * felsicDensity * gravity, felsicDensity * gravity};
 }
 
-[[nodiscard]] inline double invertLithostaticPressureToDepthMeters(double pressurePascals, double clampedFelsicMeters,
-                                                                   double clampedBasaltMeters,
-                                                                   double gravity) noexcept {
-    if (!(pressurePascals > 0.0) || !(gravity > 0.0)) {
-        return 0.0;
-    }
-    constexpr double felsicDensity = referenceFelsicDensityKilogramsPerCubicMeter;
-    constexpr double basaltDensity = referenceBasaltDensityKilogramsPerCubicMeter;
-    constexpr double mantleDensity = referenceMantleDensityKilogramsPerCubicMeter;
-    const double felsicBasePressure = clampedFelsicMeters * felsicDensity * gravity;
-    if (pressurePascals <= felsicBasePressure) {
-        return pressurePascals / (felsicDensity * gravity);
-    }
-    const double crustBasePressure = felsicBasePressure + clampedBasaltMeters * basaltDensity * gravity;
-    if (pressurePascals <= crustBasePressure) {
-        return clampedFelsicMeters + (pressurePascals - felsicBasePressure) / (basaltDensity * gravity);
-    }
-    return (clampedFelsicMeters + clampedBasaltMeters) +
-           (pressurePascals - crustBasePressure) / (mantleDensity * gravity);
-}
-
-// Solves e * log1p(P(z) / P_0) - a * z = log(T_p / T_s0) on [lidDepth, maxDepth] using exact analytical log-space
-// safeguarded Newton-Raphson seeded from the closed-form a = 0 solution (converges to < 1e-12 in 2-3 log1p steps).
+// Solves e * log1p(P(z) / P_0) - a * z = log(T_p / T_s0) on [lidDepth, maxDepth] using a 128-byte consteval Chebyshev
+// warm-start + exact safeguarded Newton-Raphson (converges to < 1e-12 in 1-2 log1p evaluations).
 [[nodiscard]] inline double solveLogSpaceSolidusCrossingDepthMeters(double logTemperatureRatio, double lidDepthMeters,
                                                                     double maximumDepthMeters, double lidLogCurve,
                                                                     double maximumDepthLogCurve,
@@ -79,7 +60,8 @@ namespace detail {
 
     double lowDepth = lidDepthMeters;
     double highDepth = maximumDepthMeters;
-    const double initialPressurePascals = pressureScale * std::expm1(logTemperatureRatio / exponent);
+    const double initialPressurePascals = estimateDecompressionSolidusSeedPressurePascals(
+        logTemperatureRatio, clampedFelsicMeters, clampedBasaltMeters, gravity, adiabatExponentPerMeter);
     double candidate = invertLithostaticPressureToDepthMeters(initialPressurePascals, clampedFelsicMeters,
                                                               clampedBasaltMeters, gravity);
     const double initialMargin = 1.0e-4 * (highDepth - lowDepth);
@@ -87,11 +69,13 @@ namespace detail {
         candidate = 0.5 * (lowDepth + highDepth);
     }
 
+    const double totalCrustMeters = clampedFelsicMeters + clampedBasaltMeters;
     for (int iteration = 0; iteration < 10 && (highDepth - lowDepth) > 1.0e-3; ++iteration) {
         const auto [pressurePascals, pressureGradient] =
             evaluateLithostaticPressureAndGradient(candidate, clampedFelsicMeters, clampedBasaltMeters, gravity);
-        const double residual = exponent * std::log1p(pressurePascals * inversePressureScale) -
-                                adiabatExponentPerMeter * candidate - logTemperatureRatio;
+        const double residual =
+            exponent * thermodynamics::evaluateChebyshevLogarithmOnePlus(pressurePascals * inversePressureScale) -
+            adiabatExponentPerMeter * candidate - logTemperatureRatio;
         if (std::abs(residual) <= 1.0e-12) {
             return candidate;
         }
@@ -106,6 +90,11 @@ namespace detail {
         if (slope > 1.0e-18) {
             const double newtonDepth = candidate - residual / slope;
             if (newtonDepth > lowDepth && newtonDepth < highDepth) {
+                if (areDepthsInSameLithostaticLayer(candidate, newtonDepth, clampedFelsicMeters, totalCrustMeters) &&
+                    std::abs(newtonDepth - candidate) <= 1.0e-6 * std::max(1.0, candidate) &&
+                    std::abs(residual) <= 1.0e-5) {
+                    return newtonDepth;
+                }
                 nextCandidate = newtonDepth;
             }
         }

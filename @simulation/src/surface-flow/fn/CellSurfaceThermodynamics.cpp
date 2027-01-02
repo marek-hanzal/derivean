@@ -1,6 +1,7 @@
 #include "surface-flow/fn/CellSurfaceThermodynamics.hpp"
 
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "surface-flow/fn/CellSurfaceThermodynamicsInternal.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -97,7 +98,19 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
                4.0 * radiationCoefficient * temperature * temperature * temperature + conductanceCoefficient;
     };
 
-    double lowerTemperature = 1.0;
+    constexpr double lowerTemperatureFloor = 1.0;
+    if (residual(lowerTemperatureFloor) >= 0.0) {
+        return lowerTemperatureFloor;
+    }
+    double directTemperature = 0.0;
+    if (detail::trySolveCellDepressedQuarticSegmentKelvin(
+            cell, thermalMassKilograms, radiationCoefficient, conductanceCoefficient, constantSourceEnergy,
+            initialGuessKelvin, lowerTemperatureFloor, directTemperature)) {
+        return directTemperature;
+    }
+    const double residualScale = std::max(std::abs(constantSourceEnergy), 1.0);
+
+    double lowerTemperature = lowerTemperatureFloor;
     double upperTemperature = std::max({initialGuessKelvin, cell.substrateTemperatureKelvin, spaceTemperatureKelvin,
                                         cell.liquidusTemperatureKelvin, 2000.0});
     if (radiationCoefficient > 0.0 && constantSourceEnergy > 0.0) {
@@ -110,9 +123,6 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
     while (residual(upperTemperature) < 0.0 && upperTemperature < 1.0e6) {
         upperTemperature *= 2.0;
     }
-    if (residual(lowerTemperature) >= 0.0) {
-        return lowerTemperature;
-    }
 
     double candidate = std::clamp(initialGuessKelvin, lowerTemperature, upperTemperature);
     for (int iteration = 0; iteration < 64; ++iteration) {
@@ -122,8 +132,8 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
         } else {
             upperTemperature = candidate;
         }
-        const double scale = std::max(std::abs(constantSourceEnergy), 1.0);
-        if (std::abs(value) <= 1.0e-12 * scale || (upperTemperature - lowerTemperature) <= 1.0e-13 * candidate) {
+        if (std::abs(value) <= 1.0e-12 * residualScale ||
+            (upperTemperature - lowerTemperature) <= 1.0e-13 * candidate) {
             break;
         }
         const double slope = derivative(candidate);
@@ -134,7 +144,7 @@ double solveImplicitCellTemperatureKelvin(const SurfaceFlowCellState& cell, doub
         }
         candidate = nextCandidate;
     }
-    return std::max(candidate, 1.0);
+    return std::max(candidate, lowerTemperatureFloor);
 }
 
 void applyConservativePhaseTransfer(SurfaceFlowCellState& cell, double areaSquareMeters, double /*stepDurationSeconds*/,

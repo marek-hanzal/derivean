@@ -132,18 +132,18 @@ SurfaceFlowFluxSummary applyLimitedSurfaceFlowFluxes(const SurfaceFlowGraph& gra
             for (std::size_t cellIndex = begin; cellIndex < end; ++cellIndex) {
                 const double area = cellAreasData[cellIndex];
                 double netFluxOut = 0.0;
-                const std::uint32_t incidenceBegin = graph.cellEdgeOffsets[cellIndex];
-                const std::uint32_t incidenceEnd = graph.cellEdgeOffsets[cellIndex + 1U];
-                for (std::uint32_t incidence = incidenceBegin; incidence < incidenceEnd; ++incidence) {
+                for (std::uint32_t incidence = graph.cellEdgeOffsets[cellIndex];
+                     incidence < graph.cellEdgeOffsets[cellIndex + 1U]; ++incidence) {
                     netFluxOut += static_cast<double>(graph.cellEdgeSigns[incidence]) *
                                   workspace.edgeVolumeFluxesCubicMeters[graph.cellEdgeIndices[incidence]];
                 }
                 const double boundaryFlux = workspace.boundaryVolumeFluxesCubicMeters[cellIndex];
                 world::accumulate(chunkBoundaryFlux, boundaryFlux);
-                const double mobileDepth =
-                    useCellStructureOfArrays ? cachedMobileDepths[cellIndex] : state.cells[cellIndex].mobileDepthMeters;
-                workspace.nextMobileVolumesCubicMeters[cellIndex] =
-                    std::max(0.0, mobileDepth * area - netFluxOut + boundaryFlux);
+                const double initialVolume = (useCellStructureOfArrays ? cachedMobileDepths[cellIndex]
+                                                                       : state.cells[cellIndex].mobileDepthMeters) *
+                                             area;
+                workspace.nextMobileVolumesCubicMeters[cellIndex] = detail::snapDrainedVolumeRoundoffDust(
+                    initialVolume - netFluxOut + boundaryFlux, initialVolume, std::max(0.0, netFluxOut));
             }
             workspace.chunkPartialSums[chunkIndex] = world::combined(chunkBoundaryFlux);
         });

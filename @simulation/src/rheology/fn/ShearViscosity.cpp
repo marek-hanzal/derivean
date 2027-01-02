@@ -24,7 +24,8 @@ double computeLogEffectiveShearViscosityWithCachedLogs(const ShearViscosityInput
         !(inputs.solidReferenceViscosityPascalSeconds > 0.0)) {
         return std::numeric_limits<double>::quiet_NaN();
     }
-    static const double logMaximumViscosity = std::log(maximumShearViscosityPascalSeconds);
+    constexpr double logMaximumViscosity =
+        thermodynamics::compileTimeNaturalLogarithm(maximumShearViscosityPascalSeconds);
 
     const double liquidReferenceTemperature =
         inputs.liquidusTemperatureKelvin > 0.0 ? inputs.liquidusTemperatureKelvin : inputs.solidusTemperatureKelvin;
@@ -99,11 +100,12 @@ double computeEffectiveShearViscosityPascalSeconds(const ShearViscosityInputs& i
         return 0.0;
     }
     const double logEffective = computeLogEffectiveShearViscosityWithCachedLogs(
-        inputs, std::log(inputs.liquidViscosityPascalSeconds), std::log(inputs.solidReferenceViscosityPascalSeconds));
+        inputs, thermodynamics::evaluateChebyshevNaturalLogarithm(inputs.liquidViscosityPascalSeconds),
+        thermodynamics::evaluateChebyshevNaturalLogarithm(inputs.solidReferenceViscosityPascalSeconds));
     if (!std::isfinite(logEffective)) {
         return 0.0;
     }
-    const double effective = std::exp(logEffective);
+    const double effective = thermodynamics::evaluateChebyshevExponential(logEffective);
     return std::isfinite(effective) ? std::min(effective, maximumShearViscosityPascalSeconds)
                                     : maximumShearViscosityPascalSeconds;
 }

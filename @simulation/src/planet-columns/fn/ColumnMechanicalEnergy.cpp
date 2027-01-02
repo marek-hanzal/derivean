@@ -1,4 +1,3 @@
-// Cohesive local mechanical energy (lithospheric GPE + kinetic) capture and 106-bit TwoSum reconciler (267 lines).
 #include "planet-columns/fn/ColumnMechanicalEnergy.hpp"
 
 #include "matter/fn/MaterialTotals.hpp"
@@ -6,6 +5,7 @@
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
 #include "planet-columns/fn/ColumnIsostasy.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
+#include "planet-columns/fn/ColumnMechanicalEnergyInternal.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
 
 #include <algorithm>
@@ -28,16 +28,6 @@ struct ChunkMechanicalReconciliationTotals {
     double buoyancyMechanicalWorkJoules = 0.0;
     double buoyancyMechanicalWorkCompensationJoules = 0.0;
 };
-
-inline void accumulateCompensatedPair(double& sumInOut, double& compensationInOut, double value) noexcept {
-    world::CompensatedSum compensated{
-        .sum = sumInOut,
-        .remainder = compensationInOut,
-    };
-    world::accumulate(compensated, value);
-    sumInOut = compensated.sum;
-    compensationInOut = compensated.remainder;
-}
 
 } // namespace
 
@@ -173,25 +163,11 @@ void reconcileColumnMechanicalEnergy(PlanetColumns& columns, ColumnMechanicalEne
                     std::max({std::abs(beforeGravitationalPotential),
                               std::abs(initialAfter.gravitationalPotentialEnergyJoules), 1.0});
                 const double minimumAllowedMantleEnergyDeltaJoules = -0.5 * baseMantleEnergyJoules;
-                double mantleEnergyDeltaJoules = -initialDeltaMechanical;
-                for (std::uint32_t iteration = 0U; iteration < 6U; ++iteration) {
-                    const double trialMantleEnergyDeltaJoules =
-                        std::max(mantleEnergyDeltaJoules, minimumAllowedMantleEnergyDeltaJoules);
-                    const double trialMantleEnergy = baseMantleEnergyJoules + trialMantleEnergyDeltaJoules;
-                    columns.mantleTemperatureKelvin[columnIndex] =
-                        invertMantleSpecificEnthalpy(trialMantleEnergy / mantleMassKilograms).temperatureKelvin;
-                    const double updatedGravitationalPotential =
-                        cellAreaSquareMeters *
-                        computeColumnLithosphericGravitationalPotentialEnergyPerSquareMeter(columns, columnUnsigned);
-                    const double nextMantleEnergyDeltaJoules =
-                        -((updatedGravitationalPotential - beforeGravitationalPotential) + deltaKineticEnergy);
-                    const double iterationShift = std::abs(nextMantleEnergyDeltaJoules - mantleEnergyDeltaJoules);
-                    mantleEnergyDeltaJoules = nextMantleEnergyDeltaJoules;
-                    if (iterationShift <= 1.0e-15 * convergenceScaleJoules) {
-                        break;
-                    }
-                }
-
+                const auto fixedPoint = detail::solveMantleMechanicalEnergyFixedPoint(
+                    columns, columnUnsigned, cellAreaSquareMeters, mantleMassKilograms, baseMantleEnergyJoules,
+                    beforeGravitationalPotential, deltaKineticEnergy, initialDeltaMechanical, convergenceScaleJoules,
+                    minimumAllowedMantleEnergyDeltaJoules);
+                const double mantleEnergyDeltaJoules = fixedPoint.mantleEnergyDeltaJoules;
                 const bool wasClamped = mantleEnergyDeltaJoules < minimumAllowedMantleEnergyDeltaJoules;
                 const double finalMantleEnergyDeltaJoules =
                     wasClamped ? minimumAllowedMantleEnergyDeltaJoules : mantleEnergyDeltaJoules;
@@ -202,12 +178,14 @@ void reconcileColumnMechanicalEnergy(PlanetColumns& columns, ColumnMechanicalEne
                     (baseMantleEnergyJoules - virtualTerm) + (finalMantleEnergyDeltaJoules - appliedMantleDelta);
 
                 columns.mantleInternalEnergyJoules[columnIndex] = solvedMantleEnergyJoules;
-                columns.mantleTemperatureKelvin[columnIndex] =
-                    invertMantleSpecificEnthalpy(solvedMantleEnergyJoules / mantleMassKilograms).temperatureKelvin;
-
-                const double committedGravitationalPotential =
-                    cellAreaSquareMeters *
-                    computeColumnLithosphericGravitationalPotentialEnergyPerSquareMeter(columns, columnUnsigned);
+                double committedGravitationalPotential = fixedPoint.lastEvaluatedGravitationalPotentialJoules;
+                if (solvedMantleEnergyJoules != fixedPoint.lastEvaluatedMantleEnergyJoules) {
+                    columns.mantleTemperatureKelvin[columnIndex] =
+                        invertMantleSpecificEnthalpy(solvedMantleEnergyJoules / mantleMassKilograms).temperatureKelvin;
+                    committedGravitationalPotential =
+                        cellAreaSquareMeters *
+                        computeColumnLithosphericGravitationalPotentialEnergyPerSquareMeter(columns, columnUnsigned);
+                }
                 const double committedDeltaMechanical =
                     (committedGravitationalPotential - beforeGravitationalPotential) + deltaKineticEnergy;
                 const double effectiveMechanicalToInternal =
@@ -236,10 +214,8 @@ void reconcileColumnMechanicalEnergy(PlanetColumns& columns, ColumnMechanicalEne
             };
         });
 
-    world::CompensatedSum totalRoundingRemainder{};
-    world::CompensatedSum totalMechanicalToInternal{};
-    world::CompensatedSum totalViscousDissipation{};
-    world::CompensatedSum totalBuoyancyWork{};
+    world::CompensatedSum totalRoundingRemainder{}, totalMechanicalToInternal{};
+    world::CompensatedSum totalViscousDissipation{}, totalBuoyancyWork{};
     for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
         const auto& chunk = chunkTotals[chunkIndex];
         world::accumulate(totalRoundingRemainder, chunk.roundingRemainderJoules);
@@ -253,15 +229,15 @@ void reconcileColumnMechanicalEnergy(PlanetColumns& columns, ColumnMechanicalEne
     }
 
     columns.mantleMechanicalDissipationRemainderJoules += world::combined(totalRoundingRemainder);
-    accumulateCompensatedPair(columns.cumulativeMechanicalToInternalWorkJoules,
-                              columns.cumulativeMechanicalToInternalWorkCompensationJoules,
-                              world::combined(totalMechanicalToInternal));
-    accumulateCompensatedPair(columns.cumulativeViscousMechanicalDissipationJoules,
-                              columns.cumulativeViscousMechanicalDissipationCompensationJoules,
-                              world::combined(totalViscousDissipation));
-    accumulateCompensatedPair(columns.cumulativeBuoyancyMechanicalWorkJoules,
-                              columns.cumulativeBuoyancyMechanicalWorkCompensationJoules,
-                              world::combined(totalBuoyancyWork));
+    detail::accumulateCompensatedPair(columns.cumulativeMechanicalToInternalWorkJoules,
+                                      columns.cumulativeMechanicalToInternalWorkCompensationJoules,
+                                      world::combined(totalMechanicalToInternal));
+    detail::accumulateCompensatedPair(columns.cumulativeViscousMechanicalDissipationJoules,
+                                      columns.cumulativeViscousMechanicalDissipationCompensationJoules,
+                                      world::combined(totalViscousDissipation));
+    detail::accumulateCompensatedPair(columns.cumulativeBuoyancyMechanicalWorkJoules,
+                                      columns.cumulativeBuoyancyMechanicalWorkCompensationJoules,
+                                      world::combined(totalBuoyancyWork));
 }
 
 } // namespace derivean::simulation::planetColumns

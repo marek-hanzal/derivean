@@ -1,9 +1,11 @@
 #pragma once
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/VolatileSaturationChebyshevTables.hpp"
 #include "column-atmosphere/schema/PlanetAtmosphereState.hpp"
 #include "math/fn/Smoothstep.hpp"
 #include "planet-columns/fn/ColumnEnthalpy.hpp"
+#include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -51,9 +53,54 @@ namespace derivean::simulation::columnAtmosphere {
     return std::exp(std::clamp(logPressure, -200.0, 20.0));
 }
 
+struct WaterLogSaturationPressureAndDerivative {
+    double logPressure = 0.0;
+    double derivativePerKelvin = 0.0;
+};
+
+// Analytical ln(e_sat(T)) and d ln(e_sat)/dT [1/K] on [110, 647.096] K for safeguarded Newton boiling-point inversion.
+// Uses Wagner & Pruss (2002) IAPWS-95 Eq. 2.5 for liquid [273.16, 647.096] K (zero exp/log calls inside Newton) and
+// Murphy & Koop (2005) Eq. 7 for hexagonal ice [110, 273.16) K.
+[[nodiscard]] inline WaterLogSaturationPressureAndDerivative evaluateWaterLogSaturationPressureAndDerivative(
+    double temperatureKelvin, bool useLiquidBranch) noexcept {
+    if (useLiquidBranch) {
+        const double criticalTemperature = waterCriticalPointTemperatureKelvin;
+        const double reducedComplement = std::clamp(1.0 - temperatureKelvin / criticalTemperature, 0.0, 1.0);
+        const double rootComplement = std::sqrt(reducedComplement);
+        const double squaredComplement = reducedComplement * reducedComplement;
+        const double cubeComplement = squaredComplement * reducedComplement;
+        const double fourthComplement = cubeComplement * reducedComplement;
+        const double sixthComplement = cubeComplement * cubeComplement;
+        const double polynomial = (-7.85951783 * reducedComplement) +
+                                  (1.84408259 * reducedComplement * rootComplement) + (-11.7866497 * cubeComplement) +
+                                  (22.6807411 * cubeComplement * rootComplement) + (-15.9618719 * fourthComplement) +
+                                  (1.80122502 * fourthComplement * cubeComplement * rootComplement);
+        const double polynomialDerivative =
+            -7.85951783 + (2.766123885 * rootComplement) + (-35.3599491 * squaredComplement) +
+            (79.38259385 * squaredComplement * rootComplement) + (-63.8474876 * cubeComplement) +
+            (13.50918765 * sixthComplement * rootComplement);
+        const double inverseTemperature = 1.0 / temperatureKelvin;
+        const double logPressure =
+            detail::waterCriticalLogPressure + (criticalTemperature * inverseTemperature) * polynomial;
+        const double derivativePerKelvin =
+            -(criticalTemperature * polynomial + temperatureKelvin * polynomialDerivative) *
+            (inverseTemperature * inverseTemperature);
+        return {.logPressure = logPressure, .derivativePerKelvin = derivativePerKelvin};
+    }
+    const double inverseTemperature = 1.0 / temperatureKelvin;
+    const double logPressure = 9.550426 - (5723.265 * inverseTemperature) +
+                               (3.53068 * thermodynamics::evaluateChebyshevNaturalLogarithm(temperatureKelvin)) -
+                               (0.00728332 * temperatureKelvin);
+    const double derivativePerKelvin =
+        (5723.265 * inverseTemperature * inverseTemperature) + (3.53068 * inverseTemperature) - 0.00728332;
+    return {.logPressure = logPressure, .derivativePerKelvin = derivativePerKelvin};
+}
+
 // Continuous regularized Watson (1943) / IAPWS-95 latent heat of vaporization L_v(T) [J/kg]: exact 2.2564 MJ/kg at
 // 373.15 K, vanishes continuously at T_c = 647.096 K with bounded critical-point derivative so condensed specific heat
 // dh_cond/dT = c_p,vap - dL_v/dT remains strictly finite and positive up to T_c.
+// Evaluates (reducedDistance + 0.03)^0.38 via 2-panel consteval Chebyshev on s = (reducedDistance + 0.03)^0.25 (240 B,
+// < 1e-14 relative accuracy across [0, 647.096] K) with exact std::pow fallback outside table bounds.
 [[nodiscard]] inline double computeWaterLatentHeatOfVaporizationJoulesPerKilogram(double temperatureKelvin) noexcept {
     if (!std::isfinite(temperatureKelvin) || temperatureKelvin >= waterCriticalPointTemperatureKelvin) {
         return 0.0;
@@ -66,8 +113,16 @@ namespace derivean::simulation::columnAtmosphere {
     // Exact compile-time IEEE-754 values for 0.03^0.38 and (1.03^0.38 - 0.03^0.38) (zero static-init guard checks).
     constexpr double offsetPower = 0.26381900423433419;
     constexpr double normalization = 0.74747666025681991;
-    const double scaledPower =
-        std::pow(reducedDistance + waterWatsonRegularizationOffset, waterWatsonLatentHeatExponent) - offsetPower;
+    const double shiftedDistance = reducedDistance + waterWatsonRegularizationOffset;
+    const double quarterRoot = std::sqrt(std::sqrt(shiftedDistance));
+    double powerValue = 0.0;
+    if (quarterRoot >= detail::watsonQuarterRootLowerBound && quarterRoot <= detail::watsonQuarterRootUpperBound) {
+        powerValue =
+            thermodynamics::evaluatePiecewiseChebyshevTable(detail::watsonLatentHeatChebyshevTable, quarterRoot);
+    } else {
+        powerValue = std::pow(shiftedDistance, waterWatsonLatentHeatExponent);
+    }
+    const double scaledPower = powerValue - offsetPower;
     return waterLatentHeatAtBoilingJoulesPerKilogram * std::max(0.0, scaledPower / normalization);
 }
 

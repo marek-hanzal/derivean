@@ -1,5 +1,7 @@
 #pragma once
 
+#include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -19,15 +21,22 @@ inline constexpr double waterBulkPartitionCoefficient = 0.01;
 inline constexpr double referenceHydrousPartialMeltFraction = 0.15;
 inline constexpr double maximumHydrousSolidusDepressionKelvin = 380.0;
 
+// Exact two-sqrt evaluation of value^(3/4) = sqrt(value) * sqrt(sqrt(value)) (< 1.5 ULP across all positive doubles).
+[[nodiscard]] inline double evaluateThreeQuartersPower(double value) noexcept {
+    static_assert(hydrousSolidusDepressionExponent == 0.75);
+    const double squareRootValue = std::sqrt(value);
+    return squareRootValue * std::sqrt(squareRootValue);
+}
+
 // Evaluates Katz, Spiegelman & Langmuir (2003, Eq. 17) silicate-melt H2O saturation concentration [wt%] at pressure
 // P > 0 [GPa]: X_sat(P) = 12 * P^0.60 + P. Returns 0.0 whenever pressureGigaPascals <= 0.0.
 [[nodiscard]] inline double computeMeltWaterSaturationWeightPercent(double pressureGigaPascals) noexcept {
+    static_assert(hydrousWaterSaturationPowerExponent == 0.60);
     if (!std::isfinite(pressureGigaPascals) || !(pressureGigaPascals > 0.0)) {
         return 0.0;
     }
     const double saturationWeightPercent =
-        (hydrousWaterSaturationPowerCoefficientWeightPercent *
-         std::pow(pressureGigaPascals, hydrousWaterSaturationPowerExponent)) +
+        (hydrousWaterSaturationPowerCoefficientWeightPercent * evaluateChebyshevThreeFifthsPower(pressureGigaPascals)) +
         (hydrousWaterSaturationLinearCoefficientWeightPercentPerGigaPascal * pressureGigaPascals);
     return std::isfinite(saturationWeightPercent) ? std::max(0.0, saturationWeightPercent) : 0.0;
 }
@@ -62,12 +71,12 @@ inline constexpr double maximumHydrousSolidusDepressionKelvin = 380.0;
         if (!(saturatedMeltWaterWeightPercent > 0.0)) {
             return 0.0;
         }
-        const double rawDepressionKelvin = hydrousSolidusDepressionCoefficientKelvin *
-                                           std::pow(saturatedMeltWaterWeightPercent, hydrousSolidusDepressionExponent);
+        const double rawDepressionKelvin =
+            hydrousSolidusDepressionCoefficientKelvin * evaluateThreeQuartersPower(saturatedMeltWaterWeightPercent);
         return std::isfinite(rawDepressionKelvin) ? std::max(0.0, rawDepressionKelvin) : 0.0;
     }
     const double rawDepressionKelvin =
-        hydrousSolidusDepressionCoefficientKelvin * std::pow(meltWaterWeightPercent, hydrousSolidusDepressionExponent);
+        hydrousSolidusDepressionCoefficientKelvin * evaluateThreeQuartersPower(meltWaterWeightPercent);
     if (!std::isfinite(rawDepressionKelvin)) {
         return maximumHydrousSolidusDepressionKelvin;
     }

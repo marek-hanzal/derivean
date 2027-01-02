@@ -1,8 +1,10 @@
 #pragma once
 
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
+#include "column-stratigraphy/fn/AthyPorosityChebyshevTable.hpp"
 #include "column-stratigraphy/schema/HorizonDominantLithology.hpp"
 #include "column-stratigraphy/schema/StratigraphicHorizonUnit.hpp"
+#include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,9 +30,9 @@ struct StratigraphicHorizonConstituentBreakdown {
 };
 
 // Exact Athy (1930) / Sclater & Christie (1980, JGR 85:3711-3739) self-compacted mean depositional porosity for a
-// freshly emplaced layer of solid grain thickness solidThicknessMeters: integrates dz_solid / dz_bulk = 1 - phi_0 *
-// exp(-c * z_bulk) analytically via 4 strictly-convex Newton iterations so thin veneers keep surface porosity while
-// thick deep-time deposits compact under their own overburden weight upon emplacement.
+// freshly emplaced layer of solid grain thickness solidThicknessMeters: solves u = phi_0 * (1 - exp(-(s + u))) for the
+// pore-space thickness u = y - s via a 1,536-byte consteval 4x6 tiled bicubic Chebyshev tensor over ALL s in (0, +inf)
+// + 1 exact safeguarded Newton step (< 6e-8 accuracy, zero y - s cancellation, 4 exp() -> 1 exp()).
 [[nodiscard]] inline float computeSelfCompactedDepositionalPorosityFraction(double surfacePorosityFraction,
                                                                             double compactionDecayPerMeter,
                                                                             double solidThicknessMeters) noexcept {
@@ -39,18 +41,31 @@ struct StratigraphicHorizonConstituentBreakdown {
     if (!(clampedSurfacePorosity > 0.0) || !(compactionDecayPerMeter > 0.0) || !(solidThicknessMeters > 0.0)) {
         return static_cast<float>(clampedSurfacePorosity);
     }
-    double bulkThickness = solidThicknessMeters / std::max(1.0 - clampedSurfacePorosity, 0.05);
-    const double inverseDecay = 1.0 / compactionDecayPerMeter;
-    for (int iteration = 0; iteration < 4; ++iteration) {
-        const double exponent = std::min(compactionDecayPerMeter * bulkThickness, 60.0);
-        const double exponentialDecayFactor = std::exp(-exponent);
-        const double residual = bulkThickness - clampedSurfacePorosity * inverseDecay * (1.0 - exponentialDecayFactor) -
-                                solidThicknessMeters;
-        const double derivative = std::max(1.0 - clampedSurfacePorosity * exponentialDecayFactor, 0.05);
-        bulkThickness = std::max(solidThicknessMeters, bulkThickness - residual / derivative);
+    const double dimensionlessSolid = compactionDecayPerMeter * solidThicknessMeters;
+    if (!(dimensionlessSolid < 1.0e12)) {
+        return 0.0F;
     }
-    const double meanPorosity =
-        bulkThickness > 0.0 ? (1.0 - solidThicknessMeters / bulkThickness) : clampedSurfacePorosity;
+    const double compactCoordinate =
+        dimensionlessSolid / (dimensionlessSolid + std::max(1.0 - clampedSurfacePorosity, 0.05));
+    const double excessRatio = thermodynamics::evaluateTiledBicubicChebyshevTensor(
+        detail::athyPoreExcessRatioTensor, clampedSurfacePorosity, compactCoordinate);
+    double poreExcess = std::max(0.0, (clampedSurfacePorosity * compactCoordinate) * excessRatio);
+    const double exponentialFactor =
+        thermodynamics::evaluateChebyshevCompactExponentialBounded(-std::min(dimensionlessSolid + poreExcess, 60.0));
+    const double residual = poreExcess - clampedSurfacePorosity * (1.0 - exponentialFactor);
+    const double derivative = std::max(1.0 - clampedSurfacePorosity * exponentialFactor, 0.05);
+    const double newtonStep = residual / derivative;
+    poreExcess = std::max(0.0, poreExcess - newtonStep);
+    // Safeguarded second Newton polish (unreachable on [0, 0.80] x (0, 1e12) where |newtonStep| < 4e-4 * bulk,
+    // avoiding an inner loop that blocks vectorization while keeping second-order convergence if limits ever widen).
+    if (std::abs(newtonStep) > 2.0e-3 * (dimensionlessSolid + poreExcess)) [[unlikely]] {
+        const double secondExponential = thermodynamics::evaluateChebyshevCompactExponentialBounded(
+            -std::min(dimensionlessSolid + poreExcess, 60.0));
+        const double secondResidual = poreExcess - clampedSurfacePorosity * (1.0 - secondExponential);
+        const double secondDerivative = std::max(1.0 - clampedSurfacePorosity * secondExponential, 0.05);
+        poreExcess = std::max(0.0, poreExcess - secondResidual / secondDerivative);
+    }
+    const double meanPorosity = poreExcess / (dimensionlessSolid + poreExcess);
     return static_cast<float>(std::clamp(meanPorosity, 0.0, clampedSurfacePorosity));
 }
 

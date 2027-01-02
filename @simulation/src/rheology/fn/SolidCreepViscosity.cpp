@@ -27,7 +27,7 @@ double computeHighPressureCreepLogMultiplier(double pressurePascals, double tran
     if (!(transitionPhase > 0.0)) {
         return 0.0;
     }
-    return transitionPhase * std::log(viscosityMultiplier);
+    return transitionPhase * thermodynamics::evaluateChebyshevNaturalLogarithm(viscosityMultiplier);
 }
 
 } // namespace detail
@@ -58,7 +58,8 @@ double computePressureTemperatureCreepViscosityPascalSeconds(double referenceVis
         (referenceEnthalpyTerm / (molarGasConstantJoulesPerMoleKelvin * referenceTemperatureKelvin));
     const double clampedExponent =
         std::clamp(rawExponent, minimumSolidArrheniusExponent, maximumSolidArrheniusExponent);
-    const double scaled = referenceViscosityPascalSeconds * std::exp(clampedExponent);
+    const double scaled =
+        referenceViscosityPascalSeconds * thermodynamics::evaluateChebyshevExponential(clampedExponent);
     if (!std::isfinite(scaled)) {
         return maximumShearViscosityPascalSeconds;
     }

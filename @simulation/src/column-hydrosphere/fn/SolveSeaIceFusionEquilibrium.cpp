@@ -8,6 +8,7 @@
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/ColumnLithosphereGeometry.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "thermodynamics/fn/BracketedIllinoisSolver.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,34 +72,41 @@ struct LocalFusionChunkTotals {
         return {.energyIntoColumnJoules = 0.0, .postSurfaceTemperatureKelvin = initialTemperature};
     }
 
-    // Solve the strictly monotonic 1D local column fusion energy balance:
-    //   C_i * dT_i - clamp(L_f * (m_ice,i(T_0,i + dT_i) - m_prior,i), -E_avail,i, +inf) = 0
-    // so every Joule of freezing/melting latent heat stays strictly inside column i without heating distant dry crust.
+    // Solve the strictly increasing 1D local column fusion energy balance:
+    //   f(dT) = C_i * dT - max(L_f * (m_ice(T_0 + dT) - m_prior), -E_avail) = 0.
+    // Because m_ice(T) is monotonically non-increasing in T, dT_far = E_0 / C_i is an exact opposite bracket endpoint;
+    // on clamped plateaus f(dT_far) == 0 exits in 1 evaluation instead of 44 bisections.
     const double clampedInitialEnergy = std::max(rawInitialEnergy, -availableWithdrawal);
-    double lowerDelta = 0.0;
-    double upperDelta = 0.0;
-    if (clampedInitialEnergy > 0.0) {
-        upperDelta = (clampedInitialEnergy / heatCapacity) + 1.0;
-    } else {
-        lowerDelta = (clampedInitialEnergy / heatCapacity) - 1.0;
+    const double zeroResidual = -clampedInitialEnergy;
+    const double farDelta = clampedInitialEnergy / heatCapacity;
+    const double farEnergy = std::max(evaluateEnergyAtDelta(farDelta), -availableWithdrawal);
+    const double farResidual = heatCapacity * farDelta - farEnergy;
+    const double residualTolerance = 1.0e-12 * heatCapacity * std::max(1.0, std::abs(farDelta));
+
+    double convergedEnergy = farEnergy;
+    if (std::abs(farResidual) > residualTolerance) {
+        double lowerDelta = clampedInitialEnergy > 0.0 ? 0.0 : farDelta;
+        double upperDelta = clampedInitialEnergy > 0.0 ? farDelta : 0.0;
+        double lowerResidual = clampedInitialEnergy > 0.0 ? zeroResidual : farResidual;
+        double upperResidual = clampedInitialEnergy > 0.0 ? farResidual : zeroResidual;
+        if (lowerResidual > 0.0) {
+            lowerDelta -= 1.0;
+            lowerResidual =
+                heatCapacity * lowerDelta - std::max(evaluateEnergyAtDelta(lowerDelta), -availableWithdrawal);
+        }
+        if (upperResidual < 0.0) {
+            upperDelta += 1.0;
+            upperResidual =
+                heatCapacity * upperDelta - std::max(evaluateEnergyAtDelta(upperDelta), -availableWithdrawal);
+        }
+        const double convergedDelta = thermodynamics::solveMonotonicBracketedIllinoisRoot(
+            lowerDelta, lowerResidual, upperDelta, upperResidual, 1.0e-11, residualTolerance, 44,
+            [&](double trialDelta) noexcept -> double {
+                return heatCapacity * trialDelta - std::max(evaluateEnergyAtDelta(trialDelta), -availableWithdrawal);
+            });
+        convergedEnergy = std::max(evaluateEnergyAtDelta(convergedDelta), -availableWithdrawal);
     }
 
-    for (int iteration = 0; iteration < 44; ++iteration) {
-        const double midpointDelta = 0.5 * (lowerDelta + upperDelta);
-        const double fusionEnergy = std::max(evaluateEnergyAtDelta(midpointDelta), -availableWithdrawal);
-        const double residual = heatCapacity * midpointDelta - fusionEnergy;
-        if (residual >= 0.0) {
-            upperDelta = midpointDelta;
-        } else {
-            lowerDelta = midpointDelta;
-        }
-        if ((upperDelta - lowerDelta) <= 1.0e-10) {
-            break;
-        }
-    }
-
-    const double convergedDelta = 0.5 * (lowerDelta + upperDelta);
-    const double convergedEnergy = std::max(evaluateEnergyAtDelta(convergedDelta), -availableWithdrawal);
     const double appliedEnergy = std::abs(convergedEnergy) > 1.0 ? convergedEnergy : 0.0;
     const double postTemperature = std::max(material::cosmicMicrowaveBackgroundTemperatureKelvin,
                                             initialTemperature + appliedEnergy / heatCapacity);
@@ -163,11 +171,8 @@ LocalSeaIceFusionSolution solveLocalCoupledSeaIceFusionEnergy(
                 };
             });
 
-        world::CompensatedSum totalSolidAngle{};
-        world::CompensatedSum totalInitialTemperature{};
-        world::CompensatedSum totalPostTemperature{};
-        world::CompensatedSum totalPositiveEnergy{};
-        world::CompensatedSum totalNetEnergy{};
+        world::CompensatedSum totalSolidAngle{}, totalInitialTemperature{}, totalPostTemperature{};
+        world::CompensatedSum totalPositiveEnergy{}, totalNetEnergy{};
         for (std::size_t chunkIndex = 0U; chunkIndex < chunkCount; ++chunkIndex) {
             world::accumulate(totalSolidAngle, chunkTotals[chunkIndex].solidAngle);
             world::accumulate(totalInitialTemperature, chunkTotals[chunkIndex].weightedInitialTemperature);
@@ -188,26 +193,24 @@ LocalSeaIceFusionSolution solveLocalCoupledSeaIceFusionEnergy(
     const double postMeanTemperature = totals.weightedPostTemperature / totals.solidAngle;
     const double postCirculation = math::evaluateSmoothStep(245.0, 275.0, postMeanTemperature);
     if (std::abs(postCirculation - initialCirculation) > 1.0e-9) {
-        // Solve the strictly increasing 1D fixed point circ - smoothstep(245, 275, T_post(circ)) = 0 across the
-        // Snowball ocean-circulation transition window so repeated evaluateColumnSeaIce calls are idempotent.
-        double lowerCirculation = std::min(initialCirculation, postCirculation);
-        double upperCirculation = std::max(initialCirculation, postCirculation);
-        for (int iteration = 0; iteration < 32; ++iteration) {
-            const double midpointCirculation = 0.5 * (lowerCirculation + upperCirculation);
-            const LocalFusionChunkTotals midpointTotals = evaluatePassAtCirculation(midpointCirculation, false);
-            const double midpointMeanTemperature = midpointTotals.weightedPostTemperature / midpointTotals.solidAngle;
-            const double residual =
-                midpointCirculation - math::evaluateSmoothStep(245.0, 275.0, midpointMeanTemperature);
-            if (residual >= 0.0) {
-                upperCirculation = midpointCirculation;
-            } else {
-                lowerCirculation = midpointCirculation;
-            }
-            if ((upperCirculation - lowerCirculation) <= 1.0e-10) {
-                break;
-            }
+        const auto evaluateCirculationResidual = [&](double circulation) -> double {
+            const LocalFusionChunkTotals passTotals = evaluatePassAtCirculation(circulation, false);
+            const double meanTemperature = passTotals.weightedPostTemperature / passTotals.solidAngle;
+            return circulation - math::evaluateSmoothStep(245.0, 275.0, meanTemperature);
+        };
+        const double initialResidual = initialCirculation - postCirculation;
+        const double oppositeResidual = evaluateCirculationResidual(postCirculation);
+        if (std::abs(oppositeResidual) <= 1.0e-11) {
+            solution.convergedOceanCirculation = postCirculation;
+        } else {
+            const double lowerCirculation = std::min(initialCirculation, postCirculation);
+            const double upperCirculation = std::max(initialCirculation, postCirculation);
+            const double lowerResidual = (initialCirculation <= postCirculation) ? initialResidual : oppositeResidual;
+            const double upperResidual = (initialCirculation <= postCirculation) ? oppositeResidual : initialResidual;
+            solution.convergedOceanCirculation = thermodynamics::solveMonotonicBracketedIllinoisRoot(
+                lowerCirculation, lowerResidual, upperCirculation, upperResidual, 1.0e-10, 1.0e-11, 32,
+                evaluateCirculationResidual);
         }
-        solution.convergedOceanCirculation = 0.5 * (lowerCirculation + upperCirculation);
         totals = evaluatePassAtCirculation(solution.convergedOceanCirculation, true);
     }
 

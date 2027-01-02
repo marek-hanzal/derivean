@@ -1,10 +1,12 @@
 #include "column-hydrosphere/fn/SpatialSurfaceWaterBalance.hpp"
 
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
+#include "column-atmosphere/fn/VolatileSaturationChebyshevTables.hpp"
 #include "column-atmosphere/fn/VolatileSaturationLaws.hpp"
 #include "matter/fn/MaterialTotals.hpp"
 #include "planet-columns/constant/PlanetColumnConstants.hpp"
 #include "planet-columns/fn/DeterministicColumnChunks.hpp"
+#include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -177,25 +179,67 @@ double computeWaterBoilingPointKelvin(double surfacePressurePascals) noexcept {
     if (surfacePressurePascals >= columnAtmosphere::waterCriticalPointPressurePascals) {
         return columnAtmosphere::waterCriticalPointTemperatureKelvin;
     }
-    constexpr double minimumPhaseTemperatureKelvin = 110.0;
-    const double minimumSaturationPressure =
-        columnAtmosphere::computeWaterSaturationVaporPressurePascals(minimumPhaseTemperatureKelvin);
-    if (surfacePressurePascals <= minimumSaturationPressure) {
+    constexpr double minimumPhaseTemperatureKelvin = columnAtmosphere::detail::waterBoilingMinimumTemperatureKelvin;
+    if (surfacePressurePascals <= columnAtmosphere::detail::waterMinimumSaturationPressurePascals) {
         return minimumPhaseTemperatureKelvin;
     }
-    double lowerTemperatureKelvin = minimumPhaseTemperatureKelvin;
-    double upperTemperatureKelvin = columnAtmosphere::waterCriticalPointTemperatureKelvin;
-    for (int iteration = 0; iteration < 52; ++iteration) {
-        const double midpointTemperatureKelvin = 0.5 * (lowerTemperatureKelvin + upperTemperatureKelvin);
-        if (columnAtmosphere::computeWaterSaturationVaporPressurePascals(midpointTemperatureKelvin) >=
-            surfacePressurePascals) {
-            upperTemperatureKelvin = midpointTemperatureKelvin;
+    if (surfacePressurePascals >= columnAtmosphere::detail::waterTriplePointIceSaturationPressurePascals &&
+        surfacePressurePascals <= columnAtmosphere::detail::waterTriplePointLiquidSaturationPressurePascals) {
+        return columnAtmosphere::waterTriplePointTemperatureKelvin;
+    }
+
+    const bool useLiquidBranch =
+        surfacePressurePascals > columnAtmosphere::detail::waterTriplePointLiquidSaturationPressurePascals;
+    const double targetLogPressure = thermodynamics::evaluateChebyshevNaturalLogarithm(surfacePressurePascals);
+    double lowerTemperatureKelvin =
+        useLiquidBranch ? columnAtmosphere::waterTriplePointTemperatureKelvin : minimumPhaseTemperatureKelvin;
+    double upperTemperatureKelvin = useLiquidBranch ? columnAtmosphere::waterCriticalPointTemperatureKelvin
+                                                    : columnAtmosphere::waterTriplePointTemperatureKelvin;
+
+    // 2-panel consteval Chebyshev seed (256 B: ice < 8e-8 K, liquid < 2.4e-5 K) + safeguarded Newton (< 1e-11 K).
+    const double rawSeedKelvin =
+        useLiquidBranch
+            ? thermodynamics::evaluateChebyshevPolynomial(
+                  columnAtmosphere::detail::waterLiquidBoilingChebyshev,
+                  std::sqrt(std::max(0.0, columnAtmosphere::detail::waterCriticalLogPressure - targetLogPressure)))
+            : thermodynamics::evaluateChebyshevPolynomial(columnAtmosphere::detail::waterIceBoilingChebyshev,
+                                                          targetLogPressure);
+    const double bracketMargin = 1.0e-9 * (upperTemperatureKelvin - lowerTemperatureKelvin);
+    double candidateTemperatureKelvin =
+        std::clamp(rawSeedKelvin, lowerTemperatureKelvin + bracketMargin, upperTemperatureKelvin - bracketMargin);
+
+    for (int iteration = 0; iteration < 32; ++iteration) {
+        const auto sample = columnAtmosphere::evaluateWaterLogSaturationPressureAndDerivative(
+            candidateTemperatureKelvin, useLiquidBranch);
+        const double residual = sample.logPressure - targetLogPressure;
+        if (residual >= 0.0) {
+            upperTemperatureKelvin = candidateTemperatureKelvin;
         } else {
-            lowerTemperatureKelvin = midpointTemperatureKelvin;
+            lowerTemperatureKelvin = candidateTemperatureKelvin;
         }
-        if ((upperTemperatureKelvin - lowerTemperatureKelvin) <= 1.0e-9) {
-            break;
+        if (sample.derivativePerKelvin > 1.0e-12) {
+            const double stepKelvin = residual / sample.derivativePerKelvin;
+            const double nextTemperatureKelvin = candidateTemperatureKelvin - stepKelvin;
+            const double clampedNextKelvin =
+                std::clamp(nextTemperatureKelvin, lowerTemperatureKelvin, upperTemperatureKelvin);
+            // Away from the 1 K critical-point neighborhood where d^2(ln P)/dT^2 grows as (T_c - T)^(-1/2), a step <=
+            // 1e-5 K on iteration 0 mathematically guarantees quadratic post-step error < 1e-11 K.
+            const bool awayFromCriticalPoint =
+                (columnAtmosphere::waterCriticalPointTemperatureKelvin - candidateTemperatureKelvin) > 1.0;
+            if (std::abs(stepKelvin) <= 1.0e-10 ||
+                (iteration == 0 && awayFromCriticalPoint && std::abs(stepKelvin) <= 1.0e-5 &&
+                 nextTemperatureKelvin > lowerTemperatureKelvin && nextTemperatureKelvin < upperTemperatureKelvin)) {
+                return clampedNextKelvin;
+            }
+            if (nextTemperatureKelvin > lowerTemperatureKelvin && nextTemperatureKelvin < upperTemperatureKelvin) {
+                candidateTemperatureKelvin = nextTemperatureKelvin;
+                continue;
+            }
         }
+        if ((upperTemperatureKelvin - lowerTemperatureKelvin) <= 1.0e-10) {
+            return 0.5 * (lowerTemperatureKelvin + upperTemperatureKelvin);
+        }
+        candidateTemperatureKelvin = 0.5 * (lowerTemperatureKelvin + upperTemperatureKelvin);
     }
     return 0.5 * (lowerTemperatureKelvin + upperTemperatureKelvin);
 }

@@ -83,7 +83,8 @@ bool applySurfaceFlowPositivityLimiter(const SurfaceFlowGraph& graph, const Surf
                     }
                 }
                 const double netVolume = currentVolume + totalInflow - totalOutflow + boundaryVolume;
-                nextVolumesData[cellIndex] = std::max(0.0, currentVolume - netFluxOut + boundaryVolume);
+                nextVolumesData[cellIndex] = snapDrainedVolumeRoundoffDust(currentVolume - netFluxOut + boundaryVolume,
+                                                                           currentVolume, totalOutflow);
                 if (netVolume < 0.0 && totalOutflow > 0.0) {
                     chunkNegative = true;
                     const double allowedOutflow = std::max(0.0, currentVolume + totalInflow + boundaryVolume);

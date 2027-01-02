@@ -37,6 +37,11 @@ struct PreparedImplicitTwoNodeContext {
 void ensureTurbulentConvectiveBasePrefactors(const ImplicitTwoNodeParameters& parameters,
                                              PreparedImplicitTwoNodeContext& contextInOut) noexcept;
 
+[[nodiscard]] double solveTurbulentMagmaBoundaryCubeRootDrop(double interiorTemperatureKelvin,
+                                                             double turbulentConvectivePrefactor,
+                                                             double effectiveEmissivity,
+                                                             double downwellingFluxWattsPerSquareMeter) noexcept;
+
 [[nodiscard]] CoupledColumnConductances evaluateCoupledColumnThermalConductancesPrepared(
     const ImplicitTwoNodeParameters& parameters, PreparedImplicitTwoNodeContext& contextInOut, double crustMeltMobility,
     double mantleMeltMobility, double referenceCrustTemperatureKelvin, double referenceMantleTemperatureKelvin,

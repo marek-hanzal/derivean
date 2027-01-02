@@ -1,4 +1,5 @@
 #pragma once
+#include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
 #include "thermodynamics/schema/MaterialEquationOfState.hpp"
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,8 @@ namespace derivean::simulation::thermodynamics {
                                                             double pressurePascals) noexcept {
     if (curve.pressureScalePascals > 0.0 && curve.exponent > 0.0 && pressurePascals > 0.0) {
         return curve.referenceTemperatureKelvin *
-               std::exp(curve.exponent * std::log1p(pressurePascals / curve.pressureScalePascals));
+               evaluateChebyshevExponential(
+                   curve.exponent * evaluateChebyshevLogarithmOnePlus(pressurePascals / curve.pressureScalePascals));
     }
     return curve.referenceTemperatureKelvin;
 }
@@ -58,8 +60,8 @@ namespace derivean::simulation::thermodynamics {
                                                            double pressurePascals) noexcept {
     if (equation.referenceBulkModulusPascals > 0.0 && pressurePascals > 0.0) {
         if (equation.bulkModulusPressureDerivative > 0.0) {
-            return std::log1p(equation.bulkModulusPressureDerivative * pressurePascals /
-                              equation.referenceBulkModulusPascals) /
+            return evaluateChebyshevLogarithmOnePlus(equation.bulkModulusPressureDerivative * pressurePascals /
+                                                     equation.referenceBulkModulusPascals) /
                    equation.bulkModulusPressureDerivative;
         }
         return pressurePascals / equation.referenceBulkModulusPascals;
@@ -72,7 +74,8 @@ namespace derivean::simulation::thermodynamics {
 [[nodiscard]] inline double thermalExpansionPressureFactor(const MaterialEquationOfState& equation,
                                                            double pressurePascals) noexcept {
     if (equation.referenceBulkModulusPascals > 0.0 && pressurePascals > 0.0) {
-        const double coldCompressionFactor = std::exp(-compressionLogarithmAtPressure(equation, pressurePascals));
+        const double coldCompressionFactor =
+            evaluateChebyshevExponential(-compressionLogarithmAtPressure(equation, pressurePascals));
         return coldCompressionFactor * coldCompressionFactor;
     }
     return 1.0;
@@ -115,7 +118,8 @@ namespace derivean::simulation::thermodynamics {
     if (!(liquidFraction > 0.0) || equation.meltingExpansionFraction == 0.0) {
         return 1.0;
     }
-    return std::exp(effectiveMeltingExpansionAtCompression(equation, coldCompressionFactor) * liquidFraction);
+    return evaluateChebyshevExponential(effectiveMeltingExpansionAtCompression(equation, coldCompressionFactor) *
+                                        liquidFraction);
 }
 
 // Gibbs-derived Murnaghan density law with Anderson-Gruneisen c(P)^2 thermal expansion:
@@ -136,7 +140,8 @@ namespace derivean::simulation::thermodynamics {
 [[nodiscard]] inline double densityKilogramsPerCubicMeter(const MaterialEquationOfState& equation,
                                                           double pressurePascals, double temperatureKelvin,
                                                           double liquidFraction) noexcept {
-    const double coldCompressionFactor = std::exp(-compressionLogarithmAtPressure(equation, pressurePascals));
+    const double coldCompressionFactor =
+        evaluateChebyshevExponential(-compressionLogarithmAtPressure(equation, pressurePascals));
     return densityFromPrecomputedFactorsKilogramsPerCubicMeter(equation, coldCompressionFactor, temperatureKelvin,
                                                                liquidFraction);
 }

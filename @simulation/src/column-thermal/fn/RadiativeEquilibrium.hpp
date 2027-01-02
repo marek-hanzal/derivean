@@ -3,11 +3,11 @@
 #include "astronomy/solar/fn/EvaluateGoughSolarConstant.hpp"
 #include "column-atmosphere/constant/ColumnAtmosphereConstants.hpp"
 #include "material/constant/ThermodynamicConstants.hpp"
+#include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
+#include "thermodynamics/fn/DepressedQuarticSolver.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
-#include <cstddef>
 
 namespace derivean::simulation::columnThermal {
 
@@ -52,7 +52,7 @@ inline constexpr double minimumRadiativeSkinTemperatureKelvin = 1.0e-6;
         return bareEmissivity;
     }
     const double surfaceInfraredTransmission =
-        std::exp(-std::min(std::max(atmosphericInfraredOpticalDepth, 0.0), 80.0));
+        thermodynamics::evaluateChebyshevExponential(-std::min(std::max(atmosphericInfraredOpticalDepth, 0.0), 80.0));
     return computeColumnEffectiveRadiativeEmissivityFromTransmission(bareEmissivity, surfaceInfraredTransmission,
                                                                      localGreenhouseBlanketingFactor, true);
 }
@@ -75,106 +75,15 @@ inline constexpr double minimumRadiativeSkinTemperatureKelvin = 1.0e-6;
     return 0.25 * solarConstantWattsPerSquareMeter * localShortwaveAbsorption * globalClampScale * rawLatitudeFactor;
 }
 
-namespace detail {
-
-inline constexpr std::size_t depressedQuarticTableSegments = 256U;
-
-// Precomputes y(t) = (1 + r) * x(r) for t = r / (1 + r) in [0, 1], where x^4 + r * x = 1.
-// Smooth C^infinity bump on [0, 1] with y(0) = 1, y(1) = 1, |y''(t)| < 5 -> 256-bin linear interpolation has
-// < 1e-5 relative error everywhere on r in (0, infinity), so 2 FMA Newton steps reach 53-bit machine precision.
-[[nodiscard]] inline const std::array<double, depressedQuarticTableSegments + 1U>&
-acquireDepressedQuarticSeedTable() noexcept {
-    static const std::array<double, depressedQuarticTableSegments + 1U> table = []() noexcept {
-        std::array<double, depressedQuarticTableSegments + 1U> values{};
-        values[0U] = 1.0;
-        values[depressedQuarticTableSegments] = 1.0;
-        for (std::size_t index = 1U; index < depressedQuarticTableSegments; ++index) {
-            const double coordinate = static_cast<double>(index) / static_cast<double>(depressedQuarticTableSegments);
-            const double ratio = coordinate / (1.0 - coordinate);
-            double root = std::min(1.0, 1.0 / ratio);
-            for (int iteration = 0; iteration < 20; ++iteration) {
-                const double rootSquared = root * root;
-                const double rootCubed = rootSquared * root;
-                const double functionValue = std::fma(rootCubed, root, std::fma(ratio, root, -1.0));
-                const double derivativeValue = std::fma(4.0, rootCubed, ratio);
-                root -= functionValue / derivativeValue;
-            }
-            values[index] = (1.0 + ratio) * root;
-        }
-        return values;
-    }();
-    return table;
-}
-
-} // namespace detail
-
 // Exact positive root of the depressed quartic radiationFactor * T^4 + linearConductance * T = rightHandSide
-// (radiationFactor > 0, linearConductance >= 0, rightHandSide > 0). Warm-started calls converge in 1 FMA Newton step;
-// cold starts use the L1-resident 256-entry dimensionless table + 2 FMA Newton steps to < 1e-13 relative accuracy.
+// (radiationFactor > 0, linearConductance >= 0, rightHandSide > 0). Cold starts evaluate the 288-byte consteval
+// piecewise Chebyshev seed + 1 exact FMA Newton correction to < 5e-15 (53-bit exact under safeguard).
 [[nodiscard]] inline double solveDepressedQuarticTemperatureKelvin(
     double radiationFactor, double linearConductance, double rightHandSide,
     double initialTemperatureGuessKelvin = 0.0) noexcept {
-    if (!(rightHandSide > 0.0) || !(radiationFactor > 0.0)) {
-        return minimumRadiativeSkinTemperatureKelvin;
-    }
-    if (!(linearConductance > 0.0)) {
-        return std::max(minimumRadiativeSkinTemperatureKelvin, std::sqrt(std::sqrt(rightHandSide / radiationFactor)));
-    }
-
-    if (initialTemperatureGuessKelvin > minimumRadiativeSkinTemperatureKelvin &&
-        initialTemperatureGuessKelvin <= 1.0e5) {
-        double warmTemperature = initialTemperatureGuessKelvin;
-        for (int warmIteration = 0; warmIteration < 3; ++warmIteration) {
-            const double guessSquared = warmTemperature * warmTemperature;
-            const double guessCubed = guessSquared * warmTemperature;
-            const double functionValue = std::fma(radiationFactor * guessCubed, warmTemperature,
-                                                  std::fma(linearConductance, warmTemperature, -rightHandSide));
-            const double derivativeValue = std::fma(4.0 * radiationFactor, guessCubed, linearConductance);
-            const double step = functionValue / derivativeValue;
-            const double nextTemperature = warmTemperature - step;
-            if (!(nextTemperature > minimumRadiativeSkinTemperatureKelvin) || nextTemperature < 0.5 * warmTemperature ||
-                nextTemperature > 2.0 * warmTemperature) {
-                break;
-            }
-            if (std::abs(step) <= 1.0e-13 * std::max(1.0, nextTemperature)) {
-                return nextTemperature;
-            }
-            warmTemperature = nextTemperature;
-        }
-    }
-
-    const double radiativeUpperBound = std::sqrt(std::sqrt(rightHandSide / radiationFactor));
-    const double dimensionlessRatio = (linearConductance * radiativeUpperBound) / rightHandSide;
-    const double onePlusRatio = 1.0 + dimensionlessRatio;
-    const double tableCoordinate = dimensionlessRatio / onePlusRatio;
-    const double scaledCoordinate = tableCoordinate * static_cast<double>(detail::depressedQuarticTableSegments);
-    const std::size_t lowerIndex =
-        std::min<std::size_t>(static_cast<std::size_t>(scaledCoordinate), detail::depressedQuarticTableSegments - 1U);
-    const double fraction = scaledCoordinate - static_cast<double>(lowerIndex);
-    const auto& seedTable = detail::acquireDepressedQuarticSeedTable();
-    const double seedMultiplier =
-        seedTable[lowerIndex] + fraction * (seedTable[lowerIndex + 1U] - seedTable[lowerIndex]);
-    double temperatureKelvin =
-        std::max(minimumRadiativeSkinTemperatureKelvin, radiativeUpperBound * (seedMultiplier / onePlusRatio));
-
-    for (int iteration = 0; iteration < 12; ++iteration) {
-        const double temperatureSquared = temperatureKelvin * temperatureKelvin;
-        const double temperatureCubed = temperatureSquared * temperatureKelvin;
-        const double functionValue = std::fma(radiationFactor * temperatureCubed, temperatureKelvin,
-                                              std::fma(linearConductance, temperatureKelvin, -rightHandSide));
-        const double derivativeValue = std::fma(4.0 * radiationFactor, temperatureCubed, linearConductance);
-        if (!(derivativeValue > 0.0)) {
-            break;
-        }
-        const double step = functionValue / derivativeValue;
-        const double nextTemperature =
-            std::max({minimumRadiativeSkinTemperatureKelvin, 0.5 * temperatureKelvin, temperatureKelvin - step});
-        if (std::abs(nextTemperature - temperatureKelvin) <= 1.0e-13 * std::max(1.0, nextTemperature)) {
-            return nextTemperature;
-        }
-        temperatureKelvin = nextTemperature;
-    }
-    return temperatureKelvin;
+    return thermodynamics::solveDepressedQuarticPositiveRoot(radiationFactor, linearConductance, rightHandSide,
+                                                             minimumRadiativeSkinTemperatureKelvin,
+                                                             initialTemperatureGuessKelvin);
 }
 
 // Exact positive root of surface radiative-conductive balance:

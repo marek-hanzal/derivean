@@ -2,30 +2,62 @@
 
 #include "column-biosphere/constant/ColumnBiosphereConstants.hpp"
 #include "column-biosphere/fn/EvaluateColumnVegetationTraits.hpp"
+#include "column-biosphere/fn/LambertWChebyshevTable.hpp"
 #include "math/fn/Smoothstep.hpp"
+#include "thermodynamics/fn/ChebyshevElementaryFunctions.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace derivean::simulation::columnBiosphere {
 
-// Evaluates principal branch of Lambert W_0(x) for x >= 0 to machine precision via Halley iteration (used for exact
-// steady-state soil thickness solving P_eff * exp(-h / h*) = k_denude * h).
+// Evaluates principal branch of Lambert W_0(x) for x >= 0 to 53-bit precision via 336-byte consteval 3-panel Chebyshev
+// + Corless et al. (1996) asymptotic warm-start followed by 1 exact Halley step (with safeguarded 8-step fallback).
 [[nodiscard]] inline double evaluatePrincipalLambertW(double argument) noexcept {
     if (!std::isfinite(argument) || !(argument > 0.0)) {
         return 0.0;
     }
-    double estimate = argument < 1.0 ? argument : std::log1p(argument);
-    for (int iteration = 0; iteration < 8; ++iteration) {
-        const double exponential = std::exp(estimate);
-        const double residual = estimate * exponential - argument;
-        const double denominator =
-            exponential * (estimate + 1.0) - ((estimate + 2.0) * residual) / (2.0 * estimate + 2.0);
-        if (!(std::abs(denominator) > 1.0e-30)) {
-            break;
+    double estimate = 0.0;
+    if (argument <= 1.0) {
+        estimate = argument * thermodynamics::evaluateChebyshevPolynomial(detail::lambertUnitRatioChebyshev, argument);
+    } else {
+        const double logArgument = thermodynamics::evaluateChebyshevNaturalLogarithm(argument);
+        if (logArgument <= detail::lambertMediumUpperLogArgument) {
+            estimate = thermodynamics::evaluateChebyshevPolynomial(detail::lambertMediumLogChebyshev, logArgument);
+        } else if (logArgument <= detail::lambertLargeUpperLogArgument) {
+            estimate = thermodynamics::evaluateChebyshevPolynomial(detail::lambertLargeLogChebyshev, logArgument);
+        } else {
+            const double doubleLogArgument = thermodynamics::evaluateChebyshevNaturalLogarithm(logArgument);
+            const double inverseLogArgument = 1.0 / logArgument;
+            const double ratio = doubleLogArgument * inverseLogArgument;
+            const double asymptoticCorrection =
+                1.0 + (-2.0 + doubleLogArgument) * (0.5 * inverseLogArgument) +
+                (6.0 - 9.0 * doubleLogArgument + 2.0 * doubleLogArgument * doubleLogArgument) *
+                    ((1.0 / 6.0) * inverseLogArgument * inverseLogArgument);
+            estimate = std::max(0.0, logArgument - doubleLogArgument + ratio * asymptoticCorrection);
         }
-        const double step = residual / denominator;
-        estimate = std::max(0.0, estimate - step);
+    }
+    const auto applyHalleyStep = [&](double currentEstimate, double& stepOut) noexcept -> double {
+        const double exponential = thermodynamics::evaluateChebyshevExponential(currentEstimate);
+        const double residual = currentEstimate * exponential - argument;
+        const double denominator = exponential * (currentEstimate + 1.0) -
+                                   ((currentEstimate + 2.0) * residual) / (2.0 * currentEstimate + 2.0);
+        if (!(std::abs(denominator) > 1.0e-30)) {
+            stepOut = 0.0;
+            return currentEstimate;
+        }
+        stepOut = residual / denominator;
+        return std::max(0.0, currentEstimate - stepOut);
+    };
+    double firstStep = 0.0;
+    estimate = applyHalleyStep(estimate, firstStep);
+    // Halley's method has cubic convergence: |step| <= 1e-6 * estimate on step 1 guarantees < 1e-18 relative error.
+    if (std::abs(firstStep) <= 1.0e-6 * estimate) [[likely]] {
+        return estimate;
+    }
+    for (int iteration = 1; iteration < 8; ++iteration) {
+        double step = 0.0;
+        estimate = applyHalleyStep(estimate, step);
         if (std::abs(step) <= 1.0e-14 * std::max(estimate, 1.0)) {
             break;
         }
