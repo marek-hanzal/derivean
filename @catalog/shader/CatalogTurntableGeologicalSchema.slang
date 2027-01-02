@@ -4,7 +4,7 @@
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
 #include "CatalogTurntableLandformEnvelope.slang"
 
-// Matches C++ CatalogSpecimenGeologicalUniforms (800 bytes, 50 x 16B std140).
+// Matches C++ CatalogSpecimenGeologicalUniforms (816 bytes, 51 x 16B std140).
 struct CatalogSpecimenGeologicalUniforms {
     SparseSdfGridUniforms grid;
     GpuColumnContextCell columnContext;

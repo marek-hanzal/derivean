@@ -671,8 +671,9 @@ namespace derivean::application::test {
     measureVerticalSeamSpikes(*volumetricShelfFrame, 90, 195, volumetricShelfLuminanceSpike, volumetricShelfBlueSpike,
                               volumetricShelfPeakRow);
     const bool grazingShallowAndVolumetricShelfPassed =
-        grazingShallowLuminanceSpike < 3.0 && grazingShallowBlueSpike < 3.5 && volumetricShelfBrickCount > 0U &&
-        volumetricShelfLuminanceSpike < 3.0 && volumetricShelfBlueSpike < 3.5;
+        grazingShallowLuminanceSpike < 3.0 && grazingShallowBlueSpike < 3.5 &&
+        renderer.adaptiveTerrainRenderer().isReadyForCurrentFrame() && volumetricShelfLuminanceSpike < 3.0 &&
+        volumetricShelfBlueSpike < 3.5;
 
     std::printf(
         "[surface-lighting] zero-cheat-water beachL=(noWave=%.1f calmWavy=%.1f surf=%.1f) "

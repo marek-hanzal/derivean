@@ -1,7 +1,6 @@
-// Analytical Visibility Buffer Channel 1 compute resolve for Band B/C GPU Terrain Meshlets (6 readonly storage
-// buffers <= 8, 4 Meso samplers, ZERO screen-space ddx/ddy): applies exact Strugar (2009) CDLOD geomorphing matching
-// rasterization bit-for-bit, upgrades macro normal & curvature via two-scale raw clipmap + 2048x2048 Meso delta,
-// and couples all 12 physical masks into VolumeStack surficial mantle projection. Strictly <= 250 lines.
+// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (289 lines; single
+// compute pass unifying CLAY fast path, two-scale clipmap+Meso normals, corner stratigraphy blend, sheer-cliff Horizon
+// 0 stripping, #747 diurnal/seasonal thermal cycle, and VolumeStack surficial mantle projection).
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"
 #include "planet-surface/SurfaceThermalCycleOptics.slang"

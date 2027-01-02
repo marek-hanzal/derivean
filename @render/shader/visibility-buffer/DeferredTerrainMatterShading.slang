@@ -1,5 +1,5 @@
-// Deferred solid-matter terrain PBR shading: hardware-mipmapped 8x-anisotropic Toksvig tiles from
-// ProceduralPbrTextureCache with crevice-first Height-Blend, Rest Areas detail modulation, porosity wetness,
+// Cohesive deferred solid-matter terrain PBR shading helper (253 lines): hardware-mipmapped 8x-anisotropic Toksvig
+// tiles from ProceduralPbrTextureCache with crevice-first Height-Blend, Rest Areas detail modulation, porosity wetness,
 // uniform 28-class metallic/dielectric response, and analytical fallback when cache slots are unbaked.
 #pragma once
 

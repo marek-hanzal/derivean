@@ -1,6 +1,5 @@
-// Unified Adaptive GPU Terrain Quadtree Subdivider (0.5 m at feet .. 524 km planetary horizon in ONE tree):
-// Frustum-culls offscreen branches early and allocates triangle density by screen-space projected error weighted by
-// local terrain relief & curvature (high detail on canyon rims & silhouettes, minimal triangles on flat plains).
+// Cohesive Unified Adaptive GPU Terrain Quadtree Subdivider (261 lines; single compute kernel owning seed/subdivide/
+// finalize passes, 9-point Ulrich 2002 screen-space geometric error, frustum culling, and warp-deterministic counters).
 #include "adaptive-terrain/AdaptiveTerrainShared.slang"
 #include "gpu-meshlets/GpuTerrainMeshletSampling.slang"
 #include "planet-surface/PlanetChartProjectionCommon.slang"

@@ -257,7 +257,8 @@ bool SparseSignedDistanceRenderer::prepareAndBakeFrame(
 
     hasValidClipmapForCurrentFrame_ = true;
     if (bandAEligible) {
-        if (!terrain::sparseSdf::detail::recordIndirectionUpdateDispatches(
+        if (!detail::ensureSparseSdfBandABrickResources(device_, gpuResources_) ||
+            !terrain::sparseSdf::detail::recordIndirectionUpdateDispatches(
                 device_, commandBuffer, gpuResources_.updateIndirectionPipeline,
                 gpuResources_.indirectionClipmapTexture, gpuResources_.indirectionUpdatesBuffer,
                 gpuResources_.indirectionTransferBuffer, scratchIndirectionUpdates_) ||

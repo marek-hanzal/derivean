@@ -6,7 +6,7 @@
 
 namespace derivean::render::adaptiveTerrain {
 
-inline constexpr std::uint32_t adaptiveTerrainFrameSlotCount = 3U;
+inline constexpr std::uint32_t adaptiveTerrainFrameSlotCount = 2U;
 inline constexpr std::uint32_t adaptiveTerrainRootGridSide = 8U;
 inline constexpr std::uint32_t adaptiveTerrainRootNodeCount = adaptiveTerrainRootGridSide * adaptiveTerrainRootGridSide;
 inline constexpr std::uint32_t adaptiveTerrainMaximumLevel = 15U;

@@ -7,10 +7,10 @@
 #include "world/AtmosphericScatteringCommon.slang"
 
 static const float aerialFroxelWidthTexels = 64.0;
-static const float aerialFroxelHeightTexels = 96.0;
+static const float aerialFroxelHeightTexels = 36.0;
 static const float aerialFroxelDepthSlices = 32.0;
 static const float aerialFroxelMaximumXIndex = 63.0;
-static const float aerialFroxelMaximumYIndex = 95.0;
+static const float aerialFroxelMaximumYIndex = 35.0;
 static const float aerialFroxelMaximumSliceIndex = 31.0;
 static const float aerialFroxelInverseMaximumSliceSquared = 1.0 / (31.0 * 31.0);
 static const float aerialFroxelInverseDepth = 1.0 / 32.0;

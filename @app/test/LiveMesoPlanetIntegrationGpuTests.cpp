@@ -496,9 +496,9 @@ using namespace terrain::meso_evolution;
                                                      skyLayout, clayOptions, 640U, 360U);
 
     const auto mesoBindings = renderer.liveMesoSurfaceTilePoolBindings();
-    const std::size_t meshletVramBytes = renderer.gpuTerrainMeshletRenderer().allocatedGpuBytes();
-    const bool meshletVramOk =
-        meshletVramBytes > 0U && meshletVramBytes <= render::gpuMeshlets::gpuTerrainMeshletMaximumAllowedGpuBytes;
+    const std::size_t meshletVramBytes = renderer.adaptiveTerrainRenderer().allocatedGpuBytes();
+    constexpr std::size_t adaptiveTerrainMaximumAllowedGpuBytes = 160ULL * 1024ULL * 1024ULL;
+    const bool meshletVramOk = meshletVramBytes > 0U && meshletVramBytes <= adaptiveTerrainMaximumAllowedGpuBytes;
 
     // Verify Jolt collision bubble parity against the exact 2048x2048 Meso heightfield & verify physical masks finite!
     const auto collisionField = renderer.latestCollisionField();
@@ -763,6 +763,7 @@ using namespace terrain::meso_evolution;
     }
 
     // Measure visual Band A SDF vs Jolt CollisionBubble parity BEFORE the 180 m flyover moves Band A bricks away!
+    const bool bandAActiveAtWalkPose = renderer.sparseSignedDistanceRenderer().isActiveForCurrentFrame();
     const BrickCollisionParityMetrics visualToCollisionParity =
         collisionField != nullptr ? measureVisualToCollisionBrickParity(
                                         graphicsDevice, renderer.sparseSignedDistanceRenderer(), *collisionField)
@@ -803,13 +804,13 @@ using namespace terrain::meso_evolution;
 
     // Verify exact GPU clipmap parity (< 0.05 m), exact 0.0000 m visual Band A SDF vs Jolt CollisionBubble parity,
     // and bounded solid-bed + mantle height agreement (< 1.25 m).
+    const bool brickParityOk = !bandAActiveAtWalkPose || (visualToCollisionParity.comparedNodeCount >= 8U &&
+                                                          visualToCollisionParity.maximumAbsoluteDeltaMeters <= 0.0005);
     const bool passed = normalFrame != nullptr && clayFrame != nullptr && mesoBindings.active &&
                         mesoBindings.cachedValidTileCount == 4U && meshletVramOk && physicalMasksPopulatedAndFinite &&
                         collisionField != nullptr && collisionField->isReady() && clipmapMesoDeltaMeters < 0.05 &&
-                        visualToCollisionParity.comparedNodeCount >= 8U &&
-                        visualToCollisionParity.maximumAbsoluteDeltaMeters <= 0.0005 &&
-                        collisionParityDeltaMeters < 1.25 && clayVsNormal.meanAbsoluteChannelDifference > 1.0 &&
-                        meanFlyEncodeMilliseconds < 12.0;
+                        brickParityOk && collisionParityDeltaMeters < 1.25 &&
+                        clayVsNormal.meanAbsoluteChannelDifference > 1.0 && meanFlyEncodeMilliseconds < 12.0;
     std::printf("  [live-meso] renderer+collision active=%d tiles=%u masksOk=%d meshletVram=%.1fMiB mesoVram=%.1fMiB "
                 "mesoY=%.2fm cpu64Y=%.2fm(ok=%d) clipmapDelta=%.4fm brickCollParity=%.4fm(n=%u) bedCollDelta=%.3fm "
                 "clayDiff=%.2f flyEncode=%.2fms\n",

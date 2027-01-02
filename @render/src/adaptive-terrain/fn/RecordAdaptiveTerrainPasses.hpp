@@ -4,6 +4,7 @@
 #include "adaptive-terrain/schema/AdaptiveTerrainPipelineSet.hpp"
 #include "adaptive-terrain/schema/AdaptiveTerrainResources.hpp"
 #include "adaptive-terrain/schema/AdaptiveTerrainSubdivideUniforms.hpp"
+#include "device/fn/GpuCommandCounters.hpp"
 #include "gpu-meshlets/fn/ExtractFrustumPlanes.hpp"
 #include "meso-evolution/schema/LiveMesoSurfaceTilePoolBindings.hpp"
 #include "planet-surface/schema/PlanetSurfaceUniforms.hpp"
@@ -188,8 +189,8 @@ inline void recordAdaptiveTerrainIndirectDraw(SDL_GPURenderPass* renderPass, SDL
     SDL_BindGPUVertexStorageBuffers(renderPass, 0U, &frameSlot.patchVerticesBuffer, 1U);
     const SDL_GPUBufferBinding indexBinding{staticPatchIndexBuffer, 0U};
     SDL_BindGPUIndexBuffer(renderPass, &indexBinding, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    SDL_DrawGPUIndexedPrimitivesIndirect(renderPass, frameSlot.quadtreeCountersBuffer,
-                                         adaptiveTerrainIndirectDrawByteOffset, 1U);
+    device::drawGpuIndexedPrimitivesIndirect(renderPass, frameSlot.quadtreeCountersBuffer,
+                                             adaptiveTerrainIndirectDrawByteOffset, 1U);
 }
 
 } // namespace derivean::render::adaptiveTerrain

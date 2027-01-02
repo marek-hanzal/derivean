@@ -124,7 +124,7 @@ float evaluateSurfaceHorizonShadow(SurfaceClipmapUniforms clipmap, float2 chartM
         const float horizonTangent = (sampleValue.r - surfaceElevationMeters - sphericalDropMeters - selfShadowBiasMeters) / stepDistanceMeters;
         maximumHorizonTangent = max(maximumHorizonTangent, horizonTangent);
         if (maximumHorizonTangent >= fullOcclusionCutoffTangent) return 1.0 - outerFadeWeight;
-        stepDistanceMeters *= 1.78;
+        stepDistanceMeters *= 1.5874011;
     }
 
     const float farLightVisibility = maximumHorizonTangent <= lowerLimbTangent

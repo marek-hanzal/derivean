@@ -67,15 +67,16 @@ namespace derivean::engine::terrainArchetypes::detail {
     return 1.0 - evaluateHermiteSmoothStep(0.18 * featureWavelengthMeters, 0.45 * featureWavelengthMeters, safeFilter);
 }
 
-// Physical Shannon-Nyquist silhouette preservation (full 1.0 up to 0.42 * wavelength, smooth rolloff to 0.90 *
-// wavelength) so macro peaks, mesas, pillars, cirques, and glacial horns stay height-invariant across Rings 0..5..6.
+// Physical Shannon-Nyquist silhouette preservation (full 1.0 up to 0.42 * wavelength, smooth rolloff across the true
+// Nyquist limit 0.50 * wavelength to 0.56 * wavelength) so macro peaks, mesas, pillars, cirques, and glacial horns stay
+// height-invariant across Rings 0..6 without aliasing in coarse Ring 7..8 horizon samples.
 [[nodiscard]] inline double evaluateMacroSilhouetteNyquistWeight(double featureWavelengthMeters,
                                                                  double horizontalFilterWidthMeters) noexcept {
     if (!(featureWavelengthMeters > 1.0e-6)) {
         return 0.0;
     }
     const double safeFilter = sanitizeNonNegativeDouble(horizontalFilterWidthMeters);
-    return 1.0 - evaluateHermiteSmoothStep(0.42 * featureWavelengthMeters, 0.90 * featureWavelengthMeters, safeFilter);
+    return 1.0 - evaluateHermiteSmoothStep(0.42 * featureWavelengthMeters, 0.56 * featureWavelengthMeters, safeFilter);
 }
 
 [[nodiscard]] inline double evaluateThreeDimensionalFilterGate(double horizontalFilterWidthMeters) noexcept {

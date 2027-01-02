@@ -142,7 +142,7 @@ constexpr std::uint32_t recoveryHeightPixels = 200U;
     const auto recoveredFrame = renderWith(recoveringRenderer);
     const auto referenceFrame = renderWith(cleanRenderer);
     const bool clipmapRecovered = recoveringRenderer.sparseSignedDistanceRenderer().hasValidColumnContextClipmap() &&
-                                  recoveringRenderer.gpuTerrainMeshletRenderer().isReadyForCurrentFrame();
+                                  recoveringRenderer.adaptiveTerrainRenderer().isReadyForCurrentFrame();
     const double groundLuminance =
         recoveredFrame ? measureSurfacePatchColor(*recoveredFrame, 60, 125, 200, 65).meanLuminance : 0.0;
     const double meanDifference = (recoveredFrame && referenceFrame)

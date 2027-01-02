@@ -69,6 +69,10 @@ class PlanetSurfaceRenderer {
                             const PlanetSurfaceDrawOptions& options = {});
     void finishSubmission(bool wasSubmitted) noexcept;
 
+    [[nodiscard]] const adaptiveTerrain::AdaptiveTerrainRenderer& adaptiveTerrainRenderer() const noexcept {
+        return adaptiveTerrainRenderer_;
+    }
+
     [[nodiscard]] const gpuMeshlets::GpuTerrainMeshletRenderer& gpuTerrainMeshletRenderer() const noexcept {
         return gpuTerrainMeshletRenderer_;
     }
@@ -233,6 +237,7 @@ class PlanetSurfaceRenderer {
             .visibilityBufferBytes = visibilityBufferRenderer_.allocatedGpuBytes(),
             .sparseSignedDistanceBytes = sparseSignedDistanceRenderer_.allocatedGpuBytes(),
             .liveMesoSurfaceTilePoolBytes = liveMesoSurfaceTilePool_.allocatedGpuBytes(),
+            .adaptiveTerrainBytes = adaptiveTerrainRenderer_.allocatedGpuBytes(),
             .gpuTerrainMeshletsBytes = gpuTerrainMeshletRenderer_.allocatedGpuBytes(),
             .prismaticColumnMeshletsBytes = prismaticColumnMeshletRenderer_.allocatedGpuBytes(),
             .gpuFluidBytes = gpuFluidRenderer_.allocatedGpuBytes(),

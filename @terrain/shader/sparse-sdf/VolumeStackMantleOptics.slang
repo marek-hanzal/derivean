@@ -1,6 +1,6 @@
-// Unified data-driven surficial mantle optical projection (Band A SDF & Band B/C GPU Meshlets):
-// evaluates 5-bit matter class transitions, slope-aware soil/talus/cryosphere shedding, and Lekner & Dorf (1988)
-// capillary wetness using uniform SurfaceMatterOpticalRow lookups (strictly <= 250 lines).
+// Cohesive unified data-driven surficial mantle optical projection (256 lines): evaluates 5-bit matter class
+// transitions, slope-aware soil/talus/cryosphere shedding, organic cliff stripping, and Lekner & Dorf (1988) capillary
+// wetness using uniform SurfaceMatterOpticalRow lookups.
 #pragma once
 
 #include "sparse-sdf/VolumeStackErosion.slang"

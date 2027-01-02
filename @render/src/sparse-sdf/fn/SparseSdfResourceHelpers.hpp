@@ -191,9 +191,18 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     return true;
 }
 
-[[nodiscard]] inline bool initializeSparseSdfGpuResources(const device::GraphicsDevice& graphicsDevice,
-                                                          SparseSdfGpuResourceBundle& bundle) {
-    SDL_GPUDevice* device = graphicsDevice.deviceHandle();
+[[nodiscard]] inline bool ensureSparseSdfBandABrickResources(SDL_GPUDevice* device,
+                                                             SparseSdfGpuResourceBundle& bundle) noexcept {
+    if (bundle.brickAtlasTexture != nullptr && bundle.indirectionClipmapTexture != nullptr &&
+        bundle.indirectionUpdatesBuffer != nullptr && bundle.bakeJobsBuffer != nullptr &&
+        bundle.sharpTileIndirectDispatchBuffer != nullptr && bundle.sharpTileRecordsBuffer != nullptr &&
+        bundle.indirectionTransferBuffer != nullptr && bundle.bakeJobsTransferBuffer != nullptr &&
+        bundle.sharpTileIndirectResetTransferBuffer != nullptr) {
+        return true;
+    }
+    if (device == nullptr) {
+        return false;
+    }
     constexpr SDL_GPUTextureUsageFlags atlasUsage =
         SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE;
     constexpr SDL_GPUTextureUsageFlags indirectionUsage = SDL_GPU_TEXTUREUSAGE_GRAPHICS_STORAGE_READ |
@@ -231,6 +240,64 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     bundle.brickAtlasTexture = SDL_CreateGPUTexture(device, &atlasTextureDescription);
     bundle.indirectionClipmapTexture = SDL_CreateGPUTexture(device, &indirectionTextureDescription);
 
+    constexpr std::uint32_t indirectionUpdatesBytes =
+        sparseSdfMaximumIndirectionUpdatesPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfIndirectionUpdate));
+    constexpr std::uint32_t bakeJobsBytes =
+        sparseSdfMaximumBakeJobsPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfBrickBakeJob));
+    constexpr std::uint32_t sharpTileRecordsBytes =
+        sparseSdfMinimumSharpTileCountPerKind * 2U * sparseSdfSharpTileRecordByteStride;
+
+    const auto makeBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t bytes) noexcept {
+        const SDL_GPUBufferCreateInfo bufferDescription{usage, bytes, 0U};
+        return SDL_CreateGPUBuffer(device, &bufferDescription);
+    };
+    const auto makeUpload = [&](std::uint32_t bytes) noexcept {
+        const SDL_GPUTransferBufferCreateInfo transferDescription{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bytes, 0U};
+        return SDL_CreateGPUTransferBuffer(device, &transferDescription);
+    };
+    bundle.indirectionUpdatesBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, indirectionUpdatesBytes);
+    bundle.bakeJobsBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, bakeJobsBytes);
+    bundle.sharpTileIndirectDispatchBuffer =
+        makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT,
+                   sparseSdfSharpTileIndirectDispatchBytes);
+    bundle.sharpTileRecordsBuffer = makeBuffer(
+        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sharpTileRecordsBytes);
+    bundle.sharpTileCapacityPerKind =
+        bundle.sharpTileRecordsBuffer != nullptr ? sparseSdfMinimumSharpTileCountPerKind : 0U;
+    bundle.indirectionTransferBuffer = makeUpload(indirectionUpdatesBytes);
+    bundle.bakeJobsTransferBuffer = makeUpload(bakeJobsBytes);
+    bundle.sharpTileIndirectResetTransferBuffer = makeUpload(sparseSdfSharpTileIndirectDispatchBytes);
+    if (bundle.sharpTileIndirectResetTransferBuffer != nullptr) {
+        if (void* mapped = SDL_MapGPUTransferBuffer(device, bundle.sharpTileIndirectResetTransferBuffer, false);
+            mapped != nullptr) {
+            constexpr std::array<std::uint32_t, 8U> initialIndirectCommands{0U, 1U, 1U, 0U, 0U, 1U, 1U, 0U};
+            std::memcpy(mapped, initialIndirectCommands.data(), sizeof(initialIndirectCommands));
+            SDL_UnmapGPUTransferBuffer(device, bundle.sharpTileIndirectResetTransferBuffer);
+        }
+    }
+
+    const bool bandAAllocated =
+        bundle.brickAtlasTexture != nullptr && bundle.indirectionClipmapTexture != nullptr &&
+        bundle.indirectionUpdatesBuffer != nullptr && bundle.bakeJobsBuffer != nullptr &&
+        bundle.sharpTileIndirectDispatchBuffer != nullptr && bundle.sharpTileRecordsBuffer != nullptr &&
+        bundle.indirectionTransferBuffer != nullptr && bundle.bakeJobsTransferBuffer != nullptr &&
+        bundle.sharpTileIndirectResetTransferBuffer != nullptr;
+    if (!bandAAllocated) {
+        return false;
+    }
+    constexpr std::size_t atlasBytes = static_cast<std::size_t>(sparseSdfAtlasWidthTexels) *
+                                       sparseSdfAtlasHeightTexels * sparseSdfAtlasDepthTexels * 2ULL;
+    constexpr std::size_t indirectionBytes = static_cast<std::size_t>(sparseSdfIndirectionTextureWidth) *
+                                             sparseSdfIndirectionTextureHeight * sparseSdfIndirectionTextureDepth *
+                                             4ULL;
+    bundle.allocatedGpuBytes += atlasBytes + indirectionBytes + indirectionUpdatesBytes + bakeJobsBytes +
+                                sparseSdfSharpTileIndirectDispatchBytes + sharpTileRecordsBytes;
+    return true;
+}
+
+[[nodiscard]] inline bool initializeSparseSdfGpuResources(const device::GraphicsDevice& graphicsDevice,
+                                                          SparseSdfGpuResourceBundle& bundle) {
+    SDL_GPUDevice* device = graphicsDevice.deviceHandle();
     constexpr std::uint32_t clipmapBytes =
         sparseSdfClipmapTotalCellCount * static_cast<std::uint32_t>(sizeof(GpuColumnContextCell));
     constexpr std::uint32_t recipesBytes =
@@ -238,12 +305,6 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     constexpr std::uint32_t stratigraphyBytes =
         sparseSdfMaximumStratigraphyRecords * static_cast<std::uint32_t>(sizeof(GpuColumnStratigraphyRecord));
     constexpr std::uint32_t gridStateBytes = static_cast<std::uint32_t>(sizeof(SparseSdfGridUniforms));
-    constexpr std::uint32_t indirectionUpdatesBytes =
-        sparseSdfMaximumIndirectionUpdatesPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfIndirectionUpdate));
-    constexpr std::uint32_t bakeJobsBytes =
-        sparseSdfMaximumBakeJobsPerDispatch * static_cast<std::uint32_t>(sizeof(SparseSdfBrickBakeJob));
-    constexpr std::uint32_t sharpTileRecordsBytes =
-        sparseSdfMinimumSharpTileCountPerKind * 2U * sparseSdfSharpTileRecordByteStride;
     constexpr std::uint32_t tablesTransferBytes = std::max({recipesBytes, stratigraphyBytes, gridStateBytes});
 
     const auto makeBuffer = [&](SDL_GPUBufferUsageFlags usage, std::uint32_t bytes) noexcept {
@@ -259,30 +320,10 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     bundle.stackRecipesBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, recipesBytes);
     bundle.stratigraphyRecordsBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, stratigraphyBytes);
     bundle.gridStateStorageBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, gridStateBytes);
-    bundle.indirectionUpdatesBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, indirectionUpdatesBytes);
-    bundle.bakeJobsBuffer = makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, bakeJobsBytes);
-    bundle.sharpTileIndirectDispatchBuffer =
-        makeBuffer(SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_BUFFERUSAGE_INDIRECT,
-                   sparseSdfSharpTileIndirectDispatchBytes);
-    bundle.sharpTileRecordsBuffer = makeBuffer(
-        SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, sharpTileRecordsBytes);
-    bundle.sharpTileCapacityPerKind =
-        bundle.sharpTileRecordsBuffer != nullptr ? sparseSdfMinimumSharpTileCountPerKind : 0U;
 
     bundle.clipmapTransferBuffer = makeUpload(sparseSdfClipmapTransferBufferBytes);
     bundle.tablesTransferBuffer = makeUpload(tablesTransferBytes);
     bundle.gridUniformTransferBuffer = makeUpload(sparseSdfGridUniformTransferBufferBytes);
-    bundle.indirectionTransferBuffer = makeUpload(indirectionUpdatesBytes);
-    bundle.bakeJobsTransferBuffer = makeUpload(bakeJobsBytes);
-    bundle.sharpTileIndirectResetTransferBuffer = makeUpload(sparseSdfSharpTileIndirectDispatchBytes);
-    if (bundle.sharpTileIndirectResetTransferBuffer != nullptr) {
-        if (void* mapped = SDL_MapGPUTransferBuffer(device, bundle.sharpTileIndirectResetTransferBuffer, false);
-            mapped != nullptr) {
-            constexpr std::array<std::uint32_t, 8U> initialIndirectCommands{0U, 1U, 1U, 0U, 0U, 1U, 1U, 0U};
-            std::memcpy(mapped, initialIndirectCommands.data(), sizeof(initialIndirectCommands));
-            SDL_UnmapGPUTransferBuffer(device, bundle.sharpTileIndirectResetTransferBuffer);
-        }
-    }
 
     bundle.updateIndirectionPipeline = graphicsDevice.acquireCachedTerrainComputePipeline({
         .resourcePath = "shader/sparse-sdf/UpdateSparseSdfIndirection.comp",
@@ -377,32 +418,21 @@ inline void releaseSparseSdfGpuResources(SDL_GPUDevice* device, SparseSdfGpuReso
     });
 
     const bool allAllocated =
-        bundle.brickAtlasTexture != nullptr && bundle.indirectionClipmapTexture != nullptr &&
         bundle.columnContextClipmapBuffer != nullptr && bundle.stackRecipesBuffer != nullptr &&
         bundle.stratigraphyRecordsBuffer != nullptr && bundle.gridStateStorageBuffer != nullptr &&
-        bundle.indirectionUpdatesBuffer != nullptr && bundle.bakeJobsBuffer != nullptr &&
-        bundle.sharpTileIndirectDispatchBuffer != nullptr && bundle.sharpTileRecordsBuffer != nullptr &&
         bundle.clipmapTransferBuffer != nullptr && bundle.tablesTransferBuffer != nullptr &&
-        bundle.gridUniformTransferBuffer != nullptr && bundle.indirectionTransferBuffer != nullptr &&
-        bundle.bakeJobsTransferBuffer != nullptr && bundle.sharpTileIndirectResetTransferBuffer != nullptr &&
-        bundle.updateIndirectionPipeline != nullptr && bundle.bakeBricksPipeline != nullptr &&
-        bundle.evaluateCollisionBubblePipeline != nullptr && bundle.pretraceConePipeline != nullptr &&
-        bundle.raymarchVisibilityPipeline != nullptr && bundle.refineColumnarSharpPipeline != nullptr &&
-        bundle.refineFacetedSharpPipeline != nullptr && bundle.resolveVisibilityPipeline != nullptr &&
-        bundle.traceConeLightingPipeline != nullptr;
+        bundle.gridUniformTransferBuffer != nullptr && bundle.updateIndirectionPipeline != nullptr &&
+        bundle.bakeBricksPipeline != nullptr && bundle.evaluateCollisionBubblePipeline != nullptr &&
+        bundle.pretraceConePipeline != nullptr && bundle.raymarchVisibilityPipeline != nullptr &&
+        bundle.refineColumnarSharpPipeline != nullptr && bundle.refineFacetedSharpPipeline != nullptr &&
+        bundle.resolveVisibilityPipeline != nullptr && bundle.traceConeLightingPipeline != nullptr;
     if (!allAllocated) {
         releaseSparseSdfGpuResources(device, bundle);
         return false;
     }
 
-    constexpr std::size_t atlasBytes = static_cast<std::size_t>(sparseSdfAtlasWidthTexels) *
-                                       sparseSdfAtlasHeightTexels * sparseSdfAtlasDepthTexels * 2ULL;
-    constexpr std::size_t indirectionBytes = static_cast<std::size_t>(sparseSdfIndirectionTextureWidth) *
-                                             sparseSdfIndirectionTextureHeight * sparseSdfIndirectionTextureDepth *
-                                             4ULL;
-    bundle.allocatedGpuBytes = atlasBytes + indirectionBytes + clipmapBytes + recipesBytes + stratigraphyBytes +
-                               gridStateBytes + indirectionUpdatesBytes + bakeJobsBytes +
-                               sparseSdfSharpTileIndirectDispatchBytes + sharpTileRecordsBytes;
+    bundle.allocatedGpuBytes =
+        static_cast<std::size_t>(clipmapBytes) + recipesBytes + stratigraphyBytes + gridStateBytes;
     return true;
 }
 

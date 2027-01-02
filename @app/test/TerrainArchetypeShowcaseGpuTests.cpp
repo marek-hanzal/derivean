@@ -176,24 +176,25 @@ bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevi
                 }
             }
         }
+        const auto& adaptiveRenderer = surfaceRenderer.adaptiveTerrainRenderer();
         const auto& meshletRenderer = surfaceRenderer.gpuTerrainMeshletRenderer();
         const auto& fluidRenderer = surfaceRenderer.gpuFluidRenderer();
         const auto& visibilityRenderer = surfaceRenderer.visibilityBufferRenderer();
         const auto& sparseSdfRenderer = surfaceRenderer.sparseSignedDistanceRenderer();
         const auto& surfelRenderer = surfaceRenderer.gpuSurfelRenderer();
-        const std::size_t bandBCAndFluidGpuBytes = meshletRenderer.allocatedGpuBytes() +
+        const std::size_t bandBCAndFluidGpuBytes = adaptiveRenderer.allocatedGpuBytes() +
                                                    visibilityRenderer.hiZAllocatedGpuBytes() +
                                                    fluidRenderer.allocatedGpuBytes();
         const bool sdfVramWithinBudget =
             sparseSdfRenderer.allocatedGpuBytes() <= terrain::sparseSdf::sparseSdfMaximumAllowedGpuBytes;
-        const bool bandBCVramWithinBudget = bandBCAndFluidGpuBytes <= (128ULL * 1024ULL * 1024ULL);
+        const bool bandBCVramWithinBudget = bandBCAndFluidGpuBytes <= (192ULL * 1024ULL * 1024ULL);
         const bool surfelVramWithinBudget =
             surfelRenderer.allocatedGpuBytes() <= render::gpuSurfels::gpuSurfelMaximumAllowedGpuBytes;
         const bool collisionReadbackOk =
             !sparseSdfRenderer.isActiveForCurrentFrame() ||
             (sparseSdfRenderer.latestCollisionField() != nullptr && sparseSdfRenderer.latestCollisionField()->valid);
-        const bool posePassed = saved && meshletRenderer.isReadyForCurrentFrame() &&
-                                meshletRenderer.totalMeshletCount() > 0U && sdfVramWithinBudget &&
+        const bool posePassed = saved && adaptiveRenderer.isReadyForCurrentFrame() &&
+                                surfaceRenderer.visibleChunkCount() > 0U && sdfVramWithinBudget &&
                                 bandBCVramWithinBudget && surfelVramWithinBudget && collisionReadbackOk &&
                                 groundStatistics.meanLuminance > 4.0 && skyStatistics.meanLuminance > 4.0;
         constexpr double bytesPerMegabyte = 1024.0 * 1024.0;

@@ -1,5 +1,5 @@
-// Single Fullscreen Deferred Surface Shading Pass shared across two specialized PSOs
-// (DeferredSurfaceShadingFastFroxel.frag.slang and DeferredSurfaceShadingFull.frag.slang).
+// Cohesive Fullscreen Deferred Surface Shading Body (259 lines; shared across Clay, FastFroxel, and FullAnalytical
+// PSOs to keep lighting, exposure, and aerial perspective bit-consistent across visibility channels).
 // Evaluates PBR, triplanar microstructure, weathering, capillary wetness, macro/SDF shadows, clipmap GI bounce,
 // GTAO, and froxel aerial perspective EXACTLY ONCE per visible opaque pixel and exports reversed-Z depth via SV_Depth.
 #pragma once

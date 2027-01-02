@@ -124,6 +124,7 @@ namespace detail {
              {"visibilityBuffer", detail::bytesToMegabytesRounded(breakdown.visibilityBufferBytes)},
              {"sparseSignedDistance", detail::bytesToMegabytesRounded(breakdown.sparseSignedDistanceBytes)},
              {"liveMesoSurfaceTilePool", detail::bytesToMegabytesRounded(breakdown.liveMesoSurfaceTilePoolBytes)},
+             {"adaptiveTerrain", detail::bytesToMegabytesRounded(breakdown.adaptiveTerrainBytes)},
              {"gpuTerrainMeshlets", detail::bytesToMegabytesRounded(breakdown.gpuTerrainMeshletsBytes)},
              {"prismaticColumnMeshlets", detail::bytesToMegabytesRounded(breakdown.prismaticColumnMeshletsBytes)},
              {"gpuFluid", detail::bytesToMegabytesRounded(breakdown.gpuFluidBytes)},

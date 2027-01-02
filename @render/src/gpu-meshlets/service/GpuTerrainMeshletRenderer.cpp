@@ -24,7 +24,7 @@ bool GpuTerrainMeshletRenderer::initialize(const device::GraphicsDevice& graphic
         return false;
     }
     pipelines_ = acquireGpuTerrainMeshletPipelineSet(graphicsDevice);
-    if (!pipelines_.isComplete() || !createGpuTerrainMeshletBufferResources(device_, resources_)) {
+    if (!pipelines_.isComplete()) {
         release();
         return false;
     }
@@ -61,6 +61,9 @@ void GpuTerrainMeshletRenderer::finishSubmission(bool wasSubmitted) noexcept {
 bool GpuTerrainMeshletRenderer::ensureStaticResourcesUploaded(SDL_GPUCommandBuffer* commandBuffer) noexcept {
     if (staticResourcesInitialized_ || pendingStaticResourcesInitialization_) {
         return true;
+    }
+    if (resources_.staticIndexBuffer == nullptr && !createGpuTerrainMeshletBufferResources(device_, resources_)) {
+        return false;
     }
     if (!uploadStaticTerrainMeshletIndexTable(device_, commandBuffer, resources_)) {
         return false;
