@@ -1,10 +1,12 @@
-// Cohesive Deferred Surface Shading Body (539 lines): single shared fragment entry point across Fullscreen
+// Cohesive Deferred Surface Shading Body (564 lines): single shared fragment entry point across Fullscreen
 // Clay/FastFroxel/Full and 32x32 TBDR SIMD-classified tile-binned FastVirtualTerrain/FastDrySingle/FastDryDual/
 // FastWetSingle/FastDryTriplanar/General/Clay PSOs, stacking Sparse Virtual Terrain Texturing (#732), Virtual Shadow
-// Maps, Visibility Bitmask AO & 1-bounce micro-bounce (#810), native fp16 wave math & octahedral normals (#820), and
-// uniform-control-flow wave tile classification (#707) with exact bit-consistent radiance and reversed-Z export.
+// Maps, Visibility Bitmask AO & 1-bounce micro-bounce (#810), aurora/airglow directional GI (#736), native fp16 wave
+// math & octahedral normals (#820), and uniform-control-flow wave tile classification (#707) with exact bit-consistent
+// radiance and reversed-Z export.
 #pragma once
 
+#include "aurora-airglow/AuroraAirglowUniforms.slang"
 #include "contact-shadows/ContactShadowsCommon.slang"
 #include "procedural-pbr-cache/ProceduralPbrCacheTypes.slang"
 #include "sparse-sdf/SparseSdfSharedTypes.slang"
@@ -28,6 +30,7 @@ ByteAddressBuffer sparseSdfGridStateBuffer : register(t18, space2);
 ByteAddressBuffer virtualShadowPageTableBuffer : register(t19, space2);
 ByteAddressBuffer virtualTerrainStateBuffer : register(t20, space2);
 ByteAddressBuffer virtualTerrainPageTableBuffer : register(t21, space2);
+ByteAddressBuffer auroraAmbientIrradianceBuffer : register(t22, space2);
 #else
 [[vk::binding(0, 3)]] ConstantBuffer<PlanetSurfaceUniforms> uniforms;
 [[vk::binding(1, 3)]] ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
@@ -39,6 +42,7 @@ ByteAddressBuffer virtualTerrainPageTableBuffer : register(t21, space2);
 [[vk::binding(19, 2)]] StructuredBuffer<uint> virtualShadowPageTableBuffer;
 [[vk::binding(20, 2)]] StructuredBuffer<VirtualTerrainTexturingUniforms> virtualTerrainStateBuffer;
 [[vk::binding(21, 2)]] StructuredBuffer<uint> virtualTerrainPageTableBuffer;
+[[vk::binding(22, 2)]] StructuredBuffer<float4> auroraAmbientIrradianceBuffer;
 #endif
 
 #ifndef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
@@ -209,6 +213,25 @@ uint loadDeferredSparseSdfGridFlags() {
 #endif
 }
 
+float3 loadDeferredAuroraIrradianceLobe(uint lobeIndex) {
+#ifdef DERIVEAN_DXIL
+    return asfloat(auroraAmbientIrradianceBuffer.Load4(lobeIndex * 16u)).xyz;
+#else
+    return auroraAmbientIrradianceBuffer[lobeIndex].xyz;
+#endif
+}
+
+float3 evaluateDeferredAuroraAmbientIrradiance(float3 bentAmbientNormalUnit) {
+    if ((uniforms.regionalGeometry.x & 8u) == 0u ||
+        uniforms.atmosphericOptics.stratosphericOzoneAndUpperAtmosphere.w <= 1.0e-4) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    return evaluateAuroraAmbientIrradianceFromLobes(
+        bentAmbientNormalUnit, loadDeferredAuroraIrradianceLobe(0u), loadDeferredAuroraIrradianceLobe(1u),
+        loadDeferredAuroraIrradianceLobe(2u), loadDeferredAuroraIrradianceLobe(3u),
+        loadDeferredAuroraIrradianceLobe(4u));
+}
+
 #ifdef DERIVEAN_DEFERRED_FAST_FROXEL_ONLY
 half3 composeDeferredFastFroxelAtmosphereHalf(
     float3 reflectedRadiance, float3 emissionRadiance, float3 surfacePointMeters, float3 surfaceOffsetFromEyeMeters,
@@ -373,6 +396,7 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
 
     const SurfaceSolarEclipseContext solarContext =
         evaluateDeferredSolarDirectionAndVisibility(uniforms, planetCenteredPosition, radialUpUnit);
+    const float3 auroraAmbientIrradianceRgb = evaluateDeferredAuroraAmbientIrradiance(bentAmbientNormalUnit);
 
 #ifdef DERIVEAN_DEFERRED_FAST_DAYLIGHT_TERRAIN_TILE
     // Specialized low-VGPR daylight terrain path: evaluate lighting first so only compact lighting registers stay live
@@ -381,9 +405,9 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         uniforms, atmosphereLookupUniforms, virtualShadowMapUniforms, solarContext, false, 1.0, 1.0,
         screenSpaceContactShadow, bentAmbientNormalUnit, screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive,
         visibilityBitmaskOcclusion, visibilityBitmaskMicroBounceRgb, radianceCascadesActive,
-        radianceCascadesIndirectRgb, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
-        virtualShadowPageTableBuffer, visibilityChannelGpuTerrainMeshlet, false, false, false,
-        shadingScreenPositionPixels, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters,
+        radianceCascadesIndirectRgb, auroraAmbientIrradianceRgb, atmosphereDirectTransmittanceTexture,
+        virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer, visibilityChannelGpuTerrainMeshlet, false,
+        false, false, shadingScreenPositionPixels, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters,
         surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters,
         eyeDistanceMeters);
     const ResolvedSurfaceSample sample = loadDeferredResolvedSurfaceSample(pixelLinearIndex);
@@ -437,10 +461,11 @@ DeferredSurfaceShadingOutput fragmentMain(DeferredFullscreenFragmentInput input)
         precomputedConeShadow, precomputedConeOcclusion, screenSpaceContactShadow, bentAmbientNormalUnit,
         screenSpaceSkyVisibility, visibilityBitmaskOcclusionActive, visibilityBitmaskOcclusion,
         visibilityBitmaskMicroBounceRgb, radianceCascadesActive, radianceCascadesIndirectRgb,
-        atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture, virtualShadowPageTableBuffer,
-        channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft, shadingScreenPositionPixels,
-        anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters, surfaceRadiusMeters, planetRadiusMeters,
-        radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters, eyeDistanceMeters);
+        auroraAmbientIrradianceRgb, atmosphereDirectTransmittanceTexture, virtualShadowPhysicalAtlasTexture,
+        virtualShadowPageTableBuffer, channelIdentifier, isThreeDimensionalSurfel, isDynamicVoxel, isVegetationTuft,
+        shadingScreenPositionPixels, anchorPointMeters, surfacePointMeters, surfaceOffsetFromEyeMeters,
+        surfaceRadiusMeters, planetRadiusMeters, radialUpUnit, surfaceNormalUnit, materialCoordinatesMeters,
+        eyeDistanceMeters);
 
     float3 reflectedRadiance = float3(0.0, 0.0, 0.0);
     float3 directEmissionRadiance = float3(0.0, 0.0, 0.0);

@@ -1,6 +1,7 @@
 // Orbital globe, 2:1 flat map, and space-sky fragment entry point: cancellation-free deep-zoom ray-sphere
 // intersection (Haines, Gunther & Akenine-Moller 2019), cubed-sphere quadtree tile atlas + contours, atmospheric
 // shell, orbital cloud deck, linear-HDR output, and Voronoi diagnostic overlays.
+#include "aurora-airglow/AuroraAirglowPhysics.slang"
 #include "filmic-post-process/HighDynamicRangeDisplayOutput.slang"
 #include "globe-axis/GlobeAxis.slang"
 #include "space-sky/EvaluateSpaceSky.slang"
@@ -105,6 +106,14 @@ float4 fragmentMain(ThermalGlobeVertexOutput input) : SV_Target {
                 // Intentional orbital quadrature trade-off: enableLocalGroundFog = false avoids shallow-fog undersampling.
                 uniforms.spaceSky.eclipseGeometry, uniforms.spaceSky.solarDiscAndEclipseModes.w > 0.5, false
             );
+            const float upperAtmosphereEmissionScale =
+                uniforms.atmosphericOptics.stratosphericOzoneAndUpperAtmosphere.w;
+            if (upperAtmosphereEmissionScale > 1.0e-4) {
+                atmosphereInscatter += evaluateOrbitalAuroraAndAirglowAlongRay(
+                    cameraPosition * metersPerUnit, ray, uniforms.atmosphericShellParameters.z,
+                    uniforms.atmosphericShellParameters.y, sunDirection, uniforms.displayOutputModeAndPaperWhiteNits.z,
+                    upperAtmosphereEmissionScale);
+            }
         }
 
         observerUpDirection = cameraUnit;

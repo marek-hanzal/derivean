@@ -9,6 +9,10 @@ struct SurfaceRelief;
 } // namespace derivean::engine::surfaceExplorer
 
 namespace derivean::render {
+namespace auroraAirglow {
+class AuroraAirglowRenderer;
+}
+
 namespace device {
 class GraphicsDevice;
 }
@@ -109,6 +113,7 @@ struct PlanetSurfacePassInputs {
     SDL_GPUTexture* depthTarget = nullptr;
     SDL_GPUTextureFormat destinationColorFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
     PlanetSurfaceSkyRenderer* skyRenderer = nullptr;
+    auroraAirglow::AuroraAirglowRenderer* auroraAirglowRenderer = nullptr;
     horizonPanorama::HorizonPanoramaRenderer* horizonPanoramaRenderer = nullptr;
     const SurfaceLightingClipmap* surfaceClipmap = nullptr;
     const SpaceSkyTextures* skyTextures = nullptr;

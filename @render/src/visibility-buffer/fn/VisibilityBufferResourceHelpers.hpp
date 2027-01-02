@@ -1,8 +1,9 @@
-// Cohesive Visibility Buffer GPU resource & fallback allocator (493 lines): owns fallback textures/buffers and
+// Cohesive Visibility Buffer GPU resource & fallback allocator (509 lines): owns fallback textures/buffers and
 // resize-safe allocation/release for payload, hardware depth, merged uint depth, resolved surface, surfel, and
 // 32x32 TBDR SIMD tile-classification indirect draw buffers.
 #pragma once
 
+#include "aurora-airglow/constant/AuroraAirglowConstants.hpp"
 #include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "device/fn/GpuStorageBufferHelpers.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
@@ -29,6 +30,7 @@ struct VisibilityFallbackTextures {
     SDL_GPUBuffer* fallbackVirtualShadowPageTableBuffer = nullptr;
     SDL_GPUBuffer* fallbackVirtualTerrainStateBuffer = nullptr;
     SDL_GPUBuffer* fallbackVirtualTerrainPageTableBuffer = nullptr;
+    SDL_GPUBuffer* fallbackAuroraIrradianceBuffer = nullptr;
     SDL_GPUBuffer* fallbackSoftwareVisibilityBuffer = nullptr;
     SDL_GPUTransferBuffer* fallbackUploadTransferBuffer = nullptr;
     bool initialized = false;
@@ -77,6 +79,11 @@ struct VisibilityFallbackTextures {
             .size = static_cast<std::uint32_t>(sizeof(std::uint32_t)),
             .props = 0U,
         };
+        const SDL_GPUBufferCreateInfo auroraFallbackDescription{
+            .usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
+            .size = auroraAirglow::auroraIrradianceLobesBufferByteSize,
+            .props = 0U,
+        };
         const SDL_GPUBufferCreateInfo softwareFallbackDescription{
             .usage = SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ,
             .size = 80U,
@@ -84,10 +91,12 @@ struct VisibilityFallbackTextures {
         };
         fallbackVirtualTerrainStateBuffer = SDL_CreateGPUBuffer(device, &terrainStateDescription);
         fallbackVirtualTerrainPageTableBuffer = SDL_CreateGPUBuffer(device, &terrainPageTableDescription);
+        fallbackAuroraIrradianceBuffer = SDL_CreateGPUBuffer(device, &auroraFallbackDescription);
         fallbackSoftwareVisibilityBuffer = SDL_CreateGPUBuffer(device, &softwareFallbackDescription);
         const std::uint32_t fallbackUploadSize = static_cast<std::uint32_t>(
             std::max({sizeof(terrain::sparseSdf::SparseSdfGridUniforms),
-                      sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms), std::size_t{80U}}));
+                      sizeof(virtualTerrainTexturing::VirtualTerrainTexturingUniforms),
+                      static_cast<std::size_t>(auroraAirglow::auroraIrradianceLobesBufferByteSize), std::size_t{80U}}));
         const SDL_GPUTransferBufferCreateInfo uploadTransferDescription{
             .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
             .size = fallbackUploadSize,
@@ -98,8 +107,8 @@ struct VisibilityFallbackTextures {
         return fallbackColorTexture2d != nullptr && fallbackTexture2dArray != nullptr && fallbackTexture3d != nullptr &&
                fallbackShadowDepthTexture2d != nullptr && fallbackSparseSdfGridStateBuffer != nullptr &&
                fallbackVirtualShadowPageTableBuffer != nullptr && fallbackVirtualTerrainStateBuffer != nullptr &&
-               fallbackVirtualTerrainPageTableBuffer != nullptr && fallbackSoftwareVisibilityBuffer != nullptr &&
-               fallbackUploadTransferBuffer != nullptr;
+               fallbackVirtualTerrainPageTableBuffer != nullptr && fallbackAuroraIrradianceBuffer != nullptr &&
+               fallbackSoftwareVisibilityBuffer != nullptr && fallbackUploadTransferBuffer != nullptr;
     }
 
     [[nodiscard]] bool initializeOnce(SDL_GPUDevice* device, SDL_GPUCommandBuffer* commandBuffer) noexcept {
@@ -145,6 +154,9 @@ struct VisibilityFallbackTextures {
                 const SDL_GPUBufferRegion terrainPageTableRegion{fallbackVirtualTerrainPageTableBuffer, 0U,
                                                                  static_cast<std::uint32_t>(sizeof(std::uint32_t))};
                 SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &terrainPageTableRegion, false);
+                const SDL_GPUBufferRegion auroraFallbackRegion{fallbackAuroraIrradianceBuffer, 0U,
+                                                               auroraAirglow::auroraIrradianceLobesBufferByteSize};
+                SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &auroraFallbackRegion, false);
                 const SDL_GPUBufferRegion softwareFallbackRegion{fallbackSoftwareVisibilityBuffer, 0U, 80U};
                 SDL_UploadToGPUBuffer(copyPass, &sourceLocation, &softwareFallbackRegion, false);
                 SDL_EndGPUCopyPass(copyPass);
@@ -176,6 +188,9 @@ struct VisibilityFallbackTextures {
             if (fallbackVirtualTerrainPageTableBuffer != nullptr) {
                 SDL_ReleaseGPUBuffer(device, fallbackVirtualTerrainPageTableBuffer);
             }
+            if (fallbackAuroraIrradianceBuffer != nullptr) {
+                SDL_ReleaseGPUBuffer(device, fallbackAuroraIrradianceBuffer);
+            }
             if (fallbackSoftwareVisibilityBuffer != nullptr) {
                 SDL_ReleaseGPUBuffer(device, fallbackSoftwareVisibilityBuffer);
             }
@@ -187,6 +202,7 @@ struct VisibilityFallbackTextures {
         fallbackVirtualShadowPageTableBuffer = nullptr;
         fallbackVirtualTerrainStateBuffer = nullptr;
         fallbackVirtualTerrainPageTableBuffer = nullptr;
+        fallbackAuroraIrradianceBuffer = nullptr;
         fallbackSoftwareVisibilityBuffer = nullptr;
         fallbackUploadTransferBuffer = nullptr;
         initialized = pendingInitialization = false;

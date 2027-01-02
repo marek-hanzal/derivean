@@ -209,6 +209,12 @@ namespace detail {
     }};
     SDL_BindGPUFragmentSamplers(renderPass, 7U, opaqueSceneBindings.data(), 2U);
     passInputs.atmosphereLookupTextures->bind(renderPass, 9U);
+    const SDL_GPUTextureSamplerBinding auroraHemisphereBinding{
+        passInputs.auroraHemisphereRadianceTexture != nullptr ? passInputs.auroraHemisphereRadianceTexture
+                                                              : resources.fallbackColorTexture2d,
+        linearClampSampler,
+    };
+    SDL_BindGPUFragmentSamplers(renderPass, 12U, &auroraHemisphereBinding, 1U);
 
     const world::AtmosphereLookupSamplingUniforms lookupUniforms =
         passInputs.atmosphereLookupTextures->samplingUniforms();

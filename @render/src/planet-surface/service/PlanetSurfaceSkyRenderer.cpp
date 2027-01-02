@@ -1,8 +1,9 @@
-// Cohesive RAII atmospheric sky and starfield renderer (270 lines): owns half-resolution atmosphere layer pipeline,
-// transient/owned inscatter target lifecycle, scissor optimization, and space-sky backdrop compositing.
+// Cohesive RAII atmospheric sky and starfield renderer (286 lines): owns half-resolution atmosphere layer pipeline,
+// transient/owned inscatter target lifecycle, scissor optimization, and space-sky + aurora backdrop compositing.
 #include "planet-surface/service/PlanetSurfaceSkyRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
+#include "device/fn/GpuFallbackTextureHelpers.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
@@ -112,6 +113,8 @@ void PlanetSurfaceSkyRenderer::releaseAtmosphereTextures() noexcept {
 
 void PlanetSurfaceSkyRenderer::release() noexcept {
     releaseAtmosphereTextures();
+    releaseSkyTextureIfValid(device_, fallbackBlackAuroraTexture_);
+    fallbackBlackAuroraCleared_ = false;
     graphicsDevice_ = nullptr;
     device_ = nullptr;
     cachedFallbackColorFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -190,6 +193,14 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
     if (!ensureAtmosphereTextures(targetWidth, targetHeight, externalInscatterTexture)) {
         return false;
     }
+    if (fallbackBlackAuroraTexture_ == nullptr) {
+        fallbackBlackAuroraTexture_ = createSkyAtmosphereTargetTexture(device_, 1U, 1U);
+        fallbackBlackAuroraCleared_ = false;
+    }
+    if (fallbackBlackAuroraTexture_ != nullptr && !fallbackBlackAuroraCleared_) {
+        fallbackBlackAuroraCleared_ =
+            device::clearSinglePixelFallbackTexture(commandBuffer, fallbackBlackAuroraTexture_, 0.0f);
+    }
     const std::uint32_t horizonScissorHeight =
         computeSkyAtmosphereHorizonScissorHeightPixels(skyUniforms, targetHeight, hasOpaquePlanetSurface);
 
@@ -229,9 +240,11 @@ bool PlanetSurfaceSkyRenderer::prepareAtmosphereLayer(SDL_GPUCommandBuffer* comm
 void PlanetSurfaceSkyRenderer::drawComposite(SDL_GPURenderPass* renderPass, SDL_GPUCommandBuffer* commandBuffer,
                                              const PlanetSurfaceSkyUniforms& skyUniforms,
                                              const SpaceSkyTextures& skyTextures, bool useLinearHdrPipeline,
-                                             SDL_GPUTextureFormat destinationColorFormat) const noexcept {
+                                             SDL_GPUTextureFormat destinationColorFormat,
+                                             SDL_GPUTexture* auroraAirglowTexture) const noexcept {
     const bool hasAtmosphere = skyUniforms.atmosphericShellParameters.x > 0.0f && inscatterTexture_ != nullptr &&
-                               transmittanceTexture_ != nullptr;
+                               transmittanceTexture_ != nullptr &&
+                               (auroraAirglowTexture != nullptr || fallbackBlackAuroraTexture_ != nullptr);
     SDL_GPUGraphicsPipeline* selectedPipeline = nullptr;
     if (useLinearHdrPipeline) {
         selectedPipeline = hasAtmosphere ? hdrAtmosphericSkyPipeline_ : hdrVacuumSkyPipeline_;
@@ -255,9 +268,12 @@ void PlanetSurfaceSkyRenderer::drawComposite(SDL_GPURenderPass* renderPass, SDL_
     SDL_BindGPUGraphicsPipeline(renderPass, selectedPipeline);
     skyTextures.bind(renderPass);
     if (hasAtmosphere) {
-        const std::array<SDL_GPUTextureSamplerBinding, 2U> atmosphereBindings{{
+        SDL_GPUTexture* resolvedAuroraTexture =
+            auroraAirglowTexture != nullptr ? auroraAirglowTexture : fallbackBlackAuroraTexture_;
+        const std::array<SDL_GPUTextureSamplerBinding, 3U> atmosphereBindings{{
             {inscatterTexture_, linearClampSampler_},
             {transmittanceTexture_, linearClampSampler_},
+            {resolvedAuroraTexture, linearClampSampler_},
         }};
         SDL_BindGPUFragmentSamplers(renderPass, 2U, atmosphereBindings.data(),
                                     static_cast<std::uint32_t>(atmosphereBindings.size()));

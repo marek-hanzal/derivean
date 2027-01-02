@@ -1,8 +1,8 @@
 // Cohesive RAII lifecycle, lazy GPU sub-renderer initialization, and frame submission coordinator for the planetary
-// surface renderer (364 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
-// AdaptiveTerrainRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility, contact shadows,
-// visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven telemetry, and filmic post-process
-// passes).
+// surface renderer (368 lines; single owner orchestrating LiveMesoSurfaceTilePool, SparseSignedDistanceRenderer,
+// AdaptiveTerrainRenderer, AuroraAirglowRenderer, HorizonPanoramaRenderer, VirtualShadowMapRenderer, fluid, visibility,
+// contact shadows, visibility bitmask AO, epipolar god rays, Temporal Super-Resolution, GPU-driven telemetry, and
+// filmic post-process passes).
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
@@ -27,6 +27,7 @@ void PlanetSurfaceRenderer::releaseSurfaceResources() noexcept {
     filmicPostProcess_.detachExternalBloomMipZeroTexture();
     horizonPanoramaRenderer_.release();
     atmosphereLookupTextures_.release();
+    auroraAirglowRenderer_.release();
     skyRenderer_.release();
     oceanWaveFieldTextures_.release();
     volumetricCloudNoise_.release();
@@ -108,7 +109,8 @@ bool PlanetSurfaceRenderer::ensureSurfaceResourcesInitialized() {
     const device::GraphicsDevice& graphicsDevice = *graphicsDevice_;
     std::string liveMesoErrorMessage;
     if (!transientResourcePool_.initialize(device_) || !skyRenderer_.initialize(graphicsDevice) ||
-        !surfaceClipmap_.initialize(graphicsDevice) || !visibilityBufferRenderer_.initialize(graphicsDevice) ||
+        !auroraAirglowRenderer_.initialize(graphicsDevice) || !surfaceClipmap_.initialize(graphicsDevice) ||
+        !visibilityBufferRenderer_.initialize(graphicsDevice) ||
         !virtualShadowMapRenderer_.initialize(graphicsDevice) ||
         !virtualTerrainTexturingRenderer_.initialize(graphicsDevice) ||
         !contactShadowsRenderer_.initialize(graphicsDevice) ||
@@ -260,6 +262,7 @@ bool PlanetSurfaceRenderer::draw(SDL_GPUCommandBuffer* commands, SDL_GPUTexture*
         .depthTarget = depthTarget,
         .destinationColorFormat = activeDestinationColorFormat,
         .skyRenderer = &skyRenderer_,
+        .auroraAirglowRenderer = &auroraAirglowRenderer_,
         .horizonPanoramaRenderer = &horizonPanoramaRenderer_,
         .surfaceClipmap = &surfaceClipmap_,
         .skyTextures = &skyTextures,
@@ -345,6 +348,7 @@ void PlanetSurfaceRenderer::finishSubmission(bool wasSubmitted) noexcept {
     surfaceClipmap_.finishSubmission(wasSubmitted);
     oceanWaveFieldTextures_.finishSubmission(wasSubmitted);
     atmosphereLookupTextures_.finishSubmission(wasSubmitted);
+    auroraAirglowRenderer_.finishSubmission(wasSubmitted);
     horizonPanoramaRenderer_.finishSubmission(wasSubmitted);
     dynamicVoxelRenderer_.finishSubmission(wasSubmitted);
     virtualShadowMapRenderer_.finishSubmission(wasSubmitted);

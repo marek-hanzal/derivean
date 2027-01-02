@@ -1,10 +1,11 @@
-// Cohesive RAII orchestrator header (500 lines): owns all planetary surface sub-renderers (sky, horizon panorama,
-// clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain, meshlets, fluid,
-// surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry, and filmic
-// post-processing).
+// Cohesive RAII orchestrator header (511 lines): owns all planetary surface sub-renderers (sky, aurora/airglow,
+// horizon panorama, clipmap, Visibility Buffer, Virtual Shadow Maps, Band A Sparse SDF, PBR cache, adaptive terrain,
+// meshlets, fluid, surfels, contact shadows, visibility bitmask AO, epipolar god rays, TSR/DRS, GPU-driven telemetry,
+// and filmic post-processing).
 #pragma once
 
 #include "adaptive-terrain/service/AdaptiveTerrainRenderer.hpp"
+#include "aurora-airglow/service/AuroraAirglowRenderer.hpp"
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
 #include "epipolar-god-rays/service/EpipolarGodRaysRenderer.hpp"
 #include "filmic-post-process/service/FilmicPostProcess.hpp"
@@ -256,6 +257,8 @@ class PlanetSurfaceRenderer {
         const epipolarGodRays::EpipolarGodRaysTelemetry epipolarTelemetry =
             surfaceResourcesInitialized_ ? epipolarGodRaysRenderer_.telemetry()
                                          : epipolarGodRays::EpipolarGodRaysTelemetry{};
+        const auroraAirglow::AuroraAirglowTelemetry auroraTelemetry =
+            surfaceResourcesInitialized_ ? auroraAirglowRenderer_.telemetry() : auroraAirglow::AuroraAirglowTelemetry{};
         const visibilityBuffer::VariableRateShadingTelemetry variableRateTelemetry =
             surfaceResourcesInitialized_ ? visibilityBufferRenderer_.variableRateShadingTelemetry()
                                          : visibilityBuffer::VariableRateShadingTelemetry{};
@@ -281,6 +284,8 @@ class PlanetSurfaceRenderer {
             .epipolarGodRaysPassMilliseconds = epipolarTelemetry.epipolarGodRaysPassMilliseconds,
             .epipolarRaymarchedSampleFraction = epipolarTelemetry.epipolarRaymarchedSampleFraction,
             .epipolarGodRaysActive = epipolarTelemetry.epipolarGodRaysActive,
+            .auroraAirglowEncodeMilliseconds = auroraTelemetry.auroraAirglowEncodeMilliseconds,
+            .auroraAirglowActive = auroraTelemetry.auroraAirglowActive,
             .coarseVrsTileCount = variableRateTelemetry.coarseVrsTileCount,
             .fullRateTileCount = variableRateTelemetry.fullRateTileCount,
             .coarseVrsCoverageFraction = variableRateTelemetry.coarseVrsCoverageFraction,
@@ -375,6 +380,7 @@ class PlanetSurfaceRenderer {
             .radianceCascadesBytes = radianceCascadesRenderer_.allocatedGpuBytes(),
             .surfaceLightingClipmapBytes = surfaceClipmap_.allocatedGpuBytes(),
             .planetSurfaceSkyBytes = skyRenderer_.allocatedGpuBytes(),
+            .auroraAirglowBytes = auroraAirglowRenderer_.allocatedGpuBytes(),
             .horizonPanoramaBytes = horizonPanoramaRenderer_.allocatedGpuBytes(),
             .atmosphereLookupBytes = atmosphereLookupTextures_.allocatedGpuBytes(),
             .volumetricCloudNoiseBytes = volumetricCloudNoise_.allocatedGpuBytes(),
@@ -436,6 +442,10 @@ class PlanetSurfaceRenderer {
         return epipolarGodRaysRenderer_;
     }
 
+    [[nodiscard]] const auroraAirglow::AuroraAirglowRenderer& auroraAirglowRenderer() const noexcept {
+        return auroraAirglowRenderer_;
+    }
+
     void setSurfaceLandingGeneration(std::uint64_t landingGeneration) noexcept {
         clockAndExposure_.currentLandingGeneration = landingGeneration;
     }
@@ -465,6 +475,7 @@ class PlanetSurfaceRenderer {
     bool surfaceResourcesInitialized_ = false;
     bool frameUploadEpochOpen_ = false;
     PlanetSurfaceSkyRenderer skyRenderer_{};
+    auroraAirglow::AuroraAirglowRenderer auroraAirglowRenderer_{};
     horizonPanorama::HorizonPanoramaRenderer horizonPanoramaRenderer_{};
     filmicPostProcess::FilmicPostProcess filmicPostProcess_{};
     contactShadows::ContactShadowsRenderer contactShadowsRenderer_{};

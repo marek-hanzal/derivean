@@ -1,7 +1,8 @@
-// Cohesive Visibility Buffer pass-recording helpers (447 lines): sampler bindings, multi-channel compute resolve
+// Cohesive Visibility Buffer pass-recording helpers (454 lines): sampler bindings, multi-channel compute resolve
 // dispatch, 32x32 SIMD wave/subgroup tile classification compute dispatch, and indirect tile-bin draw helpers.
 #pragma once
 
+#include "aurora-airglow/service/AuroraAirglowRenderer.hpp"
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
 #include "device/fn/GpuCommandCounters.hpp"
 #include "planet-surface/service/AtmosphereLookupTextures.hpp"
@@ -269,11 +270,17 @@ struct alignas(16) DeferredTileDispatchUniforms {
     SDL_GPUBuffer* virtualTerrainPageTableBuffer =
         virtualTerrainActive ? bindings.virtualTerrainTexturingRenderer->virtualPageTableBuffer()
                              : fallbacks.fallbackVirtualTerrainPageTableBuffer;
-    const std::array<SDL_GPUBuffer*, 6U> fragmentStorageBuffers{
+    SDL_GPUBuffer* auroraIrradianceBuffer =
+        (bindings.auroraAirglowRenderer != nullptr &&
+         bindings.auroraAirglowRenderer->ambientIrradianceLobesBufferOrFallback() != nullptr)
+            ? bindings.auroraAirglowRenderer->ambientIrradianceLobesBufferOrFallback()
+            : fallbacks.fallbackAuroraIrradianceBuffer;
+    const std::array<SDL_GPUBuffer*, 7U> fragmentStorageBuffers{
         resources.visibilityDepthBuffer, resources.resolvedSurfaceBuffer, sparseSdfGridStateBuffer,
         virtualShadowPageTableBuffer,    virtualTerrainStateBuffer,       virtualTerrainPageTableBuffer,
+        auroraIrradianceBuffer,
     };
-    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 6U);
+    SDL_BindGPUFragmentStorageBuffers(renderPass, 0U, fragmentStorageBuffers.data(), 7U);
 
     const world::AtmosphereLookupSamplingUniforms resolvedLookup = bindings.atmosphereLookupUniforms != nullptr
                                                                        ? *bindings.atmosphereLookupUniforms

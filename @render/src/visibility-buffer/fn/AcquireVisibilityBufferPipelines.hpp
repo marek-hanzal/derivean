@@ -111,7 +111,7 @@ struct VisibilityBufferPipelineSet {
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
         .samplerCount = 16U,
         .storageTextureCount = 0U,
-        .storageBufferCount = 6U,
+        .storageBufferCount = 7U,
         .uniformBufferCount = fragmentUniformBufferCount,
     };
     return world::acquireSurfaceDepthGraphicsPipeline(graphicsDevice, cacheIdentifier, colorTargetFormat,
@@ -161,7 +161,7 @@ struct VisibilityBufferPipelineSet {
                     .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,
                     .samplerCount = 16U,
                     .storageTextureCount = 0U,
-                    .storageBufferCount = 6U,
+                    .storageBufferCount = 7U,
                     .uniformBufferCount = fragmentUniformBufferCount,
                 }),
                 releaseShader);

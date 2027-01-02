@@ -1,7 +1,8 @@
-// Cohesive canonical compute pipeline pre-warm catalog (289 lines): single declarative table enumerating all 77
+// Cohesive canonical compute pipeline pre-warm catalog (293 lines): single declarative table enumerating all 80
 // @render and @terrain compute pipelines so background startup pre-warming eliminates first-frame stutter completely.
 #include "pipeline-cache/fn/BuildCanonicalComputePrewarmCatalog.hpp"
 
+#include "aurora-airglow/constant/AuroraAirglowConstants.hpp"
 #include "contact-shadows/constant/ContactShadowsConstants.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "epipolar-god-rays/constant/EpipolarGodRaysConstants.hpp"
@@ -63,10 +64,10 @@ constexpr std::uint32_t terrainCompressGroupSize = virtualTerrainTexturing::virt
 constexpr std::uint32_t visibilityBitmaskGroupSize =
     visibilityBitmaskOcclusion::visibilityBitmaskComputeThreadGroupSize;
 
-// Canonical table of all @render and @terrain compute pipelines (77 unique shaders).
+// Canonical table of all @render and @terrain compute pipelines (80 unique shaders).
 // Fields: {resourcePath, readOnlyStorageBuffers, readWriteStorageBuffers, readOnlyStorageTextures,
 // readWriteStorageTextures, uniformBuffers, threadCountX, threadCountY, threadCountZ, samplers}.
-constexpr std::array<ComputePrewarmRow, 77U> canonicalComputePrewarmTable{{
+constexpr std::array<ComputePrewarmRow, 80U> canonicalComputePrewarmTable{{
     // Tier 0: Space Sky & Filmic Post-Process (menu / orbital / shared).
     {{"shader/space-sky/BakeComputedMilkyWay.comp", 0U, 0U, 0U, 1U, 0U, 8U, 8U, 1U, 0U}, false, 0U},
     {{"shader/filmic-post-process/BuildLuminanceHistogram.comp", 0U, 1U, 0U, 0U, 1U, luminanceHistogramGroupSize,
@@ -195,6 +196,9 @@ constexpr std::array<ComputePrewarmRow, 77U> canonicalComputePrewarmTable{{
       transmittanceGroupSize, 1U, 0U},
      false,
      2U},
+    {auroraAirglow::auroraLayerBakePipelineSpecification, false, 2U},
+    {auroraAirglow::auroraHemisphereBakePipelineSpecification, false, 2U},
+    {auroraAirglow::auroraIrradianceReducePipelineSpecification, false, 2U},
     {{"shader/contact-shadows/ComputeContactShadowsAndBentNormals.comp", 2U, 0U, 0U, 1U, 2U, contactShadowGroupSize,
       contactShadowGroupSize, 1U, 0U},
      false,

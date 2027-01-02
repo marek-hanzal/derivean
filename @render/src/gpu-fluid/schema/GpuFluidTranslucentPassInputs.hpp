@@ -35,6 +35,8 @@ struct GpuFluidTranslucentPassInputs {
     // Optional non-owning half-resolution RGBA16F opaque scene copy provided by the Render-Graph
     // TransientGpuResourcePool.
     SDL_GPUTexture* externalOpaqueColorCopyTexture = nullptr;
+    // Optional non-owning 128x128 octahedral upper-hemisphere aurora/airglow radiance texture for water reflections.
+    SDL_GPUTexture* auroraHemisphereRadianceTexture = nullptr;
 };
 
 } // namespace derivean::render::gpuFluid

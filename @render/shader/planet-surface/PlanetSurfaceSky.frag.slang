@@ -8,6 +8,7 @@ ConstantBuffer<PlanetSurfaceSkyUniforms> uniforms;
 
 [[vk::binding(2, 2)]] Sampler2D<half4> halfResolutionSkyInscatterTexture : register(t2, space2) : register(s2, space2);
 [[vk::binding(3, 2)]] Sampler2D<half4> halfResolutionSkyOpticalDepthTexture : register(t3, space2) : register(s3, space2);
+[[vk::binding(4, 2)]] Sampler2D<half4> halfResolutionAuroraAirglowTexture : register(t4, space2) : register(s4, space2);
 
 // Full-resolution planet-surface sky composite: bilinearly upsamples the offscreen half-resolution atmospheric
 // shell + volumetric cloud layer (interpolating Beer-Lambert optical depth so transmittance upsamples geometrically)
@@ -21,6 +22,7 @@ half4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
     const float atmospherePressureScale = uniforms.atmosphericShellParameters.x;
     float3 totalTransmittance = float3(1.0, 1.0, 1.0);
     float3 totalInscatter = float3(0.0, 0.0, 0.0);
+    float3 auroraAirglowRadiance = float3(0.0, 0.0, 0.0);
     if (atmospherePressureScale > 0.0) {
         const float3 rayOffsetFromLook = input.worldRay - uniforms.worldLookAndExposure.xyz;
         const float normalizedDeviceX =
@@ -37,6 +39,10 @@ half4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
                 max(halfResolutionSkyOpticalDepthTexture.SampleLevel(skyTextureCoordinate, 0.0).rgb,
                     half3(0.0h, 0.0h, 0.0h)));
             totalTransmittance = exp(-interpolatedOpticalDepth);
+            if (uniforms.atmosphericOptics.stratosphericOzoneAndUpperAtmosphere.w > 1.0e-4) {
+                auroraAirglowRadiance = float3(
+                    sanitizeHalfRadiance3(halfResolutionAuroraAirglowTexture.SampleLevel(skyTextureCoordinate, 0.0).rgb));
+            }
         } else {
             totalTransmittance = float3(0.0, 0.0, 0.0);
         }
@@ -63,6 +69,8 @@ half4 fragmentMain(PlanetSurfaceSkyVertexOutput input) : SV_Target {
         }
     }
 
-    const float3 radiance = spaceSkyRadiance * totalTransmittance + totalInscatter;
+    // Stars shine cleanly through transparent upper-atmosphere aurora curtains and airglow, while volumetric clouds,
+    // cirrus sheets, and horizon air mass inside totalTransmittance naturally occlude curtains from below.
+    const float3 radiance = (spaceSkyRadiance + auroraAirglowRadiance) * totalTransmittance + totalInscatter;
     return resolvePlanetSurfaceSkyDisplayOutput(radiance, uniforms, input.clipPosition.xy);
 }

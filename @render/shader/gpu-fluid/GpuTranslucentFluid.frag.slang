@@ -1,8 +1,9 @@
-// Per-tile Pass 2 translucent FluidChannel fragment shader combining dual-cascade JONSWAP waves,
-// SDF-guided river flow advection (Vlachos 2010), obstacle wake & bend asymmetry, soft estuary sediment plumes,
-// depth-safe 3D Snell refraction, Pope & Fry absorption, unified whitewater/whitecap foam, meniscus feathering, and ice.
+// Cohesive per-tile Pass 2 translucent FluidChannel fragment entry point (259 lines): single fluid shading pass
+// combining dual-cascade JONSWAP waves, SDF-guided river advection (Vlachos 2010), obstacle wake & bend asymmetry,
+// estuary sediment plumes, 3D Snell refraction, 8-band Pope & Fry optics, aurora reflections, foam, and sea ice.
 // References: Pope & Fry (1997); Hasselmann et al. (1973); Cox & Munk (1954); Koepke (1984); Vlachos (2010);
 // Morel & Prieur (1977); Toksvig (2005); Perovich (1996); Chow (1959); Dietrich & Whiting (1989) (docs/credits.md).
+#include "aurora-airglow/AuroraAirglowUniforms.slang"
 #include "gpu-fluid/GpuFluidCommon.slang"
 #include "gpu-fluid/GpuFluidTerrestrialFlow.slang"
 #include "gpu-fluid/GpuFluidWaterFoam.slang"
@@ -38,6 +39,7 @@ ConstantBuffer<AtmosphereLookupSamplingUniforms> atmosphereLookupUniforms;
 [[vk::binding(9, 2)]] Sampler3D<half4> aerialPerspectiveInscatterTexture : register(t9, space2) : register(s9, space2);
 [[vk::binding(10, 2)]] Sampler3D<half4> aerialPerspectiveOpticalDepthTexture : register(t10, space2) : register(s10, space2);
 [[vk::binding(11, 2)]] Sampler2D<half4> atmosphereDirectTransmittanceTexture : register(t11, space2) : register(s11, space2);
+[[vk::binding(12, 2)]] Sampler2D<half4> auroraHemisphereRadianceTexture : register(t12, space2) : register(s12, space2);
 
 [shader("fragment")]
 half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
@@ -149,13 +151,22 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
     const ArchetypeFluidColumnLighting columnLighting = evaluateArchetypeFluidColumnLighting(
         lighting, flashlightSample, fluidNormalUnit, radialUpUnit, viewDirectionUnit, effectiveRoughness);
 
-    const float3 skyReflectionRadiance = evaluateWaterReflectedSkyRadiance(
+    float3 skyReflectionRadiance = evaluateWaterReflectedSkyRadiance(
         surfacePointMeters, fluidNormalUnit, radialUpUnit, viewDirectionUnit, lighting.sunDirectionUnit,
         uniforms.solarIrradianceAndLightingOptions.x, lighting.solarEclipseVisibility, lighting.solarHorizonFraction,
         lighting.directSunTransmittanceRgb, uniforms.localMoonDirectionAndIrradianceScale.xyz, lunarIrradianceScale,
         lighting.lunarLightTintRgb, planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w,
         atmospherePressureScale, lighting.skyDomeOcclusionFactor, uniforms.atmosphericOptics,
         lighting.directMoonTransmittanceRgb);
+    if (atmospherePressureScale > 0.0 && uniforms.atmosphericOptics.stratosphericOzoneAndUpperAtmosphere.w > 1.0e-4) {
+        const float3 reflectedChartDirectionUnit = normalize(reflect(-viewDirectionUnit, fluidNormalUnit));
+        if (reflectedChartDirectionUnit.y > -0.05) {
+            const float2 hemisphereCoordinate = encodeUpperHemisphereOctahedralCoordinate(reflectedChartDirectionUnit);
+            const float3 auroraReflectionRadiance =
+                float3(sanitizeHalfRadiance3(auroraHemisphereRadianceTexture.SampleLevel(hemisphereCoordinate, 0.0).rgb));
+            skyReflectionRadiance += auroraReflectionRadiance * lighting.skyDomeOcclusionFactor;
+        }
+    }
 
     float3 airTransmittance = float3(1.0, 1.0, 1.0);
     float3 airInscatter = float3(0.0, 0.0, 0.0);

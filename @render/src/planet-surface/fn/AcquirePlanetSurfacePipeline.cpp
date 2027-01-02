@@ -25,7 +25,7 @@ SDL_GPUGraphicsPipeline* acquirePlanetSurfacePipeline(const device::GraphicsDevi
     const engine::stringIdentifier::CompileTimeStringIdentifier pipelineLabel =
         isVacuumSkyPipeline ? engine::stringIdentifier::CompileTimeStringIdentifier{"planet-surface-vacuum-sky"}
                             : engine::stringIdentifier::CompileTimeStringIdentifier{"planet-surface-sky"};
-    const std::uint32_t fragmentSamplerCount = isVacuumSkyPipeline ? 2U : 4U;
+    const std::uint32_t fragmentSamplerCount = isVacuumSkyPipeline ? 2U : 5U;
     const device::ShaderLoadSpecification fragmentShaderSpecification{
         .resourcePath = fragmentResourcePath,
         .shaderStage = SDL_GPU_SHADERSTAGE_FRAGMENT,

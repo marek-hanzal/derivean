@@ -1,5 +1,6 @@
-// Cohesive atmospheric optical-uniform builder (264 lines): computes composition-driven Rayleigh/Mie/fog/cloud/cirrus
-// optical depths, stratospheric Chappuis ozone layer profile, and 8-band Planck underglow from PlanetAtmosphereState.
+// Cohesive atmospheric optical-uniform builder (275 lines): computes composition-driven Rayleigh/Mie/fog/cloud/cirrus
+// optical depths, stratospheric Chappuis ozone layer profile, upper-atmosphere aurora/airglow emission eligibility,
+// and 8-band Planck underglow from PlanetAtmosphereState.
 #pragma once
 
 #include "atmosphere-state/constant/AtmosphereConstants.hpp"
@@ -207,6 +208,15 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
             ? static_cast<float>((0.24 + 0.28 * steamWeight) * evaluateSmoothStep(0.0, 0.05, cirrusCoverage))
             : 0.0f;
 
+    // Upper-atmosphere aurora & mesopause airglow eligibility driven strictly by N2 and oxygen-bearing gas fractions
+    // (O2, H2O, CO2 photolysis) plus surface atmospheric pressure (strictly 0.0 in vacuum).
+    const double oxygenBearingFraction =
+        std::clamp(oxygenFraction + 0.35 * waterFraction + 0.25 * carbonDioxideFraction, 0.0, 1.0);
+    const double upperAtmosphereEmissionScale =
+        std::clamp(evaluateSmoothStep(0.0, 0.15, pressureScale) *
+                       evaluateSmoothStep(0.0, 0.12, nitrogenFraction + oxygenBearingFraction),
+                   0.0, 1.0);
+
     return AtmosphericOpticalUniforms{
         .rayleighOpticalDepthAndMieAsymmetry = {rayleighOpticalDepth, mieAsymmetry},
         .mieOpticalDepthAndMultiScatterWeight = {mieOpticalDepth, static_cast<float>(multiScatterWeight)},
@@ -224,7 +234,8 @@ inline constexpr glm::vec3 earthReferenceRayleighOpticalDepth{0.04872f, 0.11340f
         .lowerBoundaryThermalSpectralShort = lowerBoundaryThermalSpectralShort,
         .lowerBoundaryThermalSpectralLong = lowerBoundaryThermalSpectralLong,
         .stratosphericOzoneAndUpperAtmosphere = {static_cast<float>(ozoneColumnScale), ozoneLayerCenterAltitudeMeters,
-                                                 ozoneLayerHalfWidthMeters, 0.0f},
+                                                 ozoneLayerHalfWidthMeters,
+                                                 static_cast<float>(upperAtmosphereEmissionScale)},
     };
 }
 

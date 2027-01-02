@@ -1,10 +1,11 @@
-// Cohesive pass-recording unit (926 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
-// lookup updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual Shadow Maps,
-// contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon panorama
-// composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve + RCAS
-// sharpening, and filmic post-processing.
+// Cohesive pass-recording unit (956 lines): sequences TSR/DRS frame planning, HDR target preparation, sky/atmosphere
+// lookup & aurora/airglow updates, horizon panorama slice updates, internal-resolution visibility/Hi-Z passes, Virtual
+// Shadow Maps, contact shadows/bent normals, Visibility Bitmask AO + micro-bounce, deferred shading, sky, horizon
+// panorama composite, translucent fluid, volumetric plumes, Yusov epipolar god rays, native-resolution TSR resolve +
+// RCAS sharpening, and filmic post-processing.
 #include "planet-surface/fn/RecordPlanetSurfaceRenderPass.hpp"
 
+#include "aurora-airglow/service/AuroraAirglowRenderer.hpp"
 #include "contact-shadows/service/ContactShadowsRenderer.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "epipolar-god-rays/service/EpipolarGodRaysRenderer.hpp"
@@ -311,9 +312,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
     bool aerialFroxelsDeferredToWaveFour = false;
     bool horizonPanoramaDeferredToVisibilityWave = false;
     bool skyAtmosphereLayerRecorded = false;
+    bool auroraAirglowRecorded = false;
 
     if (useAuxiliaryAsyncCommandBuffer &&
-        (inputs.atmosphereLookupTextures != nullptr || (inputs.skyRenderer != nullptr && hasAtmosphere))) {
+        (inputs.atmosphereLookupTextures != nullptr || (inputs.skyRenderer != nullptr && hasAtmosphere) ||
+         inputs.auroraAirglowRenderer != nullptr)) {
         SDL_GPUCommandBuffer* auxiliaryComputeCommands =
             SDL_AcquireGPUCommandBuffer(inputs.graphicsDevice->deviceHandle());
         if (auxiliaryComputeCommands == nullptr) {
@@ -331,16 +334,27 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
                 skyViewportHeightPixels, hasAnyTerrainGeometry, transientHandles.skyAtmosphereInscatterTexture);
             skyAtmosphereLayerRecorded = auxiliaryRecorded;
         }
+        if (auxiliaryRecorded && inputs.auroraAirglowRenderer != nullptr) {
+            auxiliaryRecorded = inputs.auroraAirglowRenderer->prepareAndRecordPasses(
+                auxiliaryComputeCommands, preparedFrame, skyUniforms, skyViewportWidthPixels, skyViewportHeightPixels);
+            auroraAirglowRecorded = auxiliaryRecorded;
+        }
         if (!auxiliaryRecorded) {
             SDL_CancelGPUCommandBuffer(auxiliaryComputeCommands);
             if (inputs.atmosphereLookupTextures != nullptr) {
                 inputs.atmosphereLookupTextures->finishSubmission(false);
+            }
+            if (inputs.auroraAirglowRenderer != nullptr) {
+                inputs.auroraAirglowRenderer->finishSubmission(false);
             }
             return false;
         }
         const bool auxiliarySubmitted = SDL_SubmitGPUCommandBuffer(auxiliaryComputeCommands);
         if (inputs.atmosphereLookupTextures != nullptr) {
             inputs.atmosphereLookupTextures->finishSubmission(auxiliarySubmitted);
+        }
+        if (inputs.auroraAirglowRenderer != nullptr) {
+            inputs.auroraAirglowRenderer->finishSubmission(auxiliarySubmitted);
         }
         if (!auxiliarySubmitted) {
             return false;
@@ -681,9 +695,18 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
         }
     }
 
+    if (!auroraAirglowRecorded && inputs.auroraAirglowRenderer != nullptr) {
+        if (!inputs.auroraAirglowRenderer->prepareAndRecordPasses(inputs.commandBuffer, preparedFrame, skyUniforms,
+                                                                  skyViewportWidthPixels, skyViewportHeightPixels)) {
+            return false;
+        }
+    }
+
+    const bool auroraAirglowActive =
+        inputs.auroraAirglowRenderer != nullptr && inputs.auroraAirglowRenderer->isActiveForCurrentFrame();
     surfaceUniforms.regionalGeometry.x = (contactShadowsActive ? 1U : 0U) |
                                          (visibilityBitmaskOcclusionActive ? 2U : 0U) |
-                                         (radianceCascadesActive ? 4U : 0U);
+                                         (radianceCascadesActive ? 4U : 0U) | (auroraAirglowActive ? 8U : 0U);
 
     const AtmosphereLookupSamplingUniforms* const sharedAtmosphereLookupPointer =
         inputs.atmosphereLookupTextures != nullptr ? &sharedAtmosphereLookupUniforms : nullptr;
@@ -700,6 +723,7 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             visibilityBitmaskOcclusionActive ? inputs.visibilityBitmaskOcclusionRenderer : nullptr,
         .virtualTerrainTexturingRenderer = inputs.virtualTerrainTexturingRenderer,
         .radianceCascadesRenderer = radianceCascadesActive ? inputs.radianceCascadesRenderer : nullptr,
+        .auroraAirglowRenderer = auroraAirglowActive ? inputs.auroraAirglowRenderer : nullptr,
     };
 
     // Wave 6 (Graphics CoarseVariableRateShading || AsyncCompute EpipolarGodRaysBuild).
@@ -813,8 +837,11 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             useLinearHdrPipeline, useFastFroxelPipeline, true, activeDestinationColorFormat);
     }
     if (inputs.skyRenderer != nullptr) {
+        SDL_GPUTexture* auroraSkyLayerTexture = inputs.auroraAirglowRenderer != nullptr
+                                                    ? inputs.auroraAirglowRenderer->skyLayerTextureOrFallback()
+                                                    : nullptr;
         inputs.skyRenderer->drawComposite(renderPass, inputs.commandBuffer, skyUniforms, *inputs.skyTextures,
-                                          useLinearHdrPipeline, activeDestinationColorFormat);
+                                          useLinearHdrPipeline, activeDestinationColorFormat, auroraSkyLayerTexture);
     }
     if (!options.clayGeometryMode && inputs.horizonPanoramaRenderer != nullptr &&
         inputs.sparseSignedDistanceRenderer != nullptr &&
@@ -866,6 +893,9 @@ bool recordPlanetSurfaceRenderPasses(const PlanetSurfacePassInputs& inputs) noex
             .preserveDepthAfterPass = preservePostTranslucentDepth,
             .viewport = activeSceneViewport ? &*activeSceneViewport : nullptr,
             .externalOpaqueColorCopyTexture = transientHandles.fluidOpaqueColorCopyTexture,
+            .auroraHemisphereRadianceTexture = inputs.auroraAirglowRenderer != nullptr
+                                                   ? inputs.auroraAirglowRenderer->hemisphereRadianceTextureOrFallback()
+                                                   : nullptr,
         })) {
         return false;
     }

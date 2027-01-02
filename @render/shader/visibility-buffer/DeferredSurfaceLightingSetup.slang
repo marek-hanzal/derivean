@@ -1,7 +1,7 @@
-// Cohesive deferred surface lighting setup (262 lines): evaluates solar eclipse visibility (dead-stripped in
+// Cohesive deferred surface lighting setup (270 lines): evaluates solar eclipse visibility (dead-stripped in
 // FastFroxel and FastDaylightTerrainTile PSOs), Clipmap Virtual Shadow Maps (0.5 m..50 km) blended with 18-step
 // clipmap horizon + Band A 3D SDF cone soft shadows, contact-shadow exact early-out, Visibility Bitmask AO & 1-bounce
-// micro-bounce, direct lunar irradiance, preintegrated clipmap sky/bounce, atmospheric transmittance, and flashlight.
+// micro-bounce, direct lunar irradiance, preintegrated clipmap sky/bounce, aurora/airglow GI, transmittance, flashlight.
 #pragma once
 
 #include "planet-surface/SurfaceFragmentLightingCommon.slang"
@@ -47,7 +47,7 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     bool sparseSdfBandAActive, float precomputedSparseSdfConeShadow, float precomputedSparseSdfConeOcclusion,
     float screenSpaceContactShadow, float3 bentAmbientNormalUnit, float screenSpaceSkyVisibility,
     bool visibilityBitmaskOcclusionActive, float visibilityBitmaskOcclusion, float3 visibilityBitmaskMicroBounceRgb,
-    bool radianceCascadesActive, float3 radianceCascadesIndirectRgb,
+    bool radianceCascadesActive, float3 radianceCascadesIndirectRgb, float3 auroraAmbientIrradianceRgb,
     Sampler2D<half4> atmosphereDirectTransmittanceTexture, Sampler2D virtualShadowPhysicalAtlasTexture,
     VirtualShadowPageTableReadBuffer virtualShadowPageTableBuffer, uint channelIdentifier,
     bool isThreeDimensionalSurfel, bool isDynamicVoxel, bool isVegetationTuft, float2 screenPositionPixels,
@@ -243,7 +243,8 @@ DeferredSurfaceLightingContext evaluateDeferredSurfaceLightingContext(
     context.moonDirectionUnit = moonDirectionUnit;
     context.directMoonIrradianceOverPi = directMoonIrradianceOverPi;
     context.diffuseSkyAndBounceIrradiance =
-        float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost + unifiedBounceIrradiance;
+        float3(baseAmbientIrradiance + daylightSkyDomeIrradiance) + atmosphericSkyDomeBoost + unifiedBounceIrradiance +
+        auroraAmbientIrradianceRgb * effectiveAmbientOcclusion;
     const float3 sanitizedBitmaskMicroBounceRgb = visibilityBitmaskOcclusionActive
         ? max(visibilityBitmaskMicroBounceRgb, float3(0.0, 0.0, 0.0))
         : float3(0.0, 0.0, 0.0);

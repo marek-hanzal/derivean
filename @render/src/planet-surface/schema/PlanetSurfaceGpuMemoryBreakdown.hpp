@@ -22,6 +22,7 @@ struct PlanetSurfaceGpuMemoryBreakdown {
     std::size_t radianceCascadesBytes = 0U;
     std::size_t surfaceLightingClipmapBytes = 0U;
     std::size_t planetSurfaceSkyBytes = 0U;
+    std::size_t auroraAirglowBytes = 0U;
     std::size_t horizonPanoramaBytes = 0U;
     std::size_t atmosphereLookupBytes = 0U;
     std::size_t volumetricCloudNoiseBytes = 0U;
@@ -37,9 +38,10 @@ struct PlanetSurfaceGpuMemoryBreakdown {
                gpuTerrainMeshletsBytes + prismaticColumnMeshletsBytes + gpuFluidBytes + gpuSurfelsBytes +
                proceduralPbrTextureCacheBytes + temporalSuperResolutionBytes + filmicPostProcessBytes +
                contactShadowsBytes + visibilityBitmaskOcclusionBytes + radianceCascadesBytes +
-               surfaceLightingClipmapBytes + planetSurfaceSkyBytes + horizonPanoramaBytes + atmosphereLookupBytes +
-               volumetricCloudNoiseBytes + oceanWaveFieldBytes + dynamicSurfaceVoxelsBytes + virtualShadowMapsBytes +
-               virtualTerrainTexturingBytes + epipolarGodRaysBytes + renderGraphTransientPoolBytes;
+               surfaceLightingClipmapBytes + planetSurfaceSkyBytes + auroraAirglowBytes + horizonPanoramaBytes +
+               atmosphereLookupBytes + volumetricCloudNoiseBytes + oceanWaveFieldBytes + dynamicSurfaceVoxelsBytes +
+               virtualShadowMapsBytes + virtualTerrainTexturingBytes + epipolarGodRaysBytes +
+               renderGraphTransientPoolBytes;
     }
 };
 

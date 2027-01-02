@@ -1,6 +1,10 @@
 #pragma once
 
 namespace derivean::render {
+namespace auroraAirglow {
+class AuroraAirglowRenderer;
+} // namespace auroraAirglow
+
 namespace contactShadows {
 class ContactShadowsRenderer;
 } // namespace contactShadows
@@ -51,6 +55,7 @@ struct DeferredSurfaceShadingBindings {
     const visibilityBitmaskOcclusion::VisibilityBitmaskOcclusionRenderer* visibilityBitmaskOcclusionRenderer = nullptr;
     const virtualTerrainTexturing::VirtualTerrainTexturingRenderer* virtualTerrainTexturingRenderer = nullptr;
     const radianceCascades::RadianceCascadesRenderer* radianceCascadesRenderer = nullptr;
+    const auroraAirglow::AuroraAirglowRenderer* auroraAirglowRenderer = nullptr;
 };
 
 } // namespace visibilityBuffer

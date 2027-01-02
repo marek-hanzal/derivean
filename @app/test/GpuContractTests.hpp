@@ -21,6 +21,7 @@ bool verifyHudUploadRecovery(const render::device::GraphicsDevice& graphicsDevic
 bool verifySelfHealingChunkCacheAndCullingBounds(render::device::GraphicsDevice& graphicsDevice);
 bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyAtmosphereOpticsGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyAuroraAirglowGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyGpuSurfelRasterizerGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyProceduralPbrCacheGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyTerrainPolishGpu(render::device::GraphicsDevice& graphicsDevice);
