@@ -1,6 +1,7 @@
 #pragma once
 
 #include "desktop/schema/DesktopFramePacingDecision.hpp"
+#include "device/schema/DisplayOutputMode.hpp"
 #include "device/schema/FramePacingPolicy.hpp"
 #include "planet/schema/PlanetFrame.hpp"
 
@@ -27,7 +28,9 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
     render::device::FramePacingPolicy currentFramePacingPolicy =
         render::device::FramePacingPolicy::AdaptiveDisplayRefresh,
     render::device::QuietLaptopModeSetting currentQuietLaptopModeSetting =
-        render::device::QuietLaptopModeSetting::Automatic) noexcept {
+        render::device::QuietLaptopModeSetting::Automatic,
+    render::device::HighDynamicRangePreference currentHighDynamicRangePreference =
+        render::device::HighDynamicRangePreference::Automatic) noexcept {
     const bool immediateStateChange =
         completedMapReady || prepared == nullptr || prepared->status.runIdentity != currentStatus.runIdentity ||
         prepared->status.phase != currentStatus.phase || prepared->status.targetStep != currentStatus.targetStep ||
@@ -40,7 +43,8 @@ inline constexpr auto runningSnapshotRedrawInterval = std::chrono::milliseconds(
         prepared->temporalResolutionMode != currentTemporalResolutionMode ||
         prepared->temporalFixedRenderScale != currentTemporalFixedRenderScale ||
         prepared->framePacingPolicy != currentFramePacingPolicy ||
-        prepared->quietLaptopModeSetting != currentQuietLaptopModeSetting || pendingSurfaceStreaming ||
+        prepared->quietLaptopModeSetting != currentQuietLaptopModeSetting ||
+        prepared->highDynamicRangePreference != currentHighDynamicRangePreference || pendingSurfaceStreaming ||
         pendingGlobeTileStreaming;
     if (immediateStateChange) {
         return {.shouldRedraw = true, .runningSnapshotDeferred = false, .deferredWaitMilliseconds = 0};

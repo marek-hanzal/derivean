@@ -45,6 +45,8 @@ struct alignas(16) FilmicCompositeUniforms {
     glm::vec4 thresholdAndKnee{};
     glm::vec4 normalizationAndFlags{};
     glm::vec4 activeViewportCoordinateBounds{};
+    glm::vec4 displayLuminanceParameters{};
+    glm::uvec4 displayOutputFlags{};
 };
 
 static_assert(sizeof(LuminanceHistogramBuildUniforms) == 48U);
@@ -53,6 +55,6 @@ static_assert(sizeof(EyeAdaptationStateRecord) == 16U);
 static_assert(sizeof(DualKawaseDownsampleUniforms) == 64U);
 static_assert(sizeof(DualKawaseUpsampleUniforms) == 32U);
 static_assert(sizeof(FilmicDisplayLookupBakeUniforms) == 16U);
-static_assert(sizeof(FilmicCompositeUniforms) == 64U);
+static_assert(sizeof(FilmicCompositeUniforms) == 96U);
 
 } // namespace derivean::render::filmicPostProcess

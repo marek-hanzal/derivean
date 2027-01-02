@@ -157,6 +157,7 @@ json definitions() {
           {"maximum", static_cast<double>(render::temporalSuperResolution::maximumTemporalRenderScale)}}},
         {"framePacingPolicy", {{"type", "string"}, {"enum", {"adaptive", "cap60", "cap120", "quietLaptop"}}}},
         {"quietLaptopMode", {{"type", "string"}, {"enum", {"auto", "on", "off"}}}},
+        {"hdrDisplayOutput", {{"type", "string"}, {"enum", {"auto", "off"}}}},
     };
     add("game_set_view",
         "Edit orbital camera, 2:1 flat map framing, Voronoi grid, topographic contours, diagnostic layer, vector arrow "

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "device/schema/SwapchainColorSpaceConfiguration.hpp"
 #include "device/service/GraphicsDevice.hpp"
 #include "interface-backend/schema/InterfaceResourceFunctions.hpp"
 #include "slot-map/schema/SlotMap.hpp"
@@ -10,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <glm/mat4x4.hpp>
+#include <optional>
 #include <vector>
 
 namespace derivean::render::interfaceBackend {
@@ -35,7 +37,10 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
 
     void beginFrameRecording(std::uint32_t viewportWidthPixels, std::uint32_t viewportHeightPixels);
     // A partial draw may still contain resident resources. Only complete frames may be captured.
-    bool uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture);
+    bool uploadAndDrawFrame(
+        SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture,
+        SDL_GPUTextureFormat targetFormatOverride = SDL_GPU_TEXTUREFORMAT_INVALID,
+        const std::optional<device::SwapchainColorSpaceConfiguration>& displayOutputOverride = std::nullopt);
     // Resolve the recorded upload batch after this frame's command buffer is submitted or cancelled.
     void finishFrameSubmission(bool wasSubmitted) noexcept;
 
@@ -147,9 +152,11 @@ class InterfaceRenderBackend final : public Rml::RenderInterface {
     void releaseDeferredResources() noexcept;
 
     InterfaceResourceFunctions resources_;
+    const device::GraphicsDevice* graphicsDevice_ = nullptr;
     SDL_GPUDevice* gpuDevice_ = nullptr;
     unifiedMemory::UnifiedMemoryUploadRing* uploadRing_ = nullptr;
     SDL_GPUGraphicsPipeline* interfacePipeline_ = nullptr;
+    SDL_GPUTextureFormat cachedInterfacePipelineFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_GPUSampler* linearSampler_ = nullptr;
     SDL_GPUTexture* fallbackWhiteTexture_ = nullptr;
     SDL_GPUTransferBuffer* stagingTransferBuffer_ = nullptr;

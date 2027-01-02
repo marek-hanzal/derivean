@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desktop/schema/DesktopDisplayOutputTelemetry.hpp"
 #include "desktop/schema/DesktopFramePacingTelemetry.hpp"
 #include "pipeline-cache/service/PipelinePrewarmScheduler.hpp"
 #include "planet-surface/service/PlanetSurfaceRenderer.hpp"
@@ -37,6 +38,7 @@ struct DesktopScene {
     bool hasLastSurfaceSubmissionClock = false;
     std::chrono::steady_clock::time_point lastSurfaceSubmissionClock{};
     DesktopFramePacingTelemetry framePacingTelemetry{};
+    DesktopDisplayOutputTelemetry displayOutputTelemetry{};
     double unthrottledActiveTargetFrameRateHertz = 60.0;
 
     void releaseRenderResources() noexcept {

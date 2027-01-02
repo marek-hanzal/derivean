@@ -1,5 +1,5 @@
-// Cohesive canonical graphics pipeline pre-warm catalog (280 lines): registers all shipping surface, deferred tile,
-// sky, fluid, shadow, horizon panorama, epipolar god rays, TSR RCAS, and filmic post-process graphics PSOs.
+// Cohesive canonical graphics pipeline pre-warm catalog (298 lines): registers all shipping surface, deferred tile,
+// sky, fluid, shadow, horizon panorama, epipolar god rays, TSR RCAS, SDR/EDR/HDR10 filmic composite, and UI PSOs.
 #include "pipeline-cache/fn/BuildCanonicalGraphicsPrewarmCatalog.hpp"
 
 #include "device/service/GraphicsDevice.hpp"
@@ -10,6 +10,7 @@
 #include "gpu-fluid/constant/GpuFluidConstants.hpp"
 #include "gpu-fluid/fn/AcquireGpuFluidPipelines.hpp"
 #include "horizon-panorama/fn/AcquireHorizonPanoramaPipelines.hpp"
+#include "interface-backend/fn/BuildInterfaceOverlayPipeline.hpp"
 #include "planet-surface/fn/AcquirePlanetSurfacePipeline.hpp"
 #include "planet-surface/fn/AcquireSurfaceDepthGraphicsPipeline.hpp"
 #include "planet-surface/fn/AcquireVolumetricPlumePipeline.hpp"
@@ -210,15 +211,32 @@ void appendCanonicalGraphicsPipelinePrewarmTasks(SDL_GPUTextureFormat swapchainF
                                                                                                   gpuDevice, hdrFormat);
                                     }) != nullptr;
                      });
-    pushGraphicsTask(tasksOut, "filmic-post-process-composite", swapchainFormat, 0U,
-                     [swapchainFormat](const device::GraphicsDevice& graphicsDevice) {
-                         return graphicsDevice.acquireCachedGraphicsPipeline(
-                                    "filmic-post-process-composite", swapchainFormat,
-                                    [&graphicsDevice, swapchainFormat](SDL_GPUDevice* gpuDevice) {
-                                        return filmicPostProcess::buildFilmicCompositePipeline(
-                                            graphicsDevice, gpuDevice, swapchainFormat);
-                                    }) != nullptr;
-                     });
+    const auto forEachDistinctDisplayTargetFormat = [&](auto&& callback) {
+        callback(swapchainFormat);
+        if (hdrFormat != swapchainFormat) {
+            callback(hdrFormat);
+        }
+        constexpr SDL_GPUTextureFormat hdr10Format = SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM;
+        if (hdr10Format != swapchainFormat && hdr10Format != hdrFormat) {
+            callback(hdr10Format);
+        }
+    };
+    forEachDistinctDisplayTargetFormat([&](SDL_GPUTextureFormat displayFormat) {
+        pushGraphicsTask(tasksOut, "filmic-post-process-composite", displayFormat, 0U,
+                         [displayFormat](const device::GraphicsDevice& graphicsDevice) {
+                             return graphicsDevice.acquireCachedGraphicsPipeline(
+                                        "filmic-post-process-composite", displayFormat,
+                                        [&graphicsDevice, displayFormat](SDL_GPUDevice* gpuDevice) {
+                                            return filmicPostProcess::buildFilmicCompositePipeline(
+                                                graphicsDevice, gpuDevice, displayFormat);
+                                        }) != nullptr;
+                         });
+        pushGraphicsTask(tasksOut, "ui/interfaceOverlay", displayFormat, 0U,
+                         [displayFormat](const device::GraphicsDevice& graphicsDevice) {
+                             return interfaceBackend::acquireInterfaceOverlayPipeline(graphicsDevice, displayFormat) !=
+                                    nullptr;
+                         });
+    });
 
     // Tier 1 & 2: Visibility rasterization, Deferred shading, Virtual Shadow Maps.
     appendSurfaceVisibilityRasterTasks(tasksOut);

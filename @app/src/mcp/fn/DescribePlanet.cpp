@@ -1,6 +1,7 @@
 #include "mcp/fn/DescribePlanet.hpp"
 
 #include "desktop/schema/DesktopPowerSupplyState.hpp"
+#include "device/fn/DisplayOutputMetadata.hpp"
 #include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "frame-profiler/service/FrameProfiler.hpp"
 #include "mcp/fn/DescribeFrameProfiler.hpp"
@@ -176,6 +177,22 @@ nlohmann::json describePlanetState(const McpTools& tools) {
         {"ninetyNinthPercentileJitterMilliseconds", pacing.ninetyNinthPercentileJitterMilliseconds},
         {"jitterSampleCount", pacing.jitterSampleCount},
         {"quietLaptopModeActive", pacing.quietLaptopModeActive},
+    };
+    const auto displayOutput = tools.planet.desktopDisplayOutputTelemetry();
+    data["displayOutput"] = json{
+        {"hdrPreference",
+         std::string{render::device::highDynamicRangePreferenceIdentifier(tools.planet.highDynamicRangePreference())}},
+        {"activeOutputMode", std::string{render::device::displayOutputModeIdentifier(displayOutput.activeOutputMode)}},
+        {"swapchainComposition",
+         std::string{render::device::swapchainCompositionIdentifier(displayOutput.swapchainComposition)}},
+        {"swapchainTextureFormat",
+         std::string{render::device::swapchainTextureFormatIdentifier(displayOutput.swapchainTextureFormat)}},
+        {"displayHdrCapable", displayOutput.displayHdrCapable},
+        {"supportsHdrExtendedLinear", displayOutput.supportsHdrExtendedLinear},
+        {"supportsHdr10St2084", displayOutput.supportsHdr10St2084},
+        {"displayHdrHeadroom", static_cast<double>(displayOutput.displayHdrHeadroom)},
+        {"sdrPaperWhiteNits", static_cast<double>(displayOutput.sdrPaperWhiteNits)},
+        {"displayPeakLuminanceNits", static_cast<double>(displayOutput.displayPeakLuminanceNits)},
     };
     const auto storedProfilerSnapshot = tools.planet.frameProfilerSnapshot();
     const auto effectiveProfilerSnapshot = storedProfilerSnapshot.frameSequenceNumber != 0U

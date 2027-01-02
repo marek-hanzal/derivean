@@ -11,7 +11,8 @@
 static const uint blueNoiseDitherTileDimension = 64u;
 static const uint blueNoiseDitherTileMask = 63u;
 static const float blueNoiseDitherInverseTileDimension = 1.0 / 64.0;
-static const float blueNoiseDitherInverseQuantizationLevels = 1.0 / 255.0;
+static const float blueNoiseDitherSdrQuantizationLevels = 255.0;
+static const float blueNoiseDitherHdr10PqQuantizationLevels = 1023.0;
 
 // Roberts (2018) R2 quasirandom additive steps derived from the plastic constant phi_2 (x^3 = x + 1):
 // alpha_1 = 1 / phi_2, alpha_2 = 1 / phi_2^2.
@@ -34,23 +35,23 @@ float remapUniformToTriangularDistribution(float uniformSample) {
     return centeredUniform < 0.0 ? -triangularMagnitude : triangularMagnitude;
 }
 
-// Exact endpoint amplitude a(d) = (1 + sqrt(2*d)) / 2 for d = min(255*s, 255*(1-s)) in (0, 0.5),
-// 0.0 at exact endpoints d == 0.0, and 1.0 across all interior levels [0.5/255, 254.5/255]:
-// guarantees E[round(255 * saturate(s + a*t/255))] == 255*s across the full [0, 1] range while
-// keeping true black (0.0) strictly 0 and pure white (1.0) strictly 255.
-float3 computeTriangularDitherEndpointAmplitude(float3 encodedSrgb) {
-    const float3 quantizationLevel = encodedSrgb * 255.0;
-    const float3 endpointDistance = min(quantizationLevel, 255.0 - quantizationLevel);
+// Exact endpoint amplitude a(d) = (1 + sqrt(2*d)) / 2 for d = min(N*s, N*(1-s)) in (0, 0.5),
+// 0.0 at exact endpoints d == 0.0, and 1.0 across all interior levels [0.5/N, (N-0.5)/N]:
+// guarantees E[round(N * saturate(s + a*t/N))] == N*s across the full [0, 1] range while
+// keeping true black (0.0) strictly 0 and pure peak (1.0) strictly N (N = 255 for 8-bit SDR, N = 1023 for 10-bit PQ).
+float3 computeTriangularDitherEndpointAmplitude(float3 encodedSignal, float maximumQuantizationCode) {
+    const float3 quantizationLevel = encodedSignal * maximumQuantizationCode;
+    const float3 endpointDistance = min(quantizationLevel, maximumQuantizationCode - quantizationLevel);
     const float3 smoothAmplitude = 0.5 + 0.5 * sqrt(saturate(endpointDistance * 2.0));
     return select(endpointDistance > float3(0.0, 0.0, 0.0), smoothAmplitude, float3(0.0, 0.0, 0.0));
 }
 
-float3 applyTriangularBlueNoiseDitherToSrgb(float3 encodedSrgb, float2 clipPositionPixels,
-                                            Sampler2D<half4> blueNoiseDitherTexture, uint frameIndex,
-                                            bool ditherEnabled) {
-    const float3 clampedSrgb = saturate(encodedSrgb);
+float3 applyTriangularBlueNoiseDitherQuantized(float3 encodedSignal, float2 clipPositionPixels,
+                                              Sampler2D<half4> blueNoiseDitherTexture, uint frameIndex,
+                                              bool ditherEnabled, float maximumQuantizationCode) {
+    const float3 clampedSignal = saturate(encodedSignal);
     if (!ditherEnabled) {
-        return clampedSrgb;
+        return clampedSignal;
     }
     const uint2 pixelCoordinate = uint2(floor(max(clipPositionPixels, float2(0.0, 0.0))));
     const uint2 wrappedTexelCoordinate =
@@ -61,6 +62,21 @@ float3 applyTriangularBlueNoiseDitherToSrgb(float3 encodedSrgb, float2 clipPosit
     const float rawBlueNoiseSample = float(blueNoiseDitherTexture.SampleLevel(sampleTextureCoordinate, 0.0).r);
     const float centeredUniformSample = rawBlueNoiseSample * (255.0 / 256.0) + (0.5 / 256.0);
     const float triangularOffset = remapUniformToTriangularDistribution(centeredUniformSample);
-    const float3 endpointAmplitude = computeTriangularDitherEndpointAmplitude(clampedSrgb);
-    return saturate(clampedSrgb + (triangularOffset * endpointAmplitude) * blueNoiseDitherInverseQuantizationLevels);
+    const float3 endpointAmplitude = computeTriangularDitherEndpointAmplitude(clampedSignal, maximumQuantizationCode);
+    const float inverseQuantizationLevels = 1.0 / maximumQuantizationCode;
+    return saturate(clampedSignal + (triangularOffset * endpointAmplitude) * inverseQuantizationLevels);
+}
+
+float3 applyTriangularBlueNoiseDitherToSrgb(float3 encodedSrgb, float2 clipPositionPixels,
+                                            Sampler2D<half4> blueNoiseDitherTexture, uint frameIndex,
+                                            bool ditherEnabled) {
+    return applyTriangularBlueNoiseDitherQuantized(encodedSrgb, clipPositionPixels, blueNoiseDitherTexture, frameIndex,
+                                                   ditherEnabled, blueNoiseDitherSdrQuantizationLevels);
+}
+
+float3 applyTriangularBlueNoiseDitherToPq10Bit(float3 encodedPq, float2 clipPositionPixels,
+                                               Sampler2D<half4> blueNoiseDitherTexture, uint frameIndex,
+                                               bool ditherEnabled) {
+    return applyTriangularBlueNoiseDitherQuantized(encodedPq, clipPositionPixels, blueNoiseDitherTexture, frameIndex,
+                                                   ditherEnabled, blueNoiseDitherHdr10PqQuantizationLevels);
 }

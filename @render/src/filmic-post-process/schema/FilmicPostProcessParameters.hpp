@@ -1,5 +1,6 @@
 #pragma once
 
+#include "device/schema/SwapchainColorSpaceConfiguration.hpp"
 #include "filmic-post-process/constant/FilmicPostProcessSettings.hpp"
 
 #include <cstdint>
@@ -32,6 +33,9 @@ struct FilmicPostProcessParameters {
     bool blueNoiseDitherEnabled = true;
     // Optional explicit spatiotemporal blue-noise frame index override; unset uses FilmicPostProcess's rolling counter.
     std::optional<std::uint32_t> blueNoiseDitherFrameIndexOverride = std::nullopt;
+    // Optional explicit display output mode and luminance override; unset inherits live GraphicsDevice swapchain HDR
+    // state when destinationFormat matches the swapchain, or defaults strictly to StandardDynamicRange otherwise.
+    std::optional<device::SwapchainColorSpaceConfiguration> displayOutputOverride = std::nullopt;
 };
 
 } // namespace derivean::render::filmicPostProcess

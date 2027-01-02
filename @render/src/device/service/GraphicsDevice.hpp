@@ -1,9 +1,15 @@
+// Cohesive SDL_GPUDevice RAII service header (268 lines): window claim, swapchain pacing & HDR color-space
+// negotiation, depth target, samplers, unified-memory upload ring, and thread-safe single-flight pipeline cache.
 #pragma once
 
 #include "device/fn/CachedPipelineRegistryHelpers.hpp"
+#include "device/schema/DisplayHdrProperties.hpp"
+#include "device/schema/DisplayOutputMode.hpp"
 #include "device/schema/DisplayRefreshMetrics.hpp"
 #include "device/schema/FramePacingPolicy.hpp"
 #include "device/schema/ShaderLoadSpecification.hpp"
+#include "device/schema/SwapchainColorSpaceCapabilities.hpp"
+#include "device/schema/SwapchainColorSpaceConfiguration.hpp"
 #include "device/schema/SwapchainPacingConfiguration.hpp"
 #include "device/schema/SwapchainPresentCapabilities.hpp"
 #include "pipeline-cache/schema/BinaryPipelineCacheLoadStatus.hpp"
@@ -41,7 +47,10 @@ class GraphicsDevice {
                     const pipelineCache::BinaryPipelineCacheConfiguration& cacheConfiguration = {});
     void shutdown() noexcept;
     bool configureSwapchainPacing(FramePacingPolicy policy) noexcept;
+    bool configureSwapchainColorSpace(HighDynamicRangePreference preference,
+                                      bool allowHiddenWindowHighDynamicRange = false) noexcept;
     DisplayRefreshMetrics refreshDisplayMetrics() noexcept;
+    SwapchainColorSpaceConfiguration refreshDisplayColorSpace() noexcept;
     void releaseMismatchedDepth(std::uint32_t widthPixels, std::uint32_t heightPixels) noexcept;
     [[nodiscard]] SDL_GPUTexture* prepareDepthTarget(
         std::uint32_t widthPixels, std::uint32_t heightPixels,
@@ -120,6 +129,34 @@ class GraphicsDevice {
         return swapchainFormat_;
     }
 
+    [[nodiscard]] SDL_GPUTextureFormat swapchainTextureFormat() const noexcept {
+        return swapchainFormat_;
+    }
+
+    [[nodiscard]] SDL_GPUSwapchainComposition swapchainComposition() const noexcept {
+        return swapchainColorSpaceConfiguration_.swapchainComposition;
+    }
+
+    [[nodiscard]] DisplayOutputMode activeHdrOutputMode() const noexcept {
+        return swapchainColorSpaceConfiguration_.activeOutputMode;
+    }
+
+    [[nodiscard]] float displayHdrHeadroom() const noexcept {
+        return swapchainColorSpaceConfiguration_.displayHdrHeadroom;
+    }
+
+    [[nodiscard]] float displayPeakLuminanceNits() const noexcept {
+        return swapchainColorSpaceConfiguration_.displayPeakLuminanceNits;
+    }
+
+    [[nodiscard]] float sdrPaperWhiteNits() const noexcept {
+        return swapchainColorSpaceConfiguration_.sdrPaperWhiteNits;
+    }
+
+    [[nodiscard]] HighDynamicRangePreference highDynamicRangePreference() const noexcept {
+        return highDynamicRangePreference_;
+    }
+
     [[nodiscard]] DisplayRefreshMetrics displayRefreshMetrics() const noexcept {
         return displayRefreshMetrics_;
     }
@@ -130,6 +167,18 @@ class GraphicsDevice {
 
     [[nodiscard]] SwapchainPacingConfiguration swapchainPacingConfiguration() const noexcept {
         return swapchainPacingConfiguration_;
+    }
+
+    [[nodiscard]] SwapchainColorSpaceCapabilities swapchainColorSpaceCapabilities() const noexcept {
+        return swapchainColorSpaceCapabilities_;
+    }
+
+    [[nodiscard]] DisplayHdrProperties displayHdrProperties() const noexcept {
+        return displayHdrProperties_;
+    }
+
+    [[nodiscard]] SwapchainColorSpaceConfiguration swapchainColorSpaceConfiguration() const noexcept {
+        return swapchainColorSpaceConfiguration_;
     }
 
     SDL_GPUTexture* depthTexture() const noexcept {
@@ -163,6 +212,9 @@ class GraphicsDevice {
     }
 
   private:
+    [[nodiscard]] bool applySwapchainParameters(
+        SwapchainPacingConfiguration targetPacingConfiguration,
+        SwapchainColorSpaceConfiguration targetColorSpaceConfiguration) noexcept;
     [[nodiscard]] SDL_GPUComputePipeline* acquireCachedComputePipelineInternal(
         const terrain::EmbeddedComputePipelineSpecification& specification, bool isTerrainBundle) const;
 
@@ -172,6 +224,11 @@ class GraphicsDevice {
     DisplayRefreshMetrics displayRefreshMetrics_{};
     SwapchainPresentCapabilities swapchainPresentCapabilities_{};
     SwapchainPacingConfiguration swapchainPacingConfiguration_{};
+    SwapchainColorSpaceCapabilities swapchainColorSpaceCapabilities_{};
+    DisplayHdrProperties displayHdrProperties_{};
+    SwapchainColorSpaceConfiguration swapchainColorSpaceConfiguration_{};
+    HighDynamicRangePreference highDynamicRangePreference_ = HighDynamicRangePreference::Automatic;
+    bool allowHiddenWindowHighDynamicRange_ = false;
     bool swapchainParametersApplied_ = false;
     SDL_GPUTexture* depthTexture_ = nullptr;
     SDL_GPUSampler* linearClampSampler_ = nullptr;

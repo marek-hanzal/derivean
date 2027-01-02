@@ -47,12 +47,26 @@ bool DiagnosticHud::initialize(const render::device::GraphicsDevice& graphicsDev
     window_ = graphicsDevice.windowHandle();
     const auto displayMetrics = graphicsDevice.displayRefreshMetrics();
     const auto swapchainConfiguration = graphicsDevice.swapchainPacingConfiguration();
+    const auto colorSpaceConfiguration = graphicsDevice.swapchainColorSpaceConfiguration();
+    const auto colorSpaceCapabilities = graphicsDevice.swapchainColorSpaceCapabilities();
     performanceOverlay_.framePacingTelemetry.presentMode = swapchainConfiguration.presentMode;
     performanceOverlay_.framePacingTelemetry.allowedFramesInFlight = swapchainConfiguration.allowedFramesInFlight;
     performanceOverlay_.framePacingTelemetry.detectedDisplayRefreshHertz = displayMetrics.refreshRateHertz;
     performanceOverlay_.framePacingTelemetry.activeTargetFrameRateHertz = displayMetrics.refreshRateHertz;
     performanceOverlay_.framePacingTelemetry.displayRefreshDetectedFromOperatingSystem =
         displayMetrics.detectedFromOperatingSystem;
+    performanceOverlay_.displayOutputTelemetry = DesktopDisplayOutputTelemetry{
+        .preference = graphicsDevice.highDynamicRangePreference(),
+        .activeOutputMode = colorSpaceConfiguration.activeOutputMode,
+        .swapchainComposition = colorSpaceConfiguration.swapchainComposition,
+        .swapchainTextureFormat = colorSpaceConfiguration.swapchainTextureFormat,
+        .displayHdrHeadroom = colorSpaceConfiguration.displayHdrHeadroom,
+        .sdrPaperWhiteNits = colorSpaceConfiguration.sdrPaperWhiteNits,
+        .displayPeakLuminanceNits = colorSpaceConfiguration.displayPeakLuminanceNits,
+        .displayHdrCapable = colorSpaceConfiguration.displayHdrCapable,
+        .supportsHdrExtendedLinear = colorSpaceCapabilities.supportsHdrExtendedLinear,
+        .supportsHdr10St2084 = colorSpaceCapabilities.supportsHdr10St2084,
+    };
     panelVisibility_.interactive = window_ != nullptr;
     systemBackend_.setWindow(window_);
     Rml::SetSystemInterface(&systemBackend_);

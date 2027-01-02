@@ -1,4 +1,4 @@
-// Cohesive PlanetControl core command and presentation-setting facade (288 lines).
+// Cohesive PlanetControl core command and presentation-setting facade (308 lines).
 #include "planet/service/PlanetControl.hpp"
 
 #include "planet/fn/PlanetMapCacheOperations.hpp"
@@ -255,6 +255,18 @@ render::device::QuietLaptopModeSetting PlanetControl::quietLaptopModeSetting() c
     return viewport_.quietLaptopModeSetting;
 }
 
+void PlanetControl::setHighDynamicRangePreference(render::device::HighDynamicRangePreference preference) {
+    if (viewport_.highDynamicRangePreference != preference) {
+        viewport_.highDynamicRangePreference = preference;
+        viewport_.displayOutputTelemetry.preference = preference;
+        invalidatePreparedFrame();
+    }
+}
+
+render::device::HighDynamicRangePreference PlanetControl::highDynamicRangePreference() const noexcept {
+    return viewport_.highDynamicRangePreference;
+}
+
 void PlanetControl::updateDesktopFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept {
     viewport_.framePacingTelemetry = telemetry;
     viewport_.framePacingTelemetry.policy = viewport_.framePacingPolicy;
@@ -263,6 +275,15 @@ void PlanetControl::updateDesktopFramePacingTelemetry(const DesktopFramePacingTe
 
 DesktopFramePacingTelemetry PlanetControl::desktopFramePacingTelemetry() const noexcept {
     return viewport_.framePacingTelemetry;
+}
+
+void PlanetControl::updateDesktopDisplayOutputTelemetry(const DesktopDisplayOutputTelemetry& telemetry) noexcept {
+    viewport_.displayOutputTelemetry = telemetry;
+    viewport_.displayOutputTelemetry.preference = viewport_.highDynamicRangePreference;
+}
+
+DesktopDisplayOutputTelemetry PlanetControl::desktopDisplayOutputTelemetry() const noexcept {
+    return viewport_.displayOutputTelemetry;
 }
 
 void PlanetControl::updateFrameProfilerSnapshot(const engine::frameProfiler::FrameProfilerSnapshot& snapshot) noexcept {

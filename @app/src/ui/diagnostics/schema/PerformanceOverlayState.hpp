@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desktop/schema/DesktopDisplayOutputTelemetry.hpp"
 #include "desktop/schema/DesktopFramePacingTelemetry.hpp"
 #include "frame-profiler/schema/FrameProfilerSnapshot.hpp"
 #include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
@@ -30,6 +31,8 @@ struct PerformanceOverlayState {
     render::temporalSuperResolution::TemporalResolutionMode lastContextTemporalResolutionMode =
         render::temporalSuperResolution::TemporalResolutionMode::Native;
     DesktopFramePacingTelemetry framePacingTelemetry{};
+    DesktopDisplayOutputTelemetry displayOutputTelemetry{};
+    DesktopDisplayOutputTelemetry lastContextDisplayOutputTelemetry{};
     engine::frameProfiler::FrameProfilerSnapshot frameProfilerSnapshot{};
     bool lastContextProfilerHasSamples = false;
     render::device::FramePacingPolicy lastContextFramePacingPolicy =

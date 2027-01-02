@@ -1,6 +1,8 @@
 #include "interface-backend/service/InterfaceRenderBackend.hpp"
 
 #include "device/fn/GpuCommandCounters.hpp"
+#include "device/fn/SwapchainColorSpaceNegotiation.hpp"
+#include "interface-backend/fn/BuildInterfaceOverlayPipeline.hpp"
 
 #include <RmlUi/Core/Matrix4.h>
 #include <algorithm>
@@ -77,12 +79,37 @@ void InterfaceRenderBackend::SetTransform(const Rml::Matrix4f* transform) {
     activeProjectionMatrix_ *= elementTransform_;
 }
 
-bool InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuffer,
-                                                SDL_GPUTexture* colorTargetTexture) {
-    if (gpuDevice_ == nullptr || commandBuffer == nullptr || colorTargetTexture == nullptr ||
-        geometryCompilationFailed_ || textureGenerationFailed_) {
+bool InterfaceRenderBackend::uploadAndDrawFrame(
+    SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* colorTargetTexture, SDL_GPUTextureFormat targetFormatOverride,
+    const std::optional<device::SwapchainColorSpaceConfiguration>& displayOutputOverride) {
+    if (gpuDevice_ == nullptr || graphicsDevice_ == nullptr || commandBuffer == nullptr ||
+        colorTargetTexture == nullptr || geometryCompilationFailed_ || textureGenerationFailed_) {
         return false;
     }
+
+    const SDL_GPUTextureFormat effectiveFormat = (targetFormatOverride != SDL_GPU_TEXTUREFORMAT_INVALID)
+                                                     ? targetFormatOverride
+                                                     : graphicsDevice_->swapchainFormat();
+    if (interfacePipeline_ == nullptr || cachedInterfacePipelineFormat_ != effectiveFormat) {
+        SDL_GPUGraphicsPipeline* acquiredPipeline = acquireInterfaceOverlayPipeline(*graphicsDevice_, effectiveFormat);
+        if (acquiredPipeline == nullptr) {
+            return false;
+        }
+        interfacePipeline_ = acquiredPipeline;
+        cachedInterfacePipelineFormat_ = effectiveFormat;
+    }
+
+    device::SwapchainColorSpaceConfiguration activeDisplayOutput{};
+    if (displayOutputOverride.has_value()) {
+        activeDisplayOutput = *displayOutputOverride;
+    } else if (effectiveFormat == graphicsDevice_->swapchainFormat() &&
+               graphicsDevice_->activeHdrOutputMode() != device::DisplayOutputMode::StandardDynamicRange) {
+        activeDisplayOutput = graphicsDevice_->swapchainColorSpaceConfiguration();
+    }
+    const float displayOutputModeValue = static_cast<float>(activeDisplayOutput.activeOutputMode);
+    const float sdrPaperWhiteNitsValue = std::clamp(activeDisplayOutput.sdrPaperWhiteNits,
+                                                    device::minimumSdrPaperWhiteNits, device::maximumSdrPaperWhiteNits);
+    constexpr float edrPaperWhiteScaleValue = 1.0f;
 
     bool batchedUploadSucceeded = false;
     uploadBatchRecorded_ = recordFrameUploads(commandBuffer, batchedUploadSucceeded);
@@ -134,7 +161,8 @@ bool InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
                 }
                 if (!hasBoundState || lastHasTextureFlag != batch.hasTextureFlag) {
                     const InterfaceFragmentUniforms fragmentUniforms{
-                        .flags = glm::vec4{batch.hasTextureFlag, 0.0f, 0.0f, 0.0f},
+                        .flags = glm::vec4{batch.hasTextureFlag, displayOutputModeValue, sdrPaperWhiteNitsValue,
+                                           edrPaperWhiteScaleValue},
                     };
                     SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &fragmentUniforms, sizeof(fragmentUniforms));
                     lastHasTextureFlag = batch.hasTextureFlag;
@@ -164,7 +192,8 @@ bool InterfaceRenderBackend::uploadAndDrawFrame(SDL_GPUCommandBuffer* commandBuf
                 };
                 SDL_PushGPUVertexUniformData(commandBuffer, 0U, &vertexUniforms, sizeof(vertexUniforms));
                 const InterfaceFragmentUniforms fragmentUniforms{
-                    .flags = glm::vec4{drawCommand.hasTextureFlag, 0.0f, 0.0f, 0.0f},
+                    .flags = glm::vec4{drawCommand.hasTextureFlag, displayOutputModeValue, sdrPaperWhiteNitsValue,
+                                       edrPaperWhiteScaleValue},
                 };
                 SDL_PushGPUFragmentUniformData(commandBuffer, 0U, &fragmentUniforms, sizeof(fragmentUniforms));
                 const SDL_GPUTextureSamplerBinding samplerBinding{drawCommand.textureHandle, linearSampler_};

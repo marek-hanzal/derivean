@@ -1,8 +1,9 @@
-// Cohesive RAII lifecycle, swapchain pacing negotiation, unified-memory upload ring ownership, and thread-safe
-// single-flight pipeline registry for SDL_GPUDevice (426 lines).
+// Cohesive RAII lifecycle, swapchain pacing & HDR color-space negotiation, unified-memory upload ring ownership, and
+// thread-safe single-flight pipeline registry for SDL_GPUDevice (501 lines).
 #include "device/service/GraphicsDevice.hpp"
 
 #include "device/fn/CreateEmbeddedShaders.hpp"
+#include "device/fn/SwapchainColorSpaceNegotiation.hpp"
 #include "device/fn/SwapchainPresentModeNegotiation.hpp"
 #include "device/fn/UploadDeviceResources.hpp"
 #include "pipeline-cache/fn/PipelineCacheHashing.hpp"
@@ -49,18 +50,34 @@ bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation,
             return false;
         }
         swapchainPresentCapabilities_ = querySwapchainPresentCapabilities(gpuDevice_, window_);
+        swapchainColorSpaceCapabilities_ = querySwapchainColorSpaceCapabilities(gpuDevice_, window_);
         displayRefreshMetrics_ = queryWindowDisplayRefreshMetrics(window_);
+        displayHdrProperties_ = queryWindowDisplayHdrProperties(window_);
+        highDynamicRangePreference_ = HighDynamicRangePreference::Automatic;
+        allowHiddenWindowHighDynamicRange_ = false;
         swapchainParametersApplied_ = false;
-        if (!configureSwapchainPacing(FramePacingPolicy::AdaptiveDisplayRefresh)) {
-            std::fprintf(stderr, "[render] Initial swapchain pacing negotiation failed: %s\n", SDL_GetError());
+        const SwapchainPacingConfiguration initialPacing = selectSwapchainPacingConfiguration(
+            FramePacingPolicy::AdaptiveDisplayRefresh, swapchainPresentCapabilities_);
+        const SwapchainColorSpaceConfiguration initialColorSpace =
+            selectSwapchainColorSpaceConfiguration(highDynamicRangePreference_, swapchainColorSpaceCapabilities_,
+                                                   displayHdrProperties_, allowHiddenWindowHighDynamicRange_);
+        if (!applySwapchainParameters(initialPacing, initialColorSpace)) {
+            std::fprintf(stderr, "[render] Initial swapchain negotiation failed: %s\n", SDL_GetError());
             shutdown();
             return false;
         }
     } else {
         swapchainPresentCapabilities_ = querySwapchainPresentCapabilities(gpuDevice_, nullptr);
+        swapchainColorSpaceCapabilities_ = querySwapchainColorSpaceCapabilities(gpuDevice_, nullptr);
         displayRefreshMetrics_ = {};
+        displayHdrProperties_ = {};
+        highDynamicRangePreference_ = HighDynamicRangePreference::Automatic;
+        allowHiddenWindowHighDynamicRange_ = false;
         swapchainPacingConfiguration_ = selectSwapchainPacingConfiguration(FramePacingPolicy::AdaptiveDisplayRefresh,
                                                                            swapchainPresentCapabilities_);
+        swapchainColorSpaceConfiguration_ = selectSwapchainColorSpaceConfiguration(
+            highDynamicRangePreference_, swapchainColorSpaceCapabilities_, displayHdrProperties_, false);
+        swapchainFormat_ = swapchainColorSpaceConfiguration_.swapchainTextureFormat;
         swapchainParametersApplied_ = false;
     }
 
@@ -87,57 +104,112 @@ bool GraphicsDevice::initialize(SDL_Window* window, bool enableGpuValidation,
     return true;
 }
 
-bool GraphicsDevice::configureSwapchainPacing(FramePacingPolicy policy) noexcept {
+bool GraphicsDevice::applySwapchainParameters(SwapchainPacingConfiguration targetPacingConfiguration,
+                                              SwapchainColorSpaceConfiguration targetColorSpaceConfiguration) noexcept {
     if (gpuDevice_ == nullptr) {
         return false;
     }
-    SwapchainPacingConfiguration targetConfiguration =
-        selectSwapchainPacingConfiguration(policy, swapchainPresentCapabilities_);
     if (window_ == nullptr) {
-        swapchainPacingConfiguration_ = targetConfiguration;
-        return true;
-    }
-    if (swapchainParametersApplied_ && swapchainPacingConfiguration_.presentMode == targetConfiguration.presentMode &&
-        swapchainPacingConfiguration_.allowedFramesInFlight == targetConfiguration.allowedFramesInFlight) {
-        swapchainPacingConfiguration_.policy = policy;
+        swapchainPacingConfiguration_ = targetPacingConfiguration;
+        swapchainColorSpaceConfiguration_ = targetColorSpaceConfiguration;
+        swapchainFormat_ = targetColorSpaceConfiguration.swapchainTextureFormat;
         return true;
     }
 
-    const bool presentModeNeedsUpdate =
-        !swapchainParametersApplied_ || swapchainPacingConfiguration_.presentMode != targetConfiguration.presentMode;
-    if (presentModeNeedsUpdate) {
-        if (!SDL_SetGPUSwapchainParameters(gpuDevice_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
-                                           targetConfiguration.presentMode)) {
-            if (targetConfiguration.presentMode != SDL_GPU_PRESENTMODE_VSYNC) {
-                targetConfiguration.presentMode = SDL_GPU_PRESENTMODE_VSYNC;
-                targetConfiguration.tearFree = true;
-                if (!SDL_SetGPUSwapchainParameters(gpuDevice_, window_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
-                                                   SDL_GPU_PRESENTMODE_VSYNC)) {
-                    return false;
-                }
-            } else {
-                return false;
-            }
+    const bool compositionOrPresentNeedsUpdate =
+        !swapchainParametersApplied_ ||
+        swapchainPacingConfiguration_.presentMode != targetPacingConfiguration.presentMode ||
+        swapchainColorSpaceConfiguration_.swapchainComposition != targetColorSpaceConfiguration.swapchainComposition;
+    if (compositionOrPresentNeedsUpdate) {
+        SDL_GPUSwapchainComposition appliedComposition = targetColorSpaceConfiguration.swapchainComposition;
+        SDL_GPUPresentMode appliedPresentMode = targetPacingConfiguration.presentMode;
+        bool configured = SDL_SetGPUSwapchainParameters(gpuDevice_, window_, appliedComposition, appliedPresentMode);
+        if (!configured && appliedComposition != SDL_GPU_SWAPCHAINCOMPOSITION_SDR) {
+            appliedComposition = SDL_GPU_SWAPCHAINCOMPOSITION_SDR;
+            configured = SDL_SetGPUSwapchainParameters(gpuDevice_, window_, appliedComposition, appliedPresentMode);
         }
+        if (!configured && appliedPresentMode != SDL_GPU_PRESENTMODE_VSYNC) {
+            appliedPresentMode = SDL_GPU_PRESENTMODE_VSYNC;
+            configured = SDL_SetGPUSwapchainParameters(gpuDevice_, window_, appliedComposition, appliedPresentMode);
+        }
+        if (!configured) {
+            return false;
+        }
+        targetPacingConfiguration.presentMode = appliedPresentMode;
+        targetPacingConfiguration.tearFree = (appliedPresentMode != SDL_GPU_PRESENTMODE_IMMEDIATE);
+        targetColorSpaceConfiguration.swapchainComposition = appliedComposition;
         swapchainFormat_ = SDL_GetGPUSwapchainTextureFormat(gpuDevice_, window_);
+        displayHdrProperties_ = queryWindowDisplayHdrProperties(window_);
     }
 
     const bool framesInFlightNeedsUpdate =
         !swapchainParametersApplied_ ||
-        swapchainPacingConfiguration_.allowedFramesInFlight != targetConfiguration.allowedFramesInFlight;
+        swapchainPacingConfiguration_.allowedFramesInFlight != targetPacingConfiguration.allowedFramesInFlight;
     if (framesInFlightNeedsUpdate &&
-        !SDL_SetGPUAllowedFramesInFlight(gpuDevice_, targetConfiguration.allowedFramesInFlight)) {
+        !SDL_SetGPUAllowedFramesInFlight(gpuDevice_, targetPacingConfiguration.allowedFramesInFlight)) {
         return false;
     }
 
-    swapchainPacingConfiguration_ = targetConfiguration;
+    targetColorSpaceConfiguration.swapchainTextureFormat = swapchainFormat_;
+    targetColorSpaceConfiguration.activeOutputMode =
+        resolveActiveDisplayOutputMode(targetColorSpaceConfiguration.swapchainComposition, swapchainFormat_);
+    targetColorSpaceConfiguration.displayHdrCapable = displayPropertiesIndicateHdrCapability(displayHdrProperties_);
+    const bool hdrActive = (targetColorSpaceConfiguration.activeOutputMode != DisplayOutputMode::StandardDynamicRange);
+    resolveDisplayLuminanceBounds(displayHdrProperties_, swapchainColorSpaceCapabilities_.isMetalBackend, hdrActive,
+                                  targetColorSpaceConfiguration.sdrPaperWhiteNits,
+                                  targetColorSpaceConfiguration.displayPeakLuminanceNits,
+                                  targetColorSpaceConfiguration.displayHdrHeadroom);
+
+    swapchainPacingConfiguration_ = targetPacingConfiguration;
+    swapchainColorSpaceConfiguration_ = targetColorSpaceConfiguration;
     swapchainParametersApplied_ = true;
     return true;
+}
+
+bool GraphicsDevice::configureSwapchainPacing(FramePacingPolicy policy) noexcept {
+    if (gpuDevice_ == nullptr) {
+        return false;
+    }
+    const SwapchainPacingConfiguration targetPacing =
+        selectSwapchainPacingConfiguration(policy, swapchainPresentCapabilities_);
+    if (window_ != nullptr && swapchainParametersApplied_ &&
+        swapchainPacingConfiguration_.presentMode == targetPacing.presentMode &&
+        swapchainPacingConfiguration_.allowedFramesInFlight == targetPacing.allowedFramesInFlight) {
+        swapchainPacingConfiguration_.policy = policy;
+        return true;
+    }
+    return applySwapchainParameters(targetPacing, swapchainColorSpaceConfiguration_);
+}
+
+bool GraphicsDevice::configureSwapchainColorSpace(HighDynamicRangePreference preference,
+                                                  bool allowHiddenWindowHighDynamicRange) noexcept {
+    if (gpuDevice_ == nullptr) {
+        return false;
+    }
+    highDynamicRangePreference_ = preference;
+    allowHiddenWindowHighDynamicRange_ = allowHiddenWindowHighDynamicRange;
+    if (window_ != nullptr) {
+        displayHdrProperties_ = queryWindowDisplayHdrProperties(window_);
+    }
+    const SwapchainColorSpaceConfiguration targetColorSpace =
+        selectSwapchainColorSpaceConfiguration(highDynamicRangePreference_, swapchainColorSpaceCapabilities_,
+                                               displayHdrProperties_, allowHiddenWindowHighDynamicRange_);
+    return applySwapchainParameters(swapchainPacingConfiguration_, targetColorSpace);
 }
 
 DisplayRefreshMetrics GraphicsDevice::refreshDisplayMetrics() noexcept {
     displayRefreshMetrics_ = queryWindowDisplayRefreshMetrics(window_);
     return displayRefreshMetrics_;
+}
+
+SwapchainColorSpaceConfiguration GraphicsDevice::refreshDisplayColorSpace() noexcept {
+    if (gpuDevice_ == nullptr) {
+        return swapchainColorSpaceConfiguration_;
+    }
+    swapchainColorSpaceCapabilities_ = querySwapchainColorSpaceCapabilities(gpuDevice_, window_);
+    displayHdrProperties_ = queryWindowDisplayHdrProperties(window_);
+    static_cast<void>(configureSwapchainColorSpace(highDynamicRangePreference_, allowHiddenWindowHighDynamicRange_));
+    return swapchainColorSpaceConfiguration_;
 }
 
 void GraphicsDevice::registerPreShutdownHook(void (*preShutdownCallback)(void*) noexcept,
@@ -224,6 +296,11 @@ void GraphicsDevice::shutdown() noexcept {
     displayRefreshMetrics_ = {};
     swapchainPresentCapabilities_ = {};
     swapchainPacingConfiguration_ = {};
+    swapchainColorSpaceCapabilities_ = {};
+    displayHdrProperties_ = {};
+    swapchainColorSpaceConfiguration_ = {};
+    highDynamicRangePreference_ = HighDynamicRangePreference::Automatic;
+    allowHiddenWindowHighDynamicRange_ = false;
     swapchainParametersApplied_ = false;
     depthWidthPixels_ = 0U;
     depthHeightPixels_ = 0U;

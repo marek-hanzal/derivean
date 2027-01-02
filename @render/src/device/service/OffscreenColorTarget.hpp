@@ -8,7 +8,8 @@
 
 namespace derivean::render::device {
 
-// RAII offscreen SDR BGRA/RGBA SDL_GPUTexture target with aligned RGB24 GPU readback.
+// RAII offscreen swapchain-compatible SDL_GPUTexture target (SDR BGRA/RGBA, Apple EDR RGBA16F, or HDR10 R10G10B10A2)
+// with aligned sRGB RGB24 GPU readback.
 class OffscreenColorTarget {
   public:
     using Surface = std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)>;
@@ -36,9 +37,13 @@ class OffscreenColorTarget {
     }
 
     [[nodiscard]] std::size_t allocatedGpuBytes() const noexcept {
-        return texture_ != nullptr
-                   ? static_cast<std::size_t>(widthPixels_) * static_cast<std::size_t>(heightPixels_) * 4ULL
-                   : 0U;
+        return texture_ != nullptr ? static_cast<std::size_t>(widthPixels_) * static_cast<std::size_t>(heightPixels_) *
+                                         static_cast<std::size_t>(bytesPerPixel_)
+                                   : 0U;
+    }
+
+    [[nodiscard]] SDL_GPUTextureFormat textureFormat() const noexcept {
+        return textureFormat_;
     }
 
     [[nodiscard]] Surface downloadRgb24() const;
@@ -48,6 +53,8 @@ class OffscreenColorTarget {
     SDL_GPUTexture* texture_ = nullptr;
     std::uint32_t widthPixels_ = 0U;
     std::uint32_t heightPixels_ = 0U;
+    std::uint32_t bytesPerPixel_ = 4U;
+    SDL_GPUTextureFormat textureFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     SDL_PixelFormat pixelFormat_ = SDL_PIXELFORMAT_UNKNOWN;
 };
 

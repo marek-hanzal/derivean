@@ -1,4 +1,5 @@
 #include "camera/fn/OrbitalGlobeConstants.hpp"
+#include "device/fn/DisplayOutputMetadata.hpp"
 #include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "mcp/fn/PlanetViewTools.hpp"
 #include "mcp/fn/SelectPlanetSite.hpp"
@@ -153,6 +154,14 @@ PlanetControl::Result editPlanetView(PlanetControl& planet, const nlohmann::json
             return std::unexpected("Unknown quietLaptopMode; expected auto, on, or off.");
         }
         planet.setQuietLaptopModeSetting(*parsedSetting);
+    }
+    if (arguments.contains("hdrDisplayOutput")) {
+        const auto parsedPreference = render::device::parseHighDynamicRangePreference(
+            arguments.at("hdrDisplayOutput").get_ref<const std::string&>());
+        if (!parsedPreference) {
+            return std::unexpected("Unknown hdrDisplayOutput; expected auto or off.");
+        }
+        planet.setHighDynamicRangePreference(*parsedPreference);
     }
     return planet.applyView(next);
 }

@@ -1,4 +1,5 @@
 #include "filmic-post-process/FilmicPostProcessCommon.slang"
+#include "filmic-post-process/HighDynamicRangeDisplayOutput.slang"
 #include "filmic-post-process/TriangularBlueNoiseDither.slang"
 #include "world/CameraDisplayTransform.slang"
 
@@ -71,14 +72,39 @@ float4 fragmentMain(FullscreenTriangleVertexOutput input) : SV_Target {
             normalizedVeilingGlareRadianceHalf * veilingGlareIntensity,
         half3(maximumSafeHalf, maximumSafeHalf, maximumSafeHalf));
 
+    const bool blueNoiseDitherEnabled = uniforms.normalizationAndFlags.w >= 0.0;
+    const uint blueNoiseDitherFrameIndex =
+        blueNoiseDitherEnabled ? uint(uniforms.normalizationAndFlags.w + 0.5) : 0u;
+    const uint displayOutputMode = uniforms.displayOutputFlags.x;
+
+    if (displayOutputMode == displayOutputModeAppleExtendedDynamicRange) {
+        const float headroomLinear = max(uniforms.displayLuminanceParameters.x, 1.0);
+        const float3 rec2020PaperWhite = evaluateAgxHighDynamicRangeRec2020(
+            float3(combinedLinearRadianceHalf), headroomLinear, uniforms.displayOutputFlags.y);
+        const float3 extendedLinearRec709 = projectRec2020ToExtendedRec709(rec2020PaperWhite, headroomLinear);
+        return float4(extendedLinearRec709, 1.0);
+    }
+
+    if (displayOutputMode == displayOutputModeHdr10PqRec2020) {
+        const float sdrPaperWhiteNits = clamp(uniforms.displayLuminanceParameters.y, 80.0, 500.0);
+        const float displayPeakNits = clamp(uniforms.displayLuminanceParameters.z, 200.0, 4000.0);
+        const float headroomLinear = max(displayPeakNits / sdrPaperWhiteNits, 1.0);
+        const float3 rec2020PaperWhite = evaluateAgxHighDynamicRangeRec2020(
+            float3(combinedLinearRadianceHalf), headroomLinear, uniforms.displayOutputFlags.y);
+        const float3 rec2020Nits = clamp(rec2020PaperWhite * sdrPaperWhiteNits, float3(0.0, 0.0, 0.0),
+                                         float3(displayPeakNits, displayPeakNits, displayPeakNits));
+        const float3 encodedPq = encodeNitsToPqSt2084(rec2020Nits);
+        const float3 ditheredPq = applyTriangularBlueNoiseDitherToPq10Bit(
+            encodedPq, input.clipPosition.xy, blueNoiseDitherTexture, blueNoiseDitherFrameIndex,
+            blueNoiseDitherEnabled);
+        return float4(ditheredPq, 1.0);
+    }
+
     const float lookupDimension = max(uniforms.normalizationAndFlags.y, 2.0);
     const float3 normalizedLogInsetCoordinate = evaluateAgxLogInsetCoordinate(float3(combinedLinearRadianceHalf));
     const float3 lookupSampleCoordinate =
         normalizedLogInsetCoordinate * ((lookupDimension - 1.0) / lookupDimension) + (0.5 / lookupDimension);
     const float3 encodedSrgb = saturate(float3(agxDisplayLookupTexture.SampleLevel(lookupSampleCoordinate, 0.0).rgb));
-    const bool blueNoiseDitherEnabled = uniforms.normalizationAndFlags.w >= 0.0;
-    const uint blueNoiseDitherFrameIndex =
-        blueNoiseDitherEnabled ? uint(uniforms.normalizationAndFlags.w + 0.5) : 0u;
     const float3 ditheredSrgb = applyTriangularBlueNoiseDitherToSrgb(
         encodedSrgb, input.clipPosition.xy, blueNoiseDitherTexture, blueNoiseDitherFrameIndex, blueNoiseDitherEnabled);
     return float4(ditheredSrgb, 1.0);

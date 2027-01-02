@@ -62,6 +62,7 @@ constexpr GpuContractSuite suites[]{
     {"unified-memory-fast-path", "unifiedMemoryFastPath", runDeviceContract<verifyUnifiedMemoryFastPathGpu>},
     {"radiance-cascades", "radianceCascades", runDeviceContract<verifyRadianceCascadesGpu>},
     {"render-graph-aliasing", "renderGraphTransientAliasing", runDeviceContract<verifyRenderGraphTransientAliasingGpu>},
+    {"hdr-display-output", "hdrDisplayOutput", runDeviceContract<verifyHdrDisplayOutputGpu>},
 };
 
 } // namespace

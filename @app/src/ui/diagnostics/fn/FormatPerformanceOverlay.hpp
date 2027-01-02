@@ -94,11 +94,28 @@ namespace derivean::application::ui {
                         : render::device::framePacingPolicyDisplayLabel(pacing.policy);
         break;
     }
+    const auto& displayOutput = context.displayOutput;
+    std::string displayOutputBadge{};
+    switch (displayOutput.activeOutputMode) {
+    case render::device::DisplayOutputMode::AppleExtendedDynamicRange:
+        displayOutputBadge =
+            std::format("EDR {}n", static_cast<int>(std::lround(displayOutput.displayPeakLuminanceNits)));
+        break;
+    case render::device::DisplayOutputMode::Hdr10PqRec2020:
+        displayOutputBadge =
+            std::format("HDR10 {}n", static_cast<int>(std::lround(displayOutput.displayPeakLuminanceNits)));
+        break;
+    case render::device::DisplayOutputMode::StandardDynamicRange:
+    default:
+        displayOutputBadge = "SDR";
+        break;
+    }
     if (pacing.jitterSampleCount > 0U) {
-        lines.pacingLine = std::format("{}/{} Hz {} · {} · jitter {:.1f} ms", targetHertz, detectedHertz, presentBadge,
-                                       modeBadge, pacing.frameTimeJitterMilliseconds);
+        lines.pacingLine = std::format("{}/{} Hz {} · {} · {} · jitter {:.1f} ms", targetHertz, detectedHertz,
+                                       presentBadge, displayOutputBadge, modeBadge, pacing.frameTimeJitterMilliseconds);
     } else {
-        lines.pacingLine = std::format("{}/{} Hz {} · {}", targetHertz, detectedHertz, presentBadge, modeBadge);
+        lines.pacingLine = std::format("{}/{} Hz {} · {} · {}", targetHertz, detectedHertz, presentBadge,
+                                       displayOutputBadge, modeBadge);
     }
     lines.profilerLine = formatFrameProfilerSummaryLine(context.frameProfiler);
     lines.zonesLine = formatFrameProfilerZonesLine(context.frameProfiler);

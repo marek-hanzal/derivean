@@ -1,5 +1,5 @@
-// Cohesive application-layer PlanetControl facade (340 lines): owns PlanetRun plus viewport, map-cache, surface,
-// flow, hazard, storage, frame-pacing, and presentation states behind one synchronized command boundary.
+// Cohesive application-layer PlanetControl facade (344 lines): owns PlanetRun plus viewport, map-cache, surface,
+// flow, hazard, storage, frame-pacing, display output, and presentation states behind one synchronized boundary.
 #pragma once
 
 #include "live-surface-time/schema/DayNightTimeScalePreset.hpp"
@@ -87,8 +87,12 @@ class PlanetControl final {
     [[nodiscard]] render::device::FramePacingPolicy framePacingPolicy() const noexcept;
     void setQuietLaptopModeSetting(render::device::QuietLaptopModeSetting setting);
     [[nodiscard]] render::device::QuietLaptopModeSetting quietLaptopModeSetting() const noexcept;
+    void setHighDynamicRangePreference(render::device::HighDynamicRangePreference preference);
+    [[nodiscard]] render::device::HighDynamicRangePreference highDynamicRangePreference() const noexcept;
     void updateDesktopFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept;
     [[nodiscard]] DesktopFramePacingTelemetry desktopFramePacingTelemetry() const noexcept;
+    void updateDesktopDisplayOutputTelemetry(const DesktopDisplayOutputTelemetry& telemetry) noexcept;
+    [[nodiscard]] DesktopDisplayOutputTelemetry desktopDisplayOutputTelemetry() const noexcept;
     void updateFrameProfilerSnapshot(const engine::frameProfiler::FrameProfilerSnapshot& snapshot) noexcept;
     [[nodiscard]] engine::frameProfiler::FrameProfilerSnapshot frameProfilerSnapshot() const noexcept;
 

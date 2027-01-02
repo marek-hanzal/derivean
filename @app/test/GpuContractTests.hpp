@@ -45,6 +45,7 @@ bool verifyWaveTileClassificationGpu(render::device::GraphicsDevice& graphicsDev
 bool verifyUnifiedMemoryFastPathGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyRadianceCascadesGpu(render::device::GraphicsDevice& graphicsDevice);
 bool verifyRenderGraphTransientAliasingGpu(render::device::GraphicsDevice& graphicsDevice);
+bool verifyHdrDisplayOutputGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainVisualAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainFoundationAuditGpu(render::device::GraphicsDevice& graphicsDevice);
 bool runTerrainArchetypeShowcaseGpu(render::device::GraphicsDevice& graphicsDevice);

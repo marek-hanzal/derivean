@@ -1,6 +1,7 @@
-// Cohesive UI command dispatcher (272 lines): maps RmlUi button identifiers for navigation, simulation playback,
-// map layers/overlays, Day-Night time scales, Temporal Super-Resolution / DRS, and frame pacing / Quiet Laptop Mode
-// settings onto PlanetControl.
+// Cohesive UI command dispatcher (281 lines): maps RmlUi button identifiers for navigation, simulation playback,
+// map layers/overlays, Day-Night time scales, Temporal Super-Resolution / DRS, HDR output, and frame pacing settings
+// onto PlanetControl.
+#include "device/fn/DisplayOutputMetadata.hpp"
 #include "device/fn/FramePacingPolicyMetadata.hpp"
 #include "live-surface-time/fn/DayNightTimeScaleOperations.hpp"
 #include "planet/constant/PlanetLayers.hpp"
@@ -246,6 +247,14 @@ void DiagnosticHud::activate(const std::string& action) {
                 render::device::parseQuietLaptopModeSetting(std::string_view{action}.substr(16U));
             parsedSetting) {
             planet_->setQuietLaptopModeSetting(*parsedSetting);
+            refreshFramePacingControls();
+        }
+        return;
+    } else if (action.starts_with("hdrDisplayOutput_")) {
+        if (const auto parsedPreference =
+                render::device::parseHighDynamicRangePreference(std::string_view{action}.substr(17U));
+            parsedPreference) {
+            planet_->setHighDynamicRangePreference(*parsedPreference);
             refreshFramePacingControls();
         }
         return;

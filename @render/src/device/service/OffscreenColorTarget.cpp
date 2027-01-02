@@ -1,5 +1,7 @@
 #include "device/service/OffscreenColorTarget.hpp"
 
+#include "device/fn/ConvertHighDynamicRangeReadback.hpp"
+
 #include <limits>
 
 namespace derivean::render::device {
@@ -16,25 +18,46 @@ void OffscreenColorTarget::release() noexcept {
     gpuDevice_ = nullptr;
     widthPixels_ = 0U;
     heightPixels_ = 0U;
+    bytesPerPixel_ = 4U;
+    textureFormat_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     pixelFormat_ = SDL_PIXELFORMAT_UNKNOWN;
 }
 
 SDL_GPUTexture* OffscreenColorTarget::prepare(SDL_GPUDevice* gpuDevice, SDL_GPUTextureFormat format,
                                               std::uint32_t widthPixels, std::uint32_t heightPixels) {
-    if (format != SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM && format != SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM) {
-        SDL_SetError("Expected an SDR BGRA or RGBA target");
+    std::uint32_t targetBytesPerPixel = 0U;
+    SDL_PixelFormat targetPixelFormat = SDL_PIXELFORMAT_UNKNOWN;
+    switch (format) {
+    case SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM:
+        targetBytesPerPixel = 4U;
+        targetPixelFormat = SDL_PIXELFORMAT_BGRA32;
+        break;
+    case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM:
+        targetBytesPerPixel = 4U;
+        targetPixelFormat = SDL_PIXELFORMAT_RGBA32;
+        break;
+    case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT:
+        targetBytesPerPixel = 8U;
+        targetPixelFormat = SDL_PIXELFORMAT_UNKNOWN;
+        break;
+    case SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM:
+        targetBytesPerPixel = 4U;
+        targetPixelFormat = SDL_PIXELFORMAT_UNKNOWN;
+        break;
+    default:
+        SDL_SetError("Expected an SDR BGRA/RGBA or HDR RGBA16F/R10G10B10A2 color target");
         return nullptr;
     }
-    const SDL_PixelFormat targetPixelFormat =
-        format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM ? SDL_PIXELFORMAT_BGRA32 : SDL_PIXELFORMAT_RGBA32;
     if (texture_ != nullptr && gpuDevice_ == gpuDevice && widthPixels_ == widthPixels &&
-        heightPixels_ == heightPixels && pixelFormat_ == targetPixelFormat) {
+        heightPixels_ == heightPixels && textureFormat_ == format) {
         return texture_;
     }
     release();
     gpuDevice_ = gpuDevice;
     widthPixels_ = widthPixels;
     heightPixels_ = heightPixels;
+    bytesPerPixel_ = targetBytesPerPixel;
+    textureFormat_ = format;
     pixelFormat_ = targetPixelFormat;
     const SDL_GPUTextureCreateInfo information{
         .type = SDL_GPU_TEXTURETYPE_2D,
@@ -55,14 +78,15 @@ OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24() const {
     Surface surface(nullptr, SDL_DestroySurface);
     // Align rows for D3D12 as well as Metal, including arbitrary window resizes.
     const auto rowPixels = (static_cast<std::uint64_t>(widthPixels_) + 63U) & ~std::uint64_t{63U};
-    if (gpuDevice_ == nullptr || texture_ == nullptr || rowPixels == 0U ||
-        heightPixels_ > std::numeric_limits<std::uint32_t>::max() / (rowPixels * 4U)) {
+    if (gpuDevice_ == nullptr || texture_ == nullptr || rowPixels == 0U || bytesPerPixel_ == 0U ||
+        heightPixels_ > std::numeric_limits<std::uint32_t>::max() / (rowPixels * bytesPerPixel_)) {
         return surface;
     }
-    const SDL_GPUTransferBufferCreateInfo information{.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
-                                                      .size =
-                                                          static_cast<std::uint32_t>(rowPixels * heightPixels_ * 4U),
-                                                      .props = 0};
+    const SDL_GPUTransferBufferCreateInfo information{
+        .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD,
+        .size = static_cast<std::uint32_t>(rowPixels * heightPixels_ * bytesPerPixel_),
+        .props = 0,
+    };
     const auto releaseTransfer = [this](SDL_GPUTransferBuffer* transferBuffer) {
         SDL_ReleaseGPUTransferBuffer(gpuDevice_, transferBuffer);
     };
@@ -99,11 +123,18 @@ OffscreenColorTarget::Surface OffscreenColorTarget::downloadRgb24() const {
     SDL_ReleaseGPUFence(gpuDevice_, fence);
     if (ready) {
         if (auto* pixels = SDL_MapGPUTransferBuffer(gpuDevice_, transfer.get(), false)) {
-            const Surface mapped(SDL_CreateSurfaceFrom(static_cast<int>(widthPixels_), static_cast<int>(heightPixels_),
-                                                       pixelFormat_, pixels, static_cast<int>(rowPixels * 4U)),
-                                 SDL_DestroySurface);
-            if (mapped) {
-                surface.reset(SDL_ConvertSurface(mapped.get(), SDL_PIXELFORMAT_RGB24));
+            if (textureFormat_ == SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT) {
+                surface = convertRgba16FloatBufferToRgb24Surface(pixels, widthPixels_, heightPixels_, rowPixels);
+            } else if (textureFormat_ == SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM) {
+                surface = convertHdr10PqBufferToRgb24Surface(pixels, widthPixels_, heightPixels_, rowPixels);
+            } else {
+                const Surface mapped(SDL_CreateSurfaceFrom(static_cast<int>(widthPixels_),
+                                                           static_cast<int>(heightPixels_), pixelFormat_, pixels,
+                                                           static_cast<int>(rowPixels * bytesPerPixel_)),
+                                     SDL_DestroySurface);
+                if (mapped) {
+                    surface.reset(SDL_ConvertSurface(mapped.get(), SDL_PIXELFORMAT_RGB24));
+                }
             }
             SDL_UnmapGPUTransferBuffer(gpuDevice_, transfer.get());
         }

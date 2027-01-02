@@ -1,5 +1,5 @@
 // Cohesive desktop window, input, MCP, background pipeline pre-warm, VRR/ProMotion pacing, Quiet Laptop Mode, and
-// frame presentation loop (337 lines).
+// frame presentation loop (338 lines).
 #include "desktop/fn/RunDesktop.hpp"
 
 #include "desktop/fn/DesktopFramePacing.hpp"
@@ -233,7 +233,8 @@ int runDesktop(SDL_Window* window, bool inspect, McpSession* connection) {
                     lastRunningSnapshotRedrawClock, hasLastRunningSnapshotRedraw,
                     scene.planet.performanceOverlayVisible(), scene.planet.clayGeometryMode(),
                     scene.planet.temporalResolutionMode(), scene.planet.temporalFixedRenderScale(),
-                    scene.planet.framePacingPolicy(), scene.planet.quietLaptopModeSetting());
+                    scene.planet.framePacingPolicy(), scene.planet.quietLaptopModeSetting(),
+                    scene.planet.highDynamicRangePreference());
                 if (pacing.shouldRedraw) {
                     redraw = true;
                 }

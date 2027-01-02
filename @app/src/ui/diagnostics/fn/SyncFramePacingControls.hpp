@@ -1,5 +1,6 @@
 #pragma once
 
+#include "device/schema/DisplayOutputMode.hpp"
 #include "device/schema/FramePacingPolicy.hpp"
 
 #include <RmlUi/Core/Element.h>
@@ -17,8 +18,11 @@ inline void markPauseMenuChipChosen(Rml::ElementDocument& document, std::string_
 
 inline void syncPauseMenuFramePacingButtons(Rml::ElementDocument& document,
                                             render::device::FramePacingPolicy activePolicy,
-                                            render::device::QuietLaptopModeSetting activeQuietSetting) {
+                                            render::device::QuietLaptopModeSetting activeQuietSetting,
+                                            render::device::HighDynamicRangePreference activeHdrPreference =
+                                                render::device::HighDynamicRangePreference::Automatic) {
     using render::device::FramePacingPolicy;
+    using render::device::HighDynamicRangePreference;
     using render::device::QuietLaptopModeSetting;
 
     markPauseMenuChipChosen(document, "framePacingPolicy_adaptive",
@@ -30,6 +34,11 @@ inline void syncPauseMenuFramePacingButtons(Rml::ElementDocument& document,
     markPauseMenuChipChosen(document, "quietLaptopMode_auto", activeQuietSetting == QuietLaptopModeSetting::Automatic);
     markPauseMenuChipChosen(document, "quietLaptopMode_on", activeQuietSetting == QuietLaptopModeSetting::Enabled);
     markPauseMenuChipChosen(document, "quietLaptopMode_off", activeQuietSetting == QuietLaptopModeSetting::Disabled);
+
+    markPauseMenuChipChosen(document, "hdrDisplayOutput_auto",
+                            activeHdrPreference == HighDynamicRangePreference::Automatic);
+    markPauseMenuChipChosen(document, "hdrDisplayOutput_off",
+                            activeHdrPreference == HighDynamicRangePreference::ForceSdr);
 }
 
 } // namespace derivean::application::ui

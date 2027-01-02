@@ -1,4 +1,4 @@
-// Cohesive RmlUi desktop HUD service header (301 lines): owns RmlUi context/document lifecycle, input routing,
+// Cohesive RmlUi desktop HUD service header (302 lines): owns RmlUi context/document lifecycle, input routing,
 // panel visibility, map overlays, notices, frame-pacing controls, and the F3 performance diagnostics overlay.
 #pragma once
 
@@ -111,6 +111,7 @@ class DiagnosticHud final : public Rml::EventListener {
     void recordPerformanceOverlaySubmissionTail(double overlayAndSubmitMilliseconds,
                                                 std::chrono::steady_clock::time_point submittedClock) noexcept;
     void setFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept;
+    void setDisplayOutputTelemetry(const DesktopDisplayOutputTelemetry& telemetry) noexcept;
     void setFrameProfilerSnapshot(const engine::frameProfiler::FrameProfilerSnapshot& snapshot) noexcept;
 
     [[nodiscard]] double lastPerformanceOverlaySubmissionTailMilliseconds() const noexcept {

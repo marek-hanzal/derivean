@@ -1,5 +1,6 @@
 #pragma once
 
+#include "desktop/schema/DesktopDisplayOutputTelemetry.hpp"
 #include "desktop/schema/DesktopFramePacingTelemetry.hpp"
 #include "frame-profiler/schema/FrameProfilerSnapshot.hpp"
 #include "temporal-super-resolution/schema/TemporalResolutionMode.hpp"
@@ -28,6 +29,7 @@ struct PerformanceOverlayContext {
     std::string_view dominantArchetypeLabel{};
     std::string_view buildCommitShortHash{};
     DesktopFramePacingTelemetry framePacing{};
+    DesktopDisplayOutputTelemetry displayOutput{};
     engine::frameProfiler::FrameProfilerSnapshot frameProfiler{};
 };
 

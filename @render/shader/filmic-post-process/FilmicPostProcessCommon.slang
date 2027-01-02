@@ -73,6 +73,10 @@ struct FilmicCompositeUniforms {
     float4 normalizationAndFlags;
     // xy: minimum active viewport texel-center coordinate, zw: maximum active viewport texel-center coordinate.
     float4 activeViewportCoordinateBounds;
+    // x: hdrHeadroomLinear (>= 1.0), y: sdrPaperWhiteNits ([80, 500]), z: displayPeakNits ([200, 4000]), w: reserved.
+    float4 displayLuminanceParameters;
+    // x: displayOutputMode (0 = SDR, 1 = Apple EDR RGBA16F, 2 = HDR10 PQ Rec.2020), y: agxLookPreset, zw: reserved.
+    uint4 displayOutputFlags;
 };
 
 static const float filmicMaximumSafeHalfFloatRadiance = 64000.0;

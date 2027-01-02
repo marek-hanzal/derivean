@@ -4,6 +4,7 @@
 #include "desktop/fn/DesktopPrecisionFramePacer.hpp"
 #include "desktop/fn/DesktopQuietLaptopPacing.hpp"
 #include "desktop/fn/HandleDesktopEvents.hpp"
+#include "desktop/schema/DesktopDisplayOutputTelemetry.hpp"
 #include "desktop/schema/DesktopFramePacingControllerState.hpp"
 #include "desktop/schema/DesktopFramePacingTelemetry.hpp"
 #include "desktop/schema/DesktopScene.hpp"
@@ -52,7 +53,34 @@ inline void publishDesktopFramePacingTelemetry(DesktopScene& scene, ui::Diagnost
     }
 }
 
-// Synchronizes live display refresh queries, swapchain present-mode negotiation, battery/AC polling,
+[[nodiscard]] inline DesktopDisplayOutputTelemetry buildDesktopDisplayOutputTelemetry(
+    const render::device::GraphicsDevice& graphicsDevice, const DesktopScene& scene) noexcept {
+    const auto colorSpaceConfiguration = graphicsDevice.swapchainColorSpaceConfiguration();
+    const auto colorSpaceCapabilities = graphicsDevice.swapchainColorSpaceCapabilities();
+    return DesktopDisplayOutputTelemetry{
+        .preference = scene.planet.highDynamicRangePreference(),
+        .activeOutputMode = colorSpaceConfiguration.activeOutputMode,
+        .swapchainComposition = colorSpaceConfiguration.swapchainComposition,
+        .swapchainTextureFormat = colorSpaceConfiguration.swapchainTextureFormat,
+        .displayHdrHeadroom = colorSpaceConfiguration.displayHdrHeadroom,
+        .sdrPaperWhiteNits = colorSpaceConfiguration.sdrPaperWhiteNits,
+        .displayPeakLuminanceNits = colorSpaceConfiguration.displayPeakLuminanceNits,
+        .displayHdrCapable = colorSpaceConfiguration.displayHdrCapable,
+        .supportsHdrExtendedLinear = colorSpaceCapabilities.supportsHdrExtendedLinear,
+        .supportsHdr10St2084 = colorSpaceCapabilities.supportsHdr10St2084,
+    };
+}
+
+inline void publishDesktopDisplayOutputTelemetry(DesktopScene& scene, ui::DiagnosticHud* desktop,
+                                                 const DesktopDisplayOutputTelemetry& telemetry) noexcept {
+    scene.displayOutputTelemetry = telemetry;
+    scene.planet.updateDesktopDisplayOutputTelemetry(telemetry);
+    if (desktop != nullptr) {
+        desktop->setDisplayOutputTelemetry(telemetry);
+    }
+}
+
+// Synchronizes live display refresh queries, swapchain present-mode & HDR color-space negotiation, battery/AC polling,
 // Quiet Laptop Mode state transitions, and instant input wake on each desktop loop iteration.
 [[nodiscard]] inline DesktopQuietPacingPlan synchronizeDesktopFramePacing(
     DesktopFramePacingControllerState& controllerState, render::device::GraphicsDevice& graphicsDevice,
@@ -60,8 +88,10 @@ inline void publishDesktopFramePacingTelemetry(DesktopScene& scene, ui::Diagnost
     std::uint64_t nowNanoseconds, bool mcpConnected) noexcept {
     if (eventSummary.displayChanged) {
         static_cast<void>(graphicsDevice.refreshDisplayMetrics());
+        static_cast<void>(graphicsDevice.refreshDisplayColorSpace());
     }
     static_cast<void>(graphicsDevice.configureSwapchainPacing(scene.planet.framePacingPolicy()));
+    static_cast<void>(graphicsDevice.configureSwapchainColorSpace(scene.planet.highDynamicRangePreference()));
 
     if (!controllerState.hasPowerPoll || nowNanoseconds < controllerState.lastPowerPollNanoseconds ||
         (nowNanoseconds - controllerState.lastPowerPollNanoseconds) >= powerSupplyPollIntervalNanoseconds) {
@@ -110,6 +140,7 @@ inline void publishDesktopFramePacingTelemetry(DesktopScene& scene, ui::Diagnost
     const DesktopFramePacingTelemetry telemetry =
         buildDesktopFramePacingTelemetry(graphicsDevice, scene, controllerState, plan);
     publishDesktopFramePacingTelemetry(scene, &desktop, telemetry, plan.unthrottledActiveTargetHertz);
+    publishDesktopDisplayOutputTelemetry(scene, &desktop, buildDesktopDisplayOutputTelemetry(graphicsDevice, scene));
     return plan;
 }
 

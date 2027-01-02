@@ -1,4 +1,4 @@
-// Cohesive F3 performance overlay, TSR mode, frame-pacing, and built-in frame profiler HUD sync unit (292 lines).
+// Cohesive F3 performance overlay, TSR mode, frame-pacing, HDR display output, and profiler HUD sync unit (303 lines).
 #include "planet/schema/PlanetFrame.hpp"
 #include "planet/service/PlanetControl.hpp"
 #include "resource/fn/ApplicationBuildMetadata.hpp"
@@ -71,14 +71,20 @@ void DiagnosticHud::refreshFramePacingControls() {
     if (document_ == nullptr || planet_ == nullptr) {
         return;
     }
-    syncPauseMenuFramePacingButtons(*document_, planet_->framePacingPolicy(), planet_->quietLaptopModeSetting());
+    syncPauseMenuFramePacingButtons(*document_, planet_->framePacingPolicy(), planet_->quietLaptopModeSetting(),
+                                    planet_->highDynamicRangePreference());
     performanceOverlay_.framePacingTelemetry.policy = planet_->framePacingPolicy();
     performanceOverlay_.framePacingTelemetry.quietLaptopModeSetting = planet_->quietLaptopModeSetting();
+    performanceOverlay_.displayOutputTelemetry.preference = planet_->highDynamicRangePreference();
     performanceOverlay_.needsImmediateDomRefresh = true;
 }
 
 void DiagnosticHud::setFramePacingTelemetry(const DesktopFramePacingTelemetry& telemetry) noexcept {
     performanceOverlay_.framePacingTelemetry = telemetry;
+}
+
+void DiagnosticHud::setDisplayOutputTelemetry(const DesktopDisplayOutputTelemetry& telemetry) noexcept {
+    performanceOverlay_.displayOutputTelemetry = telemetry;
 }
 
 void DiagnosticHud::setFrameProfilerSnapshot(const engine::frameProfiler::FrameProfilerSnapshot& snapshot) noexcept {
@@ -189,9 +195,11 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
                           : (planet_ != nullptr ? planet_->temporalResolutionMode()
                                                 : render::temporalSuperResolution::TemporalResolutionMode::Native);
     DesktopFramePacingTelemetry pacingTelemetry = performanceOverlay_.framePacingTelemetry;
+    DesktopDisplayOutputTelemetry displayOutputTelemetry = performanceOverlay_.displayOutputTelemetry;
     if (planet_ != nullptr) {
         pacingTelemetry.policy = planet_->framePacingPolicy();
         pacingTelemetry.quietLaptopModeSetting = planet_->quietLaptopModeSetting();
+        displayOutputTelemetry.preference = planet_->highDynamicRangePreference();
     }
     const bool contextChanged =
         performanceOverlay_.lastContextSurfaceModeActive != surfaceModeActive ||
@@ -208,6 +216,7 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
         performanceOverlay_.lastContextDetectedRefreshHertz != pacingTelemetry.detectedDisplayRefreshHertz ||
         performanceOverlay_.lastContextActiveTargetHertz != pacingTelemetry.activeTargetFrameRateHertz ||
         performanceOverlay_.lastContextQuietLaptopModeActive != pacingTelemetry.quietLaptopModeActive ||
+        performanceOverlay_.lastContextDisplayOutputTelemetry != displayOutputTelemetry ||
         performanceOverlay_.lastContextProfilerHasSamples !=
             (performanceOverlay_.frameProfilerSnapshot.rollingFrameSampleCount > 0U);
 
@@ -238,6 +247,7 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
     performanceOverlay_.lastContextDetectedRefreshHertz = pacingTelemetry.detectedDisplayRefreshHertz;
     performanceOverlay_.lastContextActiveTargetHertz = pacingTelemetry.activeTargetFrameRateHertz;
     performanceOverlay_.lastContextQuietLaptopModeActive = pacingTelemetry.quietLaptopModeActive;
+    performanceOverlay_.lastContextDisplayOutputTelemetry = displayOutputTelemetry;
     performanceOverlay_.lastContextProfilerHasSamples =
         (performanceOverlay_.frameProfilerSnapshot.rollingFrameSampleCount > 0U);
 
@@ -263,6 +273,7 @@ void DiagnosticHud::refreshPerformanceOverlayDom(const PlanetFrame* frame,
         .dominantArchetypeLabel = dominantArchetypeLabel,
         .buildCommitShortHash = applicationBuildCommitShortHash(),
         .framePacing = pacingTelemetry,
+        .displayOutput = displayOutputTelemetry,
         .frameProfiler = performanceOverlay_.frameProfilerSnapshot,
     };
 
