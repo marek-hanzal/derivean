@@ -77,115 +77,152 @@ inline constexpr std::array<PlanetVectorOverlayName, 5> planetVectorOverlays{{
     {engine::camera::VectorOverlayMode::RidgePush, "ridgePush"},
 }};
 
-[[nodiscard]] constexpr std::optional<engine::planetView::Layer> findPlanetLayerByStringIdentifier(
+[[nodiscard]] constexpr std::optional<std::size_t> findPlanetLayerIndexByStringIdentifier(
     engine::stringIdentifier::StringIdentifier identifier) noexcept {
-    using engine::planetView::Layer;
     using engine::stringIdentifier::makeCompileTimeStringIdentifier;
     switch (identifier.value) {
     case makeCompileTimeStringIdentifier("natural").value:
-        return Layer::natural;
+        return 0U;
     case makeCompileTimeStringIdentifier("elevation").value:
-        return Layer::elevation;
+        return 1U;
     case makeCompileTimeStringIdentifier("waterDepth").value:
-        return Layer::waterDepth;
+        return 2U;
     case makeCompileTimeStringIdentifier("seaIce").value:
-        return Layer::seaIce;
+        return 3U;
     case makeCompileTimeStringIdentifier("precipitation").value:
-        return Layer::precipitation;
+        return 4U;
     case makeCompileTimeStringIdentifier("aridity").value:
-        return Layer::aridity;
+        return 5U;
     case makeCompileTimeStringIdentifier("sedimentCover").value:
-        return Layer::sedimentCover;
+        return 6U;
     case makeCompileTimeStringIdentifier("volcanicEdifices").value:
-        return Layer::volcanicEdifices;
+        return 7U;
     case makeCompileTimeStringIdentifier("glacialErosion").value:
-        return Layer::glacialErosion;
+        return 8U;
     case makeCompileTimeStringIdentifier("soilThickness").value:
-        return Layer::soilThickness;
+        return 9U;
     case makeCompileTimeStringIdentifier("vegetationBiomass").value:
-        return Layer::vegetationBiomass;
+        return 10U;
     case makeCompileTimeStringIdentifier("biogenicCarbonate").value:
-        return Layer::biogenicCarbonate;
+        return 11U;
     case makeCompileTimeStringIdentifier("temperature").value:
-        return Layer::temperature;
+        return 12U;
     case makeCompileTimeStringIdentifier("heatFlux").value:
-        return Layer::heatFlux;
+        return 13U;
     case makeCompileTimeStringIdentifier("mantleFlow").value:
-        return Layer::mantleFlow;
+        return 14U;
     case makeCompileTimeStringIdentifier("crustalMotion").value:
-        return Layer::crustalMotion;
+        return 15U;
     case makeCompileTimeStringIdentifier("crustalStrain").value:
-        return Layer::crustalStrain;
+        return 16U;
     case makeCompileTimeStringIdentifier("plasticDamage").value:
-        return Layer::plasticDamage;
+        return 17U;
     case makeCompileTimeStringIdentifier("thermalLithosphere").value:
-        return Layer::thermalLithosphere;
+        return 18U;
     case makeCompileTimeStringIdentifier("lowerCrustBasalt").value:
-        return Layer::lowerCrustBasalt;
+        return 19U;
     case makeCompileTimeStringIdentifier("upperCrustFelsic").value:
-        return Layer::upperCrustFelsic;
+        return 20U;
     case makeCompileTimeStringIdentifier("cratonicKeel").value:
-        return Layer::cratonicKeel;
+        return 21U;
     case makeCompileTimeStringIdentifier("slabPull").value:
-        return Layer::slabPull;
+        return 22U;
     case makeCompileTimeStringIdentifier("iron").value:
-        return Layer::iron;
+        return 23U;
     case makeCompileTimeStringIdentifier("pressure").value:
-        return Layer::pressure;
+        return 24U;
     case makeCompileTimeStringIdentifier("density").value:
-        return Layer::density;
+        return 25U;
     case makeCompileTimeStringIdentifier("liquid").value:
-        return Layer::liquid;
+        return 26U;
     case makeCompileTimeStringIdentifier("gravity").value:
-        return Layer::gravity;
+        return 27U;
     default:
         return std::nullopt;
     }
 }
 
+[[nodiscard]] constexpr std::optional<engine::planetView::Layer> findPlanetLayerByStringIdentifier(
+    engine::stringIdentifier::StringIdentifier identifier) noexcept {
+    const auto matchedIndex = findPlanetLayerIndexByStringIdentifier(identifier);
+    return matchedIndex.has_value() ? std::optional<engine::planetView::Layer>{planetLayers[*matchedIndex].first}
+                                    : std::nullopt;
+}
+
 [[nodiscard]] constexpr std::optional<engine::planetView::Layer> findPlanetLayerByKey(std::string_view key) noexcept {
-    const auto matched = findPlanetLayerByStringIdentifier(engine::stringIdentifier::hashStringIdentifier(key));
-    if (matched.has_value()) {
-        for (const auto& [layer, name] : planetLayers) {
-            if (layer == *matched && name == key) {
-                return matched;
-            }
-        }
+    const auto matchedIndex =
+        findPlanetLayerIndexByStringIdentifier(engine::stringIdentifier::hashStringIdentifier(key));
+    if (matchedIndex.has_value() && planetLayers[*matchedIndex].second == key) {
+        return planetLayers[*matchedIndex].first;
     }
     return std::nullopt;
+}
+
+[[nodiscard]] constexpr std::optional<std::size_t> findPlanetVectorOverlayIndexByStringIdentifier(
+    engine::stringIdentifier::StringIdentifier identifier) noexcept {
+    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
+    switch (identifier.value) {
+    case makeCompileTimeStringIdentifier("none").value:
+        return 0U;
+    case makeCompileTimeStringIdentifier("mantleVelocity").value:
+        return 1U;
+    case makeCompileTimeStringIdentifier("plateVelocity").value:
+        return 2U;
+    case makeCompileTimeStringIdentifier("slabPull").value:
+        return 3U;
+    case makeCompileTimeStringIdentifier("ridgePush").value:
+        return 4U;
+    default:
+        return std::nullopt;
+    }
 }
 
 [[nodiscard]] constexpr std::optional<engine::camera::VectorOverlayMode> findPlanetVectorOverlayByStringIdentifier(
     engine::stringIdentifier::StringIdentifier identifier) noexcept {
-    using engine::camera::VectorOverlayMode;
-    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
-    switch (identifier.value) {
-    case makeCompileTimeStringIdentifier("none").value:
-        return VectorOverlayMode::None;
-    case makeCompileTimeStringIdentifier("mantleVelocity").value:
-        return VectorOverlayMode::MantleVelocity;
-    case makeCompileTimeStringIdentifier("plateVelocity").value:
-        return VectorOverlayMode::PlateVelocity;
-    case makeCompileTimeStringIdentifier("slabPull").value:
-        return VectorOverlayMode::SlabPull;
-    case makeCompileTimeStringIdentifier("ridgePush").value:
-        return VectorOverlayMode::RidgePush;
-    default:
-        return std::nullopt;
-    }
+    const auto matchedIndex = findPlanetVectorOverlayIndexByStringIdentifier(identifier);
+    return matchedIndex.has_value()
+               ? std::optional<engine::camera::VectorOverlayMode>{planetVectorOverlays[*matchedIndex].first}
+               : std::nullopt;
 }
 
 [[nodiscard]] constexpr std::optional<engine::camera::VectorOverlayMode> findPlanetVectorOverlayByKey(
     std::string_view key) noexcept {
-    const auto matched = findPlanetVectorOverlayByStringIdentifier(engine::stringIdentifier::hashStringIdentifier(key));
-    if (matched.has_value()) {
-        for (const auto& [mode, name] : planetVectorOverlays) {
-            if (mode == *matched && name == key) {
-                return matched;
-            }
-        }
+    const auto matchedIndex =
+        findPlanetVectorOverlayIndexByStringIdentifier(engine::stringIdentifier::hashStringIdentifier(key));
+    if (matchedIndex.has_value() && planetVectorOverlays[*matchedIndex].second == key) {
+        return planetVectorOverlays[*matchedIndex].first;
     }
     return std::nullopt;
 }
+
+static_assert(engine::stringIdentifier::verifyUniqueStringIdentifierTable(
+    planetLayers,
+    [](const PlanetLayerName& entry) noexcept {
+        return engine::stringIdentifier::hashStringIdentifier(entry.second);
+    },
+    [](const PlanetLayerName& entry) noexcept {
+        return entry.second;
+    }));
+static_assert(engine::stringIdentifier::verifyUniqueStringIdentifierTable(
+    planetVectorOverlays,
+    [](const PlanetVectorOverlayName& entry) noexcept {
+        return engine::stringIdentifier::hashStringIdentifier(entry.second);
+    },
+    [](const PlanetVectorOverlayName& entry) noexcept {
+        return entry.second;
+    }));
+static_assert([]() constexpr {
+    for (const auto& [layer, name] : planetLayers) {
+        if (findPlanetLayerByKey(name) != layer) {
+            return false;
+        }
+    }
+    for (const auto& [mode, name] : planetVectorOverlays) {
+        if (findPlanetVectorOverlayByKey(name) != mode) {
+            return false;
+        }
+    }
+    return true;
+}());
 
 } // namespace derivean::application

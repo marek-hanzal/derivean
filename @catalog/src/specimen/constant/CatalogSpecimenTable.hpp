@@ -1,4 +1,4 @@
-// Cohesive canonical catalog specimen descriptor table (619 lines): defines all 29 lookdev
+// Cohesive canonical catalog specimen descriptor table (638 lines): defines all 29 lookdev
 // turntable, material inventory showcase, and 10x10 km macro landscape presets, camera framing, and CLI lookup.
 #pragma once
 
@@ -510,64 +510,61 @@ inline constexpr std::array<CatalogSpecimenDescriptor, catalogSpecimenCount> cat
     return catalogSpecimenTable[index < catalogSpecimenTable.size() ? index : 0U];
 }
 
-[[nodiscard]] constexpr std::optional<CatalogSpecimenKind> findCatalogSpecimenAliasByStringIdentifier(
-    engine::stringIdentifier::StringIdentifier identifier) noexcept {
-    using engine::stringIdentifier::makeCompileTimeStringIdentifier;
-    switch (identifier.value) {
-    case makeCompileTimeStringIdentifier("macro_mountain_range").value:
-    case makeCompileTimeStringIdentifier("alpine").value:
-        return CatalogSpecimenKind::MacroAlpineMassif;
-    case makeCompileTimeStringIdentifier("highlands").value:
-        return CatalogSpecimenKind::MacroErodedHighlands;
-    case makeCompileTimeStringIdentifier("tableland").value:
-        return CatalogSpecimenKind::MacroFaultedTableland;
-    case makeCompileTimeStringIdentifier("caldera").value:
-    case makeCompileTimeStringIdentifier("caldera_cone").value:
-    case makeCompileTimeStringIdentifier("stratocone").value:
-        return CatalogSpecimenKind::MacroCalderaCone;
-    case makeCompileTimeStringIdentifier("alluvial").value:
-    case makeCompileTimeStringIdentifier("fluvial").value:
-    case makeCompileTimeStringIdentifier("alluvial_basin").value:
-    case makeCompileTimeStringIdentifier("delta").value:
-        return CatalogSpecimenKind::MacroAlluvialBasin;
-    case makeCompileTimeStringIdentifier("coastal").value:
-    case makeCompileTimeStringIdentifier("headland").value:
-    case makeCompileTimeStringIdentifier("coastal_headland").value:
-    case makeCompileTimeStringIdentifier("cliffs").value:
-        return CatalogSpecimenKind::MacroCoastalHeadland;
-    case makeCompileTimeStringIdentifier("dunes").value:
-    case makeCompileTimeStringIdentifier("aeolian").value:
-    case makeCompileTimeStringIdentifier("aeolian_dunes").value:
-    case makeCompileTimeStringIdentifier("erg").value:
-        return CatalogSpecimenKind::MacroAeolianDunes;
-    case makeCompileTimeStringIdentifier("effusive").value:
-    case makeCompileTimeStringIdentifier("fissure").value:
-    case makeCompileTimeStringIdentifier("effusive_fissure").value:
-        return CatalogSpecimenKind::MacroEffusiveFissure;
-    case makeCompileTimeStringIdentifier("karst").value:
-    case makeCompileTimeStringIdentifier("dissolution").value:
-    case makeCompileTimeStringIdentifier("towers").value:
-    case makeCompileTimeStringIdentifier("soluble_towers").value:
-        return CatalogSpecimenKind::MacroSolubleTowers;
-    case makeCompileTimeStringIdentifier("exfoliation").value:
-    case makeCompileTimeStringIdentifier("dome").value:
-    case makeCompileTimeStringIdentifier("periglacial").value:
-    case makeCompileTimeStringIdentifier("exfoliation_dome").value:
-        return CatalogSpecimenKind::MacroExfoliationDome;
-    case makeCompileTimeStringIdentifier("alpine_gorge").value:
-    case makeCompileTimeStringIdentifier("gorge").value:
-    case makeCompileTimeStringIdentifier("bergsturz").value:
-    case makeCompileTimeStringIdentifier("alpine_fault_gorge").value:
-    case makeCompileTimeStringIdentifier("fault_gorge").value:
-        return CatalogSpecimenKind::MacroAlpineFaultGorge;
-    case makeCompileTimeStringIdentifier("foothills").value:
-    case makeCompileTimeStringIdentifier("hills").value:
-    case makeCompileTimeStringIdentifier("rolling_foothills").value:
-        return CatalogSpecimenKind::MacroRollingFoothills;
-    default:
-        return std::nullopt;
-    }
+struct CatalogSpecimenAliasEntry {
+    engine::stringIdentifier::StringIdentifier aliasIdentifier{};
+    std::string_view aliasText{};
+    CatalogSpecimenKind kind = CatalogSpecimenKind::RockBoulder;
+};
+
+[[nodiscard]] consteval CatalogSpecimenAliasEntry makeCatalogSpecimenAlias(std::string_view aliasText,
+                                                                           CatalogSpecimenKind kind) noexcept {
+    return CatalogSpecimenAliasEntry{
+        .aliasIdentifier = engine::stringIdentifier::makeCompileTimeStringIdentifier(aliasText),
+        .aliasText = aliasText,
+        .kind = kind,
+    };
 }
+
+inline constexpr std::array<CatalogSpecimenAliasEntry, 38U> catalogSpecimenAliases{{
+    makeCatalogSpecimenAlias("macro_mountain_range", CatalogSpecimenKind::MacroAlpineMassif),
+    makeCatalogSpecimenAlias("alpine", CatalogSpecimenKind::MacroAlpineMassif),
+    makeCatalogSpecimenAlias("highlands", CatalogSpecimenKind::MacroErodedHighlands),
+    makeCatalogSpecimenAlias("tableland", CatalogSpecimenKind::MacroFaultedTableland),
+    makeCatalogSpecimenAlias("caldera", CatalogSpecimenKind::MacroCalderaCone),
+    makeCatalogSpecimenAlias("caldera_cone", CatalogSpecimenKind::MacroCalderaCone),
+    makeCatalogSpecimenAlias("stratocone", CatalogSpecimenKind::MacroCalderaCone),
+    makeCatalogSpecimenAlias("alluvial", CatalogSpecimenKind::MacroAlluvialBasin),
+    makeCatalogSpecimenAlias("fluvial", CatalogSpecimenKind::MacroAlluvialBasin),
+    makeCatalogSpecimenAlias("alluvial_basin", CatalogSpecimenKind::MacroAlluvialBasin),
+    makeCatalogSpecimenAlias("delta", CatalogSpecimenKind::MacroAlluvialBasin),
+    makeCatalogSpecimenAlias("coastal", CatalogSpecimenKind::MacroCoastalHeadland),
+    makeCatalogSpecimenAlias("headland", CatalogSpecimenKind::MacroCoastalHeadland),
+    makeCatalogSpecimenAlias("coastal_headland", CatalogSpecimenKind::MacroCoastalHeadland),
+    makeCatalogSpecimenAlias("cliffs", CatalogSpecimenKind::MacroCoastalHeadland),
+    makeCatalogSpecimenAlias("dunes", CatalogSpecimenKind::MacroAeolianDunes),
+    makeCatalogSpecimenAlias("aeolian", CatalogSpecimenKind::MacroAeolianDunes),
+    makeCatalogSpecimenAlias("aeolian_dunes", CatalogSpecimenKind::MacroAeolianDunes),
+    makeCatalogSpecimenAlias("erg", CatalogSpecimenKind::MacroAeolianDunes),
+    makeCatalogSpecimenAlias("effusive", CatalogSpecimenKind::MacroEffusiveFissure),
+    makeCatalogSpecimenAlias("fissure", CatalogSpecimenKind::MacroEffusiveFissure),
+    makeCatalogSpecimenAlias("effusive_fissure", CatalogSpecimenKind::MacroEffusiveFissure),
+    makeCatalogSpecimenAlias("karst", CatalogSpecimenKind::MacroSolubleTowers),
+    makeCatalogSpecimenAlias("dissolution", CatalogSpecimenKind::MacroSolubleTowers),
+    makeCatalogSpecimenAlias("towers", CatalogSpecimenKind::MacroSolubleTowers),
+    makeCatalogSpecimenAlias("soluble_towers", CatalogSpecimenKind::MacroSolubleTowers),
+    makeCatalogSpecimenAlias("exfoliation", CatalogSpecimenKind::MacroExfoliationDome),
+    makeCatalogSpecimenAlias("dome", CatalogSpecimenKind::MacroExfoliationDome),
+    makeCatalogSpecimenAlias("periglacial", CatalogSpecimenKind::MacroExfoliationDome),
+    makeCatalogSpecimenAlias("exfoliation_dome", CatalogSpecimenKind::MacroExfoliationDome),
+    makeCatalogSpecimenAlias("alpine_gorge", CatalogSpecimenKind::MacroAlpineFaultGorge),
+    makeCatalogSpecimenAlias("gorge", CatalogSpecimenKind::MacroAlpineFaultGorge),
+    makeCatalogSpecimenAlias("bergsturz", CatalogSpecimenKind::MacroAlpineFaultGorge),
+    makeCatalogSpecimenAlias("alpine_fault_gorge", CatalogSpecimenKind::MacroAlpineFaultGorge),
+    makeCatalogSpecimenAlias("fault_gorge", CatalogSpecimenKind::MacroAlpineFaultGorge),
+    makeCatalogSpecimenAlias("foothills", CatalogSpecimenKind::MacroRollingFoothills),
+    makeCatalogSpecimenAlias("hills", CatalogSpecimenKind::MacroRollingFoothills),
+    makeCatalogSpecimenAlias("rolling_foothills", CatalogSpecimenKind::MacroRollingFoothills),
+}};
 
 inline constexpr std::array<engine::stringIdentifier::StringIdentifier, catalogSpecimenCount>
     catalogSpecimenStringIdentifiers = []() constexpr {
@@ -586,11 +583,31 @@ static_assert(engine::stringIdentifier::verifyUniqueStringIdentifierTable(
     [](const CatalogSpecimenDescriptor& descriptor) noexcept {
         return descriptor.identifier;
     }));
+static_assert(engine::stringIdentifier::verifyUniqueStringIdentifierTable(
+    catalogSpecimenAliases,
+    [](const CatalogSpecimenAliasEntry& entry) noexcept {
+        return entry.aliasIdentifier;
+    },
+    [](const CatalogSpecimenAliasEntry& entry) noexcept {
+        return entry.aliasText;
+    }));
+static_assert([]() constexpr {
+    for (const CatalogSpecimenAliasEntry& aliasEntry : catalogSpecimenAliases) {
+        for (const engine::stringIdentifier::StringIdentifier canonicalIdentifier : catalogSpecimenStringIdentifiers) {
+            if (aliasEntry.aliasIdentifier == canonicalIdentifier) {
+                return false;
+            }
+        }
+    }
+    return true;
+}());
 
 [[nodiscard]] constexpr std::optional<CatalogSpecimenKind> findCatalogSpecimenByStringIdentifier(
     engine::stringIdentifier::StringIdentifier identifier) noexcept {
-    if (const auto aliasKind = findCatalogSpecimenAliasByStringIdentifier(identifier); aliasKind.has_value()) {
-        return aliasKind;
+    for (const CatalogSpecimenAliasEntry& aliasEntry : catalogSpecimenAliases) {
+        if (aliasEntry.aliasIdentifier == identifier) {
+            return aliasEntry.kind;
+        }
     }
     for (std::size_t index = 0U; index < catalogSpecimenCount; ++index) {
         if (catalogSpecimenStringIdentifiers[index] == identifier) {
@@ -604,8 +621,10 @@ static_assert(engine::stringIdentifier::verifyUniqueStringIdentifierTable(
     std::string_view identifier) noexcept {
     const engine::stringIdentifier::StringIdentifier targetIdentifier =
         engine::stringIdentifier::hashStringIdentifier(identifier);
-    if (const auto aliasKind = findCatalogSpecimenAliasByStringIdentifier(targetIdentifier); aliasKind.has_value()) {
-        return aliasKind;
+    for (const CatalogSpecimenAliasEntry& aliasEntry : catalogSpecimenAliases) {
+        if (aliasEntry.aliasIdentifier == targetIdentifier && aliasEntry.aliasText == identifier) {
+            return aliasEntry.kind;
+        }
     }
     for (std::size_t index = 0U; index < catalogSpecimenCount; ++index) {
         if (catalogSpecimenStringIdentifiers[index] == targetIdentifier &&

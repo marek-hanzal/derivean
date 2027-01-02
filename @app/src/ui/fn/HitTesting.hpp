@@ -37,11 +37,15 @@ namespace derivean::application::ui {
     using engine::stringIdentifier::makeCompileTimeStringIdentifier;
     switch (hashStringIdentifier(tagName).value) {
     case makeCompileTimeStringIdentifier("button").value:
+        return tagName == "button";
     case makeCompileTimeStringIdentifier("input").value:
+        return tagName == "input";
     case makeCompileTimeStringIdentifier("select").value:
+        return tagName == "select";
     case makeCompileTimeStringIdentifier("label").value:
+        return tagName == "label";
     case makeCompileTimeStringIdentifier("a").value:
-        return true;
+        return tagName == "a";
     default:
         return false;
     }
@@ -52,23 +56,39 @@ namespace derivean::application::ui {
     using engine::stringIdentifier::makeCompileTimeStringIdentifier;
     switch (hashStringIdentifier(identifier).value) {
     case makeCompileTimeStringIdentifier("details").value:
+        return identifier == "details";
     case makeCompileTimeStringIdentifier("timeline").value:
+        return identifier == "timeline";
     case makeCompileTimeStringIdentifier("setup").value:
+        return identifier == "setup";
     case makeCompileTimeStringIdentifier("guide").value:
+        return identifier == "guide";
     case makeCompileTimeStringIdentifier("pauseMenu").value:
+        return identifier == "pauseMenu";
     case makeCompileTimeStringIdentifier("archiveBrowser").value:
+        return identifier == "archiveBrowser";
     case makeCompileTimeStringIdentifier("shade").value:
+        return identifier == "shade";
     case makeCompileTimeStringIdentifier("storageNotice").value:
+        return identifier == "storageNotice";
     case makeCompileTimeStringIdentifier("feedback").value:
+        return identifier == "feedback";
     case makeCompileTimeStringIdentifier("legendPanel").value:
+        return identifier == "legendPanel";
     case makeCompileTimeStringIdentifier("mapLayersPanel").value:
+        return identifier == "mapLayersPanel";
     case makeCompileTimeStringIdentifier("archetypesPanel").value:
+        return identifier == "archetypesPanel";
     case makeCompileTimeStringIdentifier("poiPopover").value:
+        return identifier == "poiPopover";
     case makeCompileTimeStringIdentifier("bolidePopover").value:
+        return identifier == "bolidePopover";
     case makeCompileTimeStringIdentifier("archetypePopover").value:
+        return identifier == "archetypePopover";
     case makeCompileTimeStringIdentifier("surfaceInspectorOverlay").value:
+        return identifier == "surfaceInspectorOverlay";
     case makeCompileTimeStringIdentifier("surfaceTimeScaleControls").value:
-        return true;
+        return identifier == "surfaceTimeScaleControls";
     default:
         return false;
     }

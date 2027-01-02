@@ -1,6 +1,6 @@
-// Cohesive embedded resource bundle verification suite (260 lines): verifies decompression latency,
-// alignment, payload headers, StringIdentifier/path lookup parity, filter round-trip, corruption rejection, and
-// concurrency.
+// Cohesive embedded resource bundle verification suite (305 lines): verifies decompression latency,
+// alignment, payload headers, StringIdentifier/path lookup parity, filter round-trip, corruption & collision rejection,
+// and concurrency.
 #include "GpuContractTests.hpp"
 
 #include "resource/fn/ApplicationResources.hpp"
@@ -98,6 +98,34 @@ constexpr double maximumAllowedDecompressionMilliseconds = 15.0;
     return !bundleMetrics.decompressionSucceeded && missingView.isEmpty();
 }
 
+[[nodiscard]] bool verifyDuplicateIdentifierBundleRejection() {
+    const std::string_view payload = "duplicate-identifier-test-payload";
+    std::vector<std::uint8_t> compressedBytes(ZSTD_compressBound(payload.size()), 0U);
+    const std::size_t compressedSize =
+        ZSTD_compress(compressedBytes.data(), compressedBytes.size(), payload.data(), payload.size(), 3);
+    if (ZSTD_isError(compressedSize) != 0U) {
+        std::fprintf(stderr, "[embedded-resources] Failed to compress duplicate-identifier test fixture.\n");
+        return false;
+    }
+    compressedBytes.resize(compressedSize);
+    constexpr engine::stringIdentifier::StringIdentifier collidingIdentifier =
+        engine::stringIdentifier::makeCompileTimeStringIdentifier("collision-slot");
+    const std::array<terrain::EmbeddedResourceManifestEntry, 2U> collidingEntries{{
+        {"first/entry.bin", 0U, payload.size(), terrain::EmbeddedResourceFilterKind::None, collidingIdentifier},
+        {"second/entry.bin", 0U, payload.size(), terrain::EmbeddedResourceFilterKind::None, collidingIdentifier},
+    }};
+    const terrain::EmbeddedResourceBundle collidingBundle(terrain::EmbeddedResourceBundleDescriptor{
+        .bundleName = "CollidingIdentifierTestBundle",
+        .compressedBytes = compressedBytes,
+        .totalUncompressedSizeBytes = payload.size(),
+        .manifestEntries = collidingEntries,
+    });
+    const terrain::EmbeddedResourceBundleMetrics bundleMetrics = collidingBundle.metrics();
+    return !bundleMetrics.decompressionSucceeded &&
+           collidingBundle.findResourceByIdentifier(collidingIdentifier).isEmpty() &&
+           collidingBundle.findResource("first/entry.bin").isEmpty();
+}
+
 [[nodiscard]] bool verifyConcurrentBundleLookup() {
     const std::string_view firstPayload = "alpha-shader-payload-0123456789";
     const std::string_view secondPayload = "beta-interface-payload-9876543210";
@@ -142,14 +170,29 @@ constexpr double maximumAllowedDecompressionMilliseconds = 15.0;
     for (std::size_t workerIndex = 0U; workerIndex < workerCount; ++workerIndex) {
         workers.emplace_back([&]() {
             startGate.arrive_and_wait();
+            constexpr engine::stringIdentifier::StringIdentifier alphaIdentifier =
+                engine::stringIdentifier::makeCompileTimeStringIdentifier("alpha.bin");
+            constexpr engine::stringIdentifier::StringIdentifier betaIdentifier =
+                engine::stringIdentifier::makeCompileTimeStringIdentifier("beta.bin");
             const terrain::EmbeddedResourceView alphaView = concurrentBundle.findResource("alpha.bin");
+            const terrain::EmbeddedResourceView alphaByIdentifierView =
+                concurrentBundle.findResourceByIdentifier(alphaIdentifier);
             const std::span<const std::byte> betaBytes = concurrentBundle.findResourceBytes("beta.bin");
-            const bool alphaOk = !alphaView.isEmpty() && isSixteenByteAligned(alphaView.dataPointer) &&
+            const std::span<const std::byte> betaByIdentifierBytes =
+                concurrentBundle.findResourceBytesByIdentifier(betaIdentifier);
+            const bool alphaOk = !alphaView.isEmpty() && alphaByIdentifierView.dataPointer == alphaView.dataPointer &&
+                                 alphaByIdentifierView.byteCount == alphaView.byteCount &&
+                                 isSixteenByteAligned(alphaView.dataPointer) &&
                                  alphaView.byteCount == firstPayload.size() &&
                                  std::memcmp(alphaView.dataPointer, firstPayload.data(), firstPayload.size()) == 0;
             const bool betaOk = betaBytes.size() == secondPayload.size() &&
+                                betaByIdentifierBytes.data() == betaBytes.data() &&
+                                betaByIdentifierBytes.size() == betaBytes.size() &&
                                 std::memcmp(betaBytes.data(), secondPayload.data(), secondPayload.size()) == 0;
-            if (!alphaOk || !betaOk || !concurrentBundle.findResource("missing.bin").isEmpty()) {
+            if (!alphaOk || !betaOk || !concurrentBundle.findResource("missing.bin").isEmpty() ||
+                !concurrentBundle
+                     .findResourceByIdentifier(engine::stringIdentifier::makeCompileTimeStringIdentifier("missing.bin"))
+                     .isEmpty()) {
                 allWorkersMatched.store(false, std::memory_order_relaxed);
             }
         });
@@ -255,7 +298,8 @@ bool verifyEmbeddedResourceBundles(render::device::GraphicsDevice&) {
         return false;
     }
 
-    return verifySixteenBitFilterRoundTrip() && verifyCorruptedBundleRejection() && verifyConcurrentBundleLookup();
+    return verifySixteenBitFilterRoundTrip() && verifyCorruptedBundleRejection() &&
+           verifyDuplicateIdentifierBundleRejection() && verifyConcurrentBundleLookup();
 }
 
 } // namespace derivean::application::test

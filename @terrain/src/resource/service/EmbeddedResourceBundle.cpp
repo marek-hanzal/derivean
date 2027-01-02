@@ -32,10 +32,6 @@ void EmbeddedResourceBundle::ensureDecompressed() const noexcept {
                         .resourceIdentifier = identifier,
                         .manifestIndex = entryIndex,
                     });
-                    if constexpr (engine::stringIdentifier::isDebugStringIdentifierRegistryEnabled()) {
-                        static_cast<void>(
-                            engine::stringIdentifier::registerDebugStringIdentifier(identifier, entry.resourcePath));
-                    }
                 }
                 std::ranges::sort(sortedHashIndex_,
                                   [](const IndexedManifestEntry& left, const IndexedManifestEntry& right) noexcept {
@@ -51,12 +47,26 @@ void EmbeddedResourceBundle::ensureDecompressed() const noexcept {
                                      static_cast<unsigned long long>(sortedHashIndex_[index].resourceIdentifier.value),
                                      static_cast<int>(descriptor_.bundleName.size()), descriptor_.bundleName.data());
                         sortedHashIndex_.clear();
+                        alignedStorage_.reset();
+                        alignedBaseOffset_ = 0U;
                         decompressionSucceeded_ = false;
                         break;
                     }
                 }
+                if (decompressionSucceeded_) {
+                    if constexpr (engine::stringIdentifier::isDebugStringIdentifierRegistryEnabled()) {
+                        for (const IndexedManifestEntry& indexedEntry : sortedHashIndex_) {
+                            const EmbeddedResourceManifestEntry& manifestEntry =
+                                descriptor_.manifestEntries[indexedEntry.manifestIndex];
+                            static_cast<void>(engine::stringIdentifier::registerDebugStringIdentifier(
+                                indexedEntry.resourceIdentifier, manifestEntry.resourcePath));
+                        }
+                    }
+                }
             } catch (...) {
                 sortedHashIndex_.clear();
+                alignedStorage_.reset();
+                alignedBaseOffset_ = 0U;
                 decompressionSucceeded_ = false;
             }
         }

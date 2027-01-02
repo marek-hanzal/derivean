@@ -14,35 +14,41 @@ namespace derivean::engine::surfaceInspection {
 namespace {
 
 [[nodiscard]] constexpr bool isStructuralBaseMesoOperator(
-    stringIdentifier::StringIdentifier operatorIdentifier) noexcept {
-    return operatorIdentifier == stringIdentifier::makeCompileTimeStringIdentifier("tectonicUplift") ||
-           operatorIdentifier == stringIdentifier::makeCompileTimeStringIdentifier("bedrockStratigraphy");
+    std::string_view operatorName, stringIdentifier::StringIdentifier operatorIdentifier) noexcept {
+    if (operatorIdentifier == stringIdentifier::makeCompileTimeStringIdentifier("tectonicUplift")) {
+        return operatorName == "tectonicUplift";
+    }
+    if (operatorIdentifier == stringIdentifier::makeCompileTimeStringIdentifier("bedrockStratigraphy")) {
+        return operatorName == "bedrockStratigraphy";
+    }
+    return false;
 }
 
-[[nodiscard]] std::string_view displayOperatorToken(std::string_view operatorName) noexcept {
-    switch (stringIdentifier::hashStringIdentifier(operatorName).value) {
+[[nodiscard]] std::string_view displayOperatorToken(std::string_view operatorName,
+                                                    stringIdentifier::StringIdentifier operatorIdentifier) noexcept {
+    switch (operatorIdentifier.value) {
     case stringIdentifier::makeCompileTimeStringIdentifier("hydraulicErosion").value:
-        return "Hyd";
+        return operatorName == "hydraulicErosion" ? "Hyd" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("thermalTalus").value:
-        return "Tal";
+        return operatorName == "thermalTalus" ? "Tal" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("glacialTrough").value:
-        return "Glc";
+        return operatorName == "glacialTrough" ? "Glc" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("aeolianTransport").value:
-        return "Aeo";
+        return operatorName == "aeolianTransport" ? "Aeo" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("coastalAbrasion").value:
-        return "Cst";
+        return operatorName == "coastalAbrasion" ? "Cst" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("effusiveFlow").value:
-        return "Eff";
+        return operatorName == "effusiveFlow" ? "Eff" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("karstDissolution").value:
-        return "Krs";
+        return operatorName == "karstDissolution" ? "Krs" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("massWasting").value:
-        return "Lnd";
+        return operatorName == "massWasting" ? "Lnd" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("freezeThawExfoliation").value:
-        return "Exf";
+        return operatorName == "freezeThawExfoliation" ? "Exf" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("tectonicUplift").value:
-        return "Tec";
+        return operatorName == "tectonicUplift" ? "Tec" : operatorName;
     case stringIdentifier::makeCompileTimeStringIdentifier("bedrockStratigraphy").value:
-        return "Str";
+        return operatorName == "bedrockStratigraphy" ? "Str" : operatorName;
     default:
         return operatorName;
     }
@@ -93,31 +99,33 @@ std::string summarizeActiveMesoOperatorsCompact(const LiveMesoInspectionSample& 
     std::size_t shownCount = 0U;
     std::size_t sculptingTotalCount = 0U;
     for (const MesoOperatorInspection& entry : liveMeso.activeOperators) {
-        if (!isStructuralBaseMesoOperator(stringIdentifier::hashStringIdentifier(entry.operatorName))) {
-            ++sculptingTotalCount;
-        }
-    }
-    for (const MesoOperatorInspection& entry : liveMeso.activeOperators) {
-        if (isStructuralBaseMesoOperator(stringIdentifier::hashStringIdentifier(entry.operatorName))) {
+        const stringIdentifier::StringIdentifier operatorIdentifier =
+            stringIdentifier::hashStringIdentifier(entry.operatorName);
+        if (isStructuralBaseMesoOperator(entry.operatorName, operatorIdentifier)) {
             continue;
         }
-        if (shownCount >= 4U) {
-            summary += std::format(" +{}", sculptingTotalCount - shownCount);
-            break;
+        ++sculptingTotalCount;
+        if (shownCount < 4U) {
+            if (!summary.empty()) {
+                summary += ' ';
+            }
+            summary += std::format("{}{:.2f}({})", displayOperatorToken(entry.operatorName, operatorIdentifier),
+                                   entry.weight, entry.iterationCount);
+            ++shownCount;
         }
-        if (!summary.empty()) {
-            summary += ' ';
-        }
-        summary +=
-            std::format("{}{:.2f}({})", displayOperatorToken(entry.operatorName), entry.weight, entry.iterationCount);
-        ++shownCount;
+    }
+    if (sculptingTotalCount > shownCount) {
+        summary += std::format(" +{}", sculptingTotalCount - shownCount);
     }
     if (summary.empty()) {
         for (const MesoOperatorInspection& entry : liveMeso.activeOperators) {
             if (!summary.empty()) {
                 summary += ' ';
             }
-            summary += std::format("{}{:.2f}", displayOperatorToken(entry.operatorName), entry.weight);
+            const stringIdentifier::StringIdentifier operatorIdentifier =
+                stringIdentifier::hashStringIdentifier(entry.operatorName);
+            summary +=
+                std::format("{}{:.2f}", displayOperatorToken(entry.operatorName, operatorIdentifier), entry.weight);
         }
     }
     return summary;

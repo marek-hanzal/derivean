@@ -2,6 +2,7 @@
 
 #include "string-identifier/service/StringIdentifierDebugRegistry.hpp"
 
+#include <cstdio>
 #include <format>
 
 namespace derivean::engine::stringIdentifier {
@@ -14,7 +15,7 @@ std::string formatStringIdentifierHexadecimal(StringIdentifier identifier) {
 
 namespace {
 
-[[nodiscard]] StringIdentifierDebugRegistry& sharedDebugStringIdentifierRegistry() noexcept {
+[[nodiscard]] StringIdentifierDebugRegistry& sharedDebugStringIdentifierRegistry() {
     static StringIdentifierDebugRegistry registry;
     return registry;
 }
@@ -31,7 +32,13 @@ StringIdentifierRegistrationOutcome registerDebugStringIdentifier(StringIdentifi
 }
 
 StringIdentifier registerDebugStringIdentifier(CompileTimeStringIdentifier symbol) noexcept {
-    static_cast<void>(registerDebugStringIdentifier(symbol.identifier, symbol.debugTextView()));
+    const std::string_view debugText = symbol.debugTextView();
+    const StringIdentifierRegistrationOutcome outcome = registerDebugStringIdentifier(symbol.identifier, debugText);
+    if (outcome == StringIdentifierRegistrationOutcome::CollisionDetected) {
+        std::fprintf(stderr, "[string-identifier] Hash collision detected for 0x%016llX ('%.*s')\n",
+                     static_cast<unsigned long long>(symbol.identifier.value), static_cast<int>(debugText.size()),
+                     debugText.data());
+    }
     return symbol.identifier;
 }
 
@@ -47,11 +54,18 @@ std::string formatDebugStringIdentifier(StringIdentifier identifier) {
 }
 
 std::size_t debugStringIdentifierRegistryEntryCount() noexcept {
-    return sharedDebugStringIdentifierRegistry().registeredCount();
+    try {
+        return sharedDebugStringIdentifierRegistry().registeredCount();
+    } catch (...) {
+        return 0U;
+    }
 }
 
 void clearDebugStringIdentifierRegistry() noexcept {
-    sharedDebugStringIdentifierRegistry().clear();
+    try {
+        sharedDebugStringIdentifierRegistry().clear();
+    } catch (...) {
+    }
 }
 
 #endif
