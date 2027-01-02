@@ -185,7 +185,9 @@ bool evolveColumnSedimentDiagenesis(planetColumns::PlanetColumns& columns, doubl
                             }
                             silicaCementedMask |= (1ULL << (index - blockBegin));
                         }
-                        stratigraphyMutated = true;
+                        if (diagenesisOutput.anyHorizonMutated) {
+                            stratigraphyMutated = true;
+                        }
                     }
 
                     if (detail::applySurfaceThermalAndMagmaticLithologyReset(

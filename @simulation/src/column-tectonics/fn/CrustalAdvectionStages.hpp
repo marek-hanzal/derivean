@@ -32,6 +32,11 @@ void prepareCrustalAdvectionEdges(const planetColumns::PlanetColumns& columns,
                                   std::size_t edgeChunkSize, CrustalAdvectionWorkspace& workspace,
                                   core::WorkQueue* workQueue);
 
+[[nodiscard]] double computeMaximumSubstepCellOutflowFraction(const planetColumns::PlanetColumns& columns,
+                                                              std::size_t cellChunkSize,
+                                                              CrustalAdvectionWorkspace& workspace,
+                                                              core::WorkQueue* workQueue);
+
 [[nodiscard]] CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
     const planetColumns::PlanetColumns& columns, const planetColumns::CompactColumnGridGeometry& compactGeometry,
     std::span<const double> edgeRiftOpeningFactor, double substepDuration, double gravity, double felsicBuoyancyDensity,
@@ -40,12 +45,10 @@ void prepareCrustalAdvectionEdges(const planetColumns::PlanetColumns& columns,
     double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
     double precomputedPlanetaryHydrationFraction = -1.0);
 
-[[nodiscard]] std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& columns,
-                                                                  const CrustalAdvectionSubstepFlags& substepFlags,
-                                                                  std::size_t cellChunkSize,
-                                                                  CrustalAdvectionWorkspace& workspace,
-                                                                  core::WorkQueue* workQueue,
-                                                                  std::uint8_t candidateLithologyMask = 0xFFU);
+[[nodiscard]] std::uint8_t computeCrustalAdvectionLimitersSubstep(
+    const planetColumns::PlanetColumns& columns, const CrustalAdvectionSubstepFlags& substepFlags,
+    std::size_t cellChunkSize, CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue,
+    std::uint8_t candidateLithologyMask = 0xFFU, StratigraphyBatchControl batchControl = {});
 
 void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                                    const CrustalAdvectionSubstepFlags& substepFlags,
@@ -53,6 +56,8 @@ void commitCrustalAdvectionSubstep(planetColumns::PlanetColumns& columns,
                                    std::size_t cellChunkSize, CrustalAdvectionWorkspace& workspace,
                                    ColumnTectonicsStepSummary& summary, core::WorkQueue* workQueue,
                                    ColumnSurfaceResurfacingOutput* surfaceResurfacingOut = nullptr,
-                                   double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds);
+                                   double elapsedSeconds = chronology::planetGenerationEnd.epochSeconds,
+                                   bool accumulateDifferentiationInputs = false,
+                                   StratigraphyBatchControl batchControl = {});
 
 } // namespace derivean::simulation::columnTectonics::detail

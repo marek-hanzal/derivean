@@ -35,6 +35,7 @@ InitializedPlateVelocitySystem initializePlateVelocitySystem(
     workspace.edgeEffectiveStressPascals.resize(edgeCount);
     workspace.chunkMaximumLogViscosityChange.resize(edgeChunkCount);
     workspace.chunkLogViscosityChangeSquaredSum.resize(edgeChunkCount);
+    workspace.chunkUnconvergedEdgeCount.resize(edgeChunkCount);
     workspace.chunkShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkTopologyShiftedEdgeCount.resize(edgeChunkCount);
     workspace.chunkTopologyRupturedEdgeCount.resize(edgeChunkCount);

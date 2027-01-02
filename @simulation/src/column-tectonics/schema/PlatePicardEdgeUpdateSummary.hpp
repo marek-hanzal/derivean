@@ -8,6 +8,7 @@ namespace derivean::simulation::columnTectonics {
 struct PlatePicardEdgeUpdateSummary {
     double globalMaximumLogChange = 0.0;
     double rootMeanSquareLogChange = 0.0;
+    std::size_t unconvergedEdgeCount = 0U;
     std::size_t shiftedEdgeCount = 0U;
     std::size_t topologyShiftedEdgeCount = 0U;
     std::size_t topologyRupturedEdgeCount = 0U;

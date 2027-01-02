@@ -67,10 +67,15 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
         const core::Vector3Double plateVelocityNeighbor = resolvePlateVelocity(neighborIndex);
         const double plateConvergence = core::computeDotProduct(plateVelocitySelf, tangent) +
                                         core::computeDotProduct(plateVelocityNeighbor, neighborTangent);
-        // Require actual non-divergent plate motion so stationary passive margins and broad mantle downwellings
-        // cannot self-bootstrap 360-degree ring subduction; weak mantle-convergence seeding acts strictly on
-        // pre-localized damaged boundaries.
-        if (plateConvergence < -1.0e-12) {
+        // Require actual non-divergent plate motion with a C^1 smoothstep across [-2e-12, 0] m/s so stationary
+        // passive margins and broad mantle downwellings cannot self-bootstrap 360-degree ring subduction, while
+        // marginal trench edges crossing zero convergence never trigger a discontinuous slab-pull step cliff.
+        constexpr double nonDivergentPlateConvergenceStartMetersPerSecond = -2.0e-12;
+        constexpr double nonDivergentPlateConvergenceFullMetersPerSecond = 0.0;
+        const double nonDivergentPlateGate =
+            math::evaluateSmoothStep(nonDivergentPlateConvergenceStartMetersPerSecond,
+                                     nonDivergentPlateConvergenceFullMetersPerSecond, plateConvergence);
+        if (!(nonDivergentPlateGate > 0.0)) {
             continue;
         }
         if (!hasMantleVelocitySelf) {
@@ -94,7 +99,8 @@ CellSlabDrivingForces accumulateCellSlabDrivingForces(
             continue;
         }
         const double convergenceGate =
-            netConvergence / (netConvergence + slabPullConvergenceReferenceVelocityMetersPerSecond);
+            nonDivergentPlateGate *
+            (netConvergence / (netConvergence + slabPullConvergenceReferenceVelocityMetersPerSecond));
         const double elevationNeighbor = columns.elevationMeters[neighborIndex];
 
         const double canonicalPolarity =

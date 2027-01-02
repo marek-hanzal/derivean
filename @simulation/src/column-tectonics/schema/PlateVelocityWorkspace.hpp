@@ -43,9 +43,13 @@ struct PlateVelocityWorkspace {
     std::vector<core::Vector3Double> committedSlabPullForces;
     std::vector<core::Vector3Double> refreshedSlabPullForces;
     std::vector<double> refreshedSlabDragStiffness;
+    std::vector<core::Vector3Double> previousSlabPullResidual;
+    std::vector<double> previousSlabRelaxationWeight;
+    bool hasPreviousSlabPullResidual = false;
 
     std::vector<double> chunkMaximumLogViscosityChange;
     std::vector<double> chunkLogViscosityChangeSquaredSum;
+    std::vector<std::uint32_t> chunkUnconvergedEdgeCount;
     std::vector<std::uint32_t> chunkShiftedEdgeCount;
     std::vector<std::uint32_t> chunkTopologyShiftedEdgeCount;
     std::vector<std::uint32_t> chunkTopologyRupturedEdgeCount;
@@ -122,6 +126,8 @@ struct PlateVelocityWorkspace {
         scratchMemory::borrowPooledVector(committedSlabPullForces, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(refreshedSlabPullForces, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(refreshedSlabDragStiffness, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(previousSlabPullResidual, minimumColumnCapacity);
+        scratchMemory::borrowPooledVector(previousSlabRelaxationWeight, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(cellBackArcWeakening, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(cellBackArcWeakeningScratch, minimumColumnCapacity);
         scratchMemory::borrowPooledVector(cellBackArcSourceStrength, minimumColumnCapacity);
@@ -177,6 +183,8 @@ struct PlateVelocityWorkspace {
         scratchMemory::returnPooledVector(committedSlabPullForces);
         scratchMemory::returnPooledVector(refreshedSlabPullForces);
         scratchMemory::returnPooledVector(refreshedSlabDragStiffness);
+        scratchMemory::returnPooledVector(previousSlabPullResidual);
+        scratchMemory::returnPooledVector(previousSlabRelaxationWeight);
         scratchMemory::returnPooledVector(cellBackArcWeakening);
         scratchMemory::returnPooledVector(cellBackArcWeakeningScratch);
         scratchMemory::returnPooledVector(cellBackArcSourceStrength);

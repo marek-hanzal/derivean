@@ -139,7 +139,7 @@ inline constexpr double cratonicFelsicStiffeningScaleMeters = 20'000.0;
 // Solved self-consistently in warm-started Picard iterations; advected plastic damage D grows with mesh-independent
 // fault plastic slip rate v_slip = eps_dot_plastic * d_e normalized by physical weakening offset L_weak = 48 km
 // (canceling edge center distance d_e identically across L4..L7) and anneals thermally via Bercovici & Ricard (2014).
-inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 24U;
+inline constexpr std::uint32_t viscoPlasticPicardIterationCount = 16U;
 inline constexpr double tectonicEffectiveYieldCohesionPascals = 1.9e6;
 inline constexpr double tectonicEffectiveYieldSaturationPascals = 19.0e6;
 inline constexpr double tectonicEffectiveYieldOverburdenScalePascals = 300.0e6;
@@ -199,7 +199,7 @@ inline constexpr double maximumNumericalPlateSpeedMetersPerSecond = 0.50 / chron
 // Matrix-free two-level rigid-plate-preconditioned PCG & conservative van Leer MC TVD crustal advection CFL parameters.
 inline constexpr std::uint32_t maximumPlateVelocitySolverIterations = 400U;
 inline constexpr double plateVelocitySolverRelativeTolerance = 2.0e-4;
-inline constexpr double crustalAdvectionCflNumber = 0.22;
+inline constexpr double crustalAdvectionCflNumber = 0.36;
 inline constexpr std::uint32_t maximumCrustalAdvectionSubsteps = 256U;
 
 // Lower-crustal ductile silicate creep viscosity evaluated via shared Karato & Wu (1993) / Gleason & Tullis (1995) /

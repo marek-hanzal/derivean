@@ -145,17 +145,6 @@ void differentiateCrustalColumnsSubstep(planetColumns::PlanetColumns& columns, d
                 workspace.cellBaseActivityFlags[cellIndex] = 0U;
                 workspace.cellHasOverridingArc[cellIndex] = 0U;
                 workspace.cellArcTargetCount[cellIndex] = 0U;
-                workspace.cellArcheanTtgMass[cellIndex] = 0.0;
-                workspace.cellArcheanTtgMeltedBasaltMass[cellIndex] = 0.0;
-                workspace.cellRidgeEmplacedMass[cellIndex] = 0.0;
-                workspace.cellLocalRecycledBasaltMass[cellIndex] = 0.0;
-                workspace.cellLocalRecycledFelsicMass[cellIndex] = 0.0;
-                workspace.cellLocalSubductedIronFraction[cellIndex] = 0.0;
-                workspace.cellDelaminatedBasaltMass[cellIndex] = 0.0;
-                workspace.cellDelaminatedSurfaceIronMass[cellIndex] = 0.0;
-                workspace.cellSegregatedCoreIronEnergy[cellIndex] = 0.0;
-                workspace.cellDelaminatedLithosphereMeters[cellIndex] = 0.0;
-                workspace.cellLocalSubductionVolatileRecycleFraction[cellIndex] = 0.0;
 
                 CellDifferentiationDelta delta{};
                 if (cellIndex < parameters.cellEdgeSubductedBasaltMassKilograms.size()) {

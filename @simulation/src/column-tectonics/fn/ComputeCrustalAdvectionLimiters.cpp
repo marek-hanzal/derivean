@@ -1,5 +1,5 @@
 // Cohesive Pass-3 crustal advection positivity limiters, pre-commit column snapshots, and active trace/stratigraphy
-// constituent bitmasks (271 lines).
+// constituent bitmasks (333 lines).
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
 #include "column-stratigraphy/fn/ColumnStratigraphyAdvection.hpp"
@@ -17,7 +17,8 @@ namespace derivean::simulation::columnTectonics::detail {
 std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetColumns& columns,
                                                     const CrustalAdvectionSubstepFlags& substepFlags,
                                                     std::size_t cellChunkSize, CrustalAdvectionWorkspace& workspace,
-                                                    core::WorkQueue* workQueue, std::uint8_t candidateLithologyMask) {
+                                                    core::WorkQueue* workQueue, std::uint8_t candidateLithologyMask,
+                                                    StratigraphyBatchControl batchControl) {
     constexpr double felsicDensity = planetColumns::referenceFelsicDensityKilogramsPerCubicMeter;
     const auto& grid = *columns.grid;
     const std::uint32_t cellCount = columns.columnCount();
@@ -183,21 +184,105 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     };
                 }
 
-                const double maximumOutBasalt = 0.45 * basaltMass;
-                const double maximumOutFelsic = 0.45 * felsicMass;
-                const double maximumOutSurfaceIron = 0.45 * surfaceIronMass;
+                double maximumOutBasalt = 0.45 * basaltMass;
+                double maximumOutFelsic = 0.45 * felsicMass;
+                double maximumOutSurfaceIron = 0.45 * surfaceIronMass;
                 const double maximumOutKeel = 0.45 * columns.cratonicKeelThicknessMeters[cellIndex] * cellArea;
                 const double maximumReturnMantle = 0.20 * mantleMass;
+
+                std::uint8_t stratigraphyConstituentMask = 0U;
+                if (!batchControl.useBatchedStratigraphy || batchControl.isBatchStartSubstep) {
+                    if (columns.coarseSiliciclasticMassKilograms[cellIndex] > 0.0 ||
+                        columns.fineSiliciclasticMassKilograms[cellIndex] > 0.0) {
+                        stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentClasticBit;
+                    }
+                    if (columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] > 0.0) {
+                        stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentCarbonateBit;
+                    }
+                    if (!hasCachedEvaporiteAndSoluteTotals || columns.evaporiteThicknessMeters[cellIndex] > 0.0 ||
+                        evaporiteTotalsPointer[cellIndex] > 0.0) {
+                        stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentEvaporiteBit;
+                    }
+                    if (surfaceIronMass > 0.0) {
+                        stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentSurfaceIronBit;
+                    }
+                    if (columns.crustalPoreFluidMassKilograms[cellIndex] > 0.0) {
+                        stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentPoreFluidBit;
+                    }
+                    if (!hasCachedEvaporiteAndSoluteTotals || dissolvedCarbonateTotalsPointer[cellIndex] > 0.0 ||
+                        dissolvedSilicaTotalsPointer[cellIndex] > 0.0 ||
+                        dissolvedHaliteTotalsPointer[cellIndex] > 0.0) {
+                        stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentDissolvedSoluteBit;
+                    }
+                } else {
+                    stratigraphyConstituentMask =
+                        workspace.cellStratigraphyBatchState[cellIndex].batchStartStratigraphyConstituentMask;
+                }
+
+                if (batchControl.useBatchedStratigraphy) {
+                    auto& batch = workspace.cellStratigraphyBatchState[cellIndex];
+                    if (batchControl.isBatchStartSubstep) {
+                        batch = CellStratigraphyBatchState{
+                            .batchStartBasaltMassKilograms = basaltMass,
+                            .batchStartFelsicMassKilograms = felsicMass,
+                            .batchStartSurfaceIronMassKilograms = surfaceIronMass,
+                            .batchStartAvailableBasalFelsicMassKilograms = -1.0,
+                            .batchStartStratigraphyConstituentMask = stratigraphyConstituentMask,
+                        };
+                    }
+                    constexpr double maximumBatchOutflowFraction = 0.92;
+                    const double remainingBatchBasalt =
+                        std::max(0.0, maximumBatchOutflowFraction * batch.batchStartBasaltMassKilograms -
+                                          (batch.accumulatedOutgoingBasaltAdvectKilograms +
+                                           batch.accumulatedSubductedBasaltKilograms));
+                    const double remainingBatchFelsic =
+                        std::max(0.0, maximumBatchOutflowFraction * batch.batchStartFelsicMassKilograms -
+                                          (batch.accumulatedOutgoingFelsicAdvectKilograms +
+                                           batch.accumulatedOutgoingOffscrapedFelsicKilograms +
+                                           batch.accumulatedSubductedVeneerFelsicKilograms));
+                    const double remainingBatchIron =
+                        std::max(0.0, maximumBatchOutflowFraction * batch.batchStartSurfaceIronMassKilograms -
+                                          (batch.accumulatedOutgoingIronAdvectKilograms +
+                                           batch.accumulatedSubductedSurfaceIronKilograms));
+                    maximumOutBasalt = std::min(maximumOutBasalt, remainingBatchBasalt);
+                    maximumOutFelsic = std::min(maximumOutFelsic, remainingBatchFelsic);
+                    maximumOutSurfaceIron = std::min(maximumOutSurfaceIron, remainingBatchIron);
+                }
 
                 double spreadDonorLimiter = 1.0;
                 double spreadReceiverLimiter = 1.0;
                 if (hasAnyActiveOrogen) {
                     const double excessDonorMass =
                         workspace.cellEffectiveExcessOrogenMeters[cellIndex] * felsicDensity * cellArea;
-                    const double availableBasalFelsicMass =
-                        columnStratigraphy::computeAvailableCrystallineFelsicMassPerAreaKilogramsPerSquareMeter(
-                            columns.stratigraphy, cellIndex) *
-                        cellArea;
+                    double availableBasalFelsicMass = 0.0;
+                    if (batchControl.useBatchedStratigraphy) {
+                        auto& batch = workspace.cellStratigraphyBatchState[cellIndex];
+                        if (batch.batchStartAvailableBasalFelsicMassKilograms < 0.0) {
+                            batch.batchStartAvailableBasalFelsicMassKilograms =
+                                columnStratigraphy::computeAvailableCrystallineFelsicMassPerAreaKilogramsPerSquareMeter(
+                                    columns.stratigraphy, cellIndex) *
+                                cellArea;
+                        }
+                        const double plannedSubstepOutFelsic = std::min(outgoingFelsic, maximumOutFelsic);
+                        const double worstTotalOutFelsic = batch.accumulatedOutgoingFelsicAdvectKilograms +
+                                                           batch.accumulatedOutgoingOffscrapedFelsicKilograms +
+                                                           batch.accumulatedSubductedVeneerFelsicKilograms +
+                                                           plannedSubstepOutFelsic;
+                        const double minimumRetainedFelsicFraction =
+                            batch.batchStartFelsicMassKilograms > 0.0
+                                ? std::clamp((batch.batchStartFelsicMassKilograms - worstTotalOutFelsic) /
+                                                 batch.batchStartFelsicMassKilograms,
+                                             0.0, 1.0)
+                                : 0.0;
+                        availableBasalFelsicMass = std::max(
+                            0.0, minimumRetainedFelsicFraction * batch.batchStartAvailableBasalFelsicMassKilograms -
+                                     batch.accumulatedOutgoingSpreadFelsicKilograms);
+                    } else {
+                        availableBasalFelsicMass =
+                            columnStratigraphy::computeAvailableCrystallineFelsicMassPerAreaKilogramsPerSquareMeter(
+                                columns.stratigraphy, cellIndex) *
+                            cellArea;
+                    }
                     const double maximumDonorFelsic =
                         std::min({0.25 * felsicMass, 0.50 * excessDonorMass, availableBasalFelsicMass});
                     spreadDonorLimiter =
@@ -205,29 +290,6 @@ std::uint8_t computeCrustalAdvectionLimitersSubstep(const planetColumns::PlanetC
                     const double maximumReceiverMantle = 0.15 * mantleMass;
                     spreadReceiverLimiter =
                         incomingSpread > maximumReceiverMantle ? (maximumReceiverMantle / incomingSpread) : 1.0;
-                }
-
-                std::uint8_t stratigraphyConstituentMask = 0U;
-                if (columns.coarseSiliciclasticMassKilograms[cellIndex] > 0.0 ||
-                    columns.fineSiliciclasticMassKilograms[cellIndex] > 0.0) {
-                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentClasticBit;
-                }
-                if (columns.crustCarbonateCarbonDioxideMassKilograms[cellIndex] > 0.0) {
-                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentCarbonateBit;
-                }
-                if (!hasCachedEvaporiteAndSoluteTotals || columns.evaporiteThicknessMeters[cellIndex] > 0.0 ||
-                    evaporiteTotalsPointer[cellIndex] > 0.0) {
-                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentEvaporiteBit;
-                }
-                if (surfaceIronMass > 0.0) {
-                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentSurfaceIronBit;
-                }
-                if (columns.crustalPoreFluidMassKilograms[cellIndex] > 0.0) {
-                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentPoreFluidBit;
-                }
-                if (!hasCachedEvaporiteAndSoluteTotals || dissolvedCarbonateTotalsPointer[cellIndex] > 0.0 ||
-                    dissolvedSilicaTotalsPointer[cellIndex] > 0.0 || dissolvedHaliteTotalsPointer[cellIndex] > 0.0) {
-                    stratigraphyConstituentMask |= columnStratigraphy::stratigraphyConstituentDissolvedSoluteBit;
                 }
 
                 snapshotsPointer[cellIndex] = CellTransferSnapshot{

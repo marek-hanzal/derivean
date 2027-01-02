@@ -27,8 +27,12 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
     double remainingIron = std::max(0.0, removedIronPerArea);
     bool removedAnything = false;
 
+    const bool evaporiteOnlyRemoval = !(remainingMafic > 0.0) && !(remainingFelsic > 0.0) && !(remainingCoarse > 0.0) &&
+                                      !(remainingFine > 0.0) && !(remainingCarbonate > 0.0) && !(remainingIron > 0.0) &&
+                                      (remainingEvaporite > 0.0);
     const std::uint8_t activeCount = state.activeUnitCount[columnIndex];
-    for (int pass = 0; pass < 2; ++pass) {
+    const int passLimit = evaporiteOnlyRemoval ? 1 : 2;
+    for (int pass = 0; pass < passLimit; ++pass) {
         const bool preserveUnremovedClastics = (pass == 0);
         for (std::uint32_t reverseSlot = activeCount; reverseSlot > 0U; --reverseSlot) {
             if (!(remainingMafic > 0.0) && !(remainingFelsic > 0.0) && !(remainingCoarse > 0.0) &&
@@ -38,6 +42,11 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
             }
             const std::uint32_t unitIndex = reverseSlot - 1U;
             auto& layer = state.layers[unitIndex];
+            const double sourceEvaporite =
+                std::max(0.0, layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex]);
+            if (evaporiteOnlyRemoval && !(sourceEvaporite > 0.0)) {
+                continue;
+            }
             const double sourceMafic =
                 std::max(0.0, layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex]);
             const double sourceFelsic =
@@ -47,8 +56,6 @@ ExplicitConstituentRemovalResult removeExplicitConstituentsTopDownFromColumnStra
             const double sourceFine = std::max(0.0, layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex]);
             const double sourceCarbonate =
                 std::max(0.0, layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex]);
-            const double sourceEvaporite =
-                std::max(0.0, layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex]);
             const double sourceIron = std::max(0.0, layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex]);
 
             const double takeCoarse = std::min(sourceCoarse, remainingCoarse);

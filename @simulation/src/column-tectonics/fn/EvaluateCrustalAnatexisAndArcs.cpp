@@ -1,5 +1,5 @@
 // Cohesive overriding-plate arc emplacement at physical Syracuse & Abers (2006) geodesic trench-to-arc distance,
-// lower-crustal anatexis, and joint magmatic total-crust ceiling evaluation (360 lines).
+// lower-crustal anatexis, and joint magmatic total-crust ceiling evaluation (364 lines).
 #include "column-tectonics/fn/EvaluateCrustalDifferentiationStages.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -342,9 +342,13 @@ void computeIncomingArcLimiters(const planetColumns::PlanetColumns& columns,
                                  : 0.0);
                 const double receiverArcCeilingMeters = computeConfinedMagmaticTotalCrustCeilingMeters(
                     computeNeighborMeanFelsicMeters(columns, incidentNeighbors, receiver));
+                const double receiverArcheanCratonMass = (workspace.cellBaseActivityFlags[receiver] &
+                                                          CrustalDifferentiationWorkspace::activityArcheanTtgBit) != 0U
+                                                             ? workspace.cellArcheanTtgMass[receiver]
+                                                             : 0.0;
                 const double receiverCapacity =
                     std::max(0.0, (receiverArcCeilingMeters - receiverTotalCrust) * felsicDensity * receiverArea -
-                                      workspace.cellArcheanTtgMass[receiver]);
+                                      receiverArcheanCratonMass);
                 const double mantleMass = columns.mantleMassKilograms[receiver];
                 const double maximumIncoming = std::min(receiverCapacity, 0.10 * mantleMass);
                 const double incomingLimiter =

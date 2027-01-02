@@ -3,6 +3,7 @@
 #include "column-erosion/constant/ColumnErosionConstants.hpp"
 #include "column-erosion/constant/RockCycleLithologyConstants.hpp"
 #include "column-hydrosphere/constant/ColumnHydrosphereConstants.hpp"
+#include "column-hydrosphere/schema/HydrosphereErosionClimateContext.hpp"
 #include "column-stratigraphy/constant/ColumnStratigraphyConstants.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyAccess.hpp"
 #include "column-stratigraphy/fn/ColumnStratigraphyDeposition.hpp"
@@ -24,98 +25,155 @@
 
 namespace derivean::simulation::columnErosion::detail {
 
-// Pass 1 of closed evaporite evolution (Warren 2010): dissolves submerged or humid-flushed evaporite beds and credits
-// the EXACT actually-removed salt mass back into localSurfaceExchange (dissolvedSurfaceSaltMassKilograms), while
-// recording arid closed-basin precipitation demand [kg] for deterministic uniform-limiter Pass 2 debiting.
-[[nodiscard]] inline double evolveColumnEvaporiteDissolutionAndDemand(
-    planetColumns::PlanetColumns& columns, std::uint32_t cellIndex, bool isSubmerged, bool isEndorheicSink,
-    bool isSubBoiling, double cellAreaSquareMeters, double catchmentDischargeCubicMetersPerSecond,
-    double grossPrecipitationMetersPerSecond, double potentialEvaporationMetersPerSecond, double durationSeconds,
-    planetColumns::CompensatedSurfaceFluidAndSoluteExchange& localSurfaceExchange) noexcept {
-    if (!(durationSeconds > 0.0)) {
+// Pass 1 of closed evaporite evolution (Warren 2010): parallel deterministic dissolution of submerged and humid-flushed
+// evaporite beds across all Voronoi columns with 64-column L1-tiled stratigraphy refresh (1T == NT bitwise identical),
+// crediting exact removed salt mass back into columns.atmosphere.dissolvedSurfaceSaltMassKilograms.
+inline void dissolveColumnEvaporitesInParallel(
+    planetColumns::PlanetColumns& columns, const columnHydrosphere::HydrosphereErosionClimateContext& climateContext,
+    double durationSeconds, std::size_t cellChunkSize, core::WorkQueue* workQueue) {
+    if (!columns.grid || columns.columnCount() == 0U || !(durationSeconds > 0.0)) {
+        return;
+    }
+    const auto& grid = *columns.grid;
+    const std::size_t cellCount = columns.columnCount();
+    const std::size_t chunkCount = planetColumns::computeDeterministicChunkCount(cellCount, cellChunkSize);
+    planetColumns::DeterministicChunkBuffer<planetColumns::SurfaceFluidAndSoluteExchange> chunkExchangeBuffer(
+        chunkCount);
+    auto* chunkExchangePointer = chunkExchangeBuffer.data();
+
+    const double submergedRetention = std::exp(-std::min(durationSeconds / evaporiteDissolutionTimescaleSeconds, 80.0));
+    const auto sharedDerivedOutputs = planetColumns::buildStratigraphyDerivedOutputBuffers(columns);
+
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            planetColumns::CompensatedSurfaceFluidAndSoluteExchange localSurfaceExchange{};
+            constexpr std::size_t tileColumnCount = 64U;
+            for (std::size_t blockBegin = beginIndex; blockBegin < endIndex; blockBegin += tileColumnCount) {
+                const std::size_t blockEnd = std::min(blockBegin + tileColumnCount, endIndex);
+                std::uint64_t mutatedMask = 0ULL;
+                for (std::size_t index = blockBegin; index < blockEnd; ++index) {
+                    const double currentThickness = columns.evaporiteThicknessMeters[index];
+                    if (!(currentThickness > 0.0)) {
+                        continue;
+                    }
+                    const auto cellIndex = static_cast<std::uint32_t>(index);
+                    const bool isSubmerged = columns.waterMassKilograms[cellIndex] > 0.0;
+                    double targetThicknessMeters = currentThickness;
+                    if (isSubmerged) {
+                        targetThicknessMeters = currentThickness * submergedRetention;
+                    } else {
+                        if (climateContext.subBoilingMask[cellIndex] == 0U) {
+                            continue;
+                        }
+                        const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
+                        const double surfaceAccessibleLiquidFraction =
+                            planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+                                surfaceTemperature, columns.surfaceLiquidFraction[cellIndex],
+                                columns.lithosphereThicknessMeters[cellIndex]);
+                        if (surfaceAccessibleLiquidFraction > magmaticLithologyResetLiquidFractionLowerThreshold) {
+                            continue;
+                        }
+                        const double unfrozenFactor =
+                            math::evaluateSmoothStep(fluvialFrozenRunoffLowerTemperatureKelvin,
+                                                     fluvialFrozenRunoffUpperTemperatureKelvin, surfaceTemperature);
+                        if (!(unfrozenFactor > 0.0)) {
+                            continue;
+                        }
+                        const double grossPrecipitation = climateContext.grossPrecipitationMetersPerSecond[cellIndex];
+                        const double potentialEvaporation =
+                            climateContext.potentialEvaporationMetersPerSecond[cellIndex];
+                        const double aridityIndex =
+                            std::clamp(std::max(0.0, potentialEvaporation) /
+                                           std::max(grossPrecipitation,
+                                                    columnHydrosphere::budykoAridityDenominatorFloorMetersPerSecond),
+                                       0.0, columnHydrosphere::maximumBudykoAridityIndex);
+                        if (!(aridityIndex < evaporiteHumidDissolutionUpperAridityIndex)) {
+                            continue;
+                        }
+                        const double humidDissolutionWeight =
+                            (1.0 - math::evaluateSmoothStep(evaporiteHumidDissolutionLowerAridityIndex,
+                                                            evaporiteHumidDissolutionUpperAridityIndex, aridityIndex)) *
+                            unfrozenFactor;
+                        targetThicknessMeters =
+                            currentThickness * std::exp(-std::min((humidDissolutionWeight * durationSeconds) /
+                                                                      evaporiteDissolutionTimescaleSeconds,
+                                                                  80.0));
+                    }
+
+                    const double clampedTarget = targetThicknessMeters > 1.0e-9 ? targetThicknessMeters : 0.0;
+                    const double removedThickness = std::max(0.0, currentThickness - clampedTarget);
+                    if (!(removedThickness > 0.0)) {
+                        continue;
+                    }
+                    const double clampedArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+                    const double removedPerArea =
+                        removedThickness * columnStratigraphy::evaporiteGrainDensityKilogramsPerCubicMeter;
+                    const auto removal = columnStratigraphy::removeExplicitConstituentsTopDownFromColumnStratigraphy(
+                        columns.stratigraphy, cellIndex, 0.0, 0.0, 0.0, 0.0, 0.0, removedPerArea, 0.0, false);
+                    const double runoff =
+                        removal.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter > 0.0
+                            ? planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
+                                  columns, cellIndex,
+                                  removal.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter * clampedArea)
+                            : 0.0;
+                    localSurfaceExchange.accumulate(planetColumns::SurfaceFluidAndSoluteExchange{
+                        .surfaceRunoffWaterMassKilograms = runoff,
+                        .dissolvedCarbonateSoluteMassKilograms =
+                            removal.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * clampedArea,
+                        .dissolvedSilicaSoluteMassKilograms =
+                            removal.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * clampedArea,
+                        .dissolvedHaliteSaltMassKilograms =
+                            (removal.removedEvaporiteMassPerAreaKilogramsPerSquareMeter +
+                             removal.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) *
+                            clampedArea,
+                    });
+                    mutatedMask |= (1ULL << (index - blockBegin));
+                }
+                if (mutatedMask != 0ULL) {
+                    planetColumns::refreshMutatedColumnStratigraphyMaskInBlock(columns.stratigraphy, blockBegin,
+                                                                               mutatedMask, sharedDerivedOutputs);
+                }
+            }
+            chunkExchangePointer[chunkIndex] = localSurfaceExchange.combined();
+        });
+
+    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(
+        columns, planetColumns::sumDeterministicSurfaceExchangeChunks(chunkExchangeBuffer.span()));
+}
+
+// Evaluates arid closed-basin evaporite precipitation demand [kg] for one dry endorheic sink during the fluvial sweep.
+[[nodiscard]] inline double evaluateAridEndorheicEvaporitePrecipitationDemandKilograms(
+    const planetColumns::PlanetColumns& columns, std::uint32_t cellIndex, bool isSubBoiling,
+    double cellAreaSquareMeters, double catchmentDischargeCubicMetersPerSecond,
+    double grossPrecipitationMetersPerSecond, double potentialEvaporationMetersPerSecond,
+    double durationSeconds) noexcept {
+    if (!isSubBoiling || !(durationSeconds > 0.0) || !(catchmentDischargeCubicMetersPerSecond > 0.0) ||
+        !(potentialEvaporationMetersPerSecond > grossPrecipitationMetersPerSecond)) {
+        return 0.0;
+    }
+    const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
+    if (!(surfaceTemperature > evaporiteBrineFreezingTemperatureKelvin)) {
+        return 0.0;
+    }
+    const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
+        surfaceTemperature, columns.surfaceLiquidFraction[cellIndex], columns.lithosphereThicknessMeters[cellIndex]);
+    if (surfaceAccessibleLiquidFraction > magmaticLithologyResetLiquidFractionLowerThreshold) {
         return 0.0;
     }
     const double clampedArea = std::max(cellAreaSquareMeters, 1.0);
     const double currentThickness = std::max(0.0, columns.evaporiteThicknessMeters[cellIndex]);
-
-    const auto dissolveEvaporiteToThickness = [&](double targetThicknessMeters) noexcept {
-        const double clampedTarget = targetThicknessMeters > 1.0e-9 ? targetThicknessMeters : 0.0;
-        const double removedThickness = std::max(0.0, currentThickness - clampedTarget);
-        if (!(removedThickness > 0.0)) {
-            return;
-        }
-        const double removedPerArea =
-            removedThickness * columnStratigraphy::evaporiteGrainDensityKilogramsPerCubicMeter;
-        const auto removal = columnStratigraphy::removeExplicitConstituentsTopDownFromColumnStratigraphy(
-            columns.stratigraphy, cellIndex, 0.0, 0.0, 0.0, 0.0, 0.0, removedPerArea, 0.0, false);
-        const double runoff =
-            removal.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter > 0.0
-                ? planetColumns::returnLiberatedPoreFluidToColumnOrAtmosphereRunoff(
-                      columns, cellIndex, removal.liberatedPoreFluidMassPerAreaKilogramsPerSquareMeter * clampedArea)
-                : 0.0;
-        localSurfaceExchange.accumulate(planetColumns::SurfaceFluidAndSoluteExchange{
-            .surfaceRunoffWaterMassKilograms = runoff,
-            .dissolvedCarbonateSoluteMassKilograms =
-                removal.liberatedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter * clampedArea,
-            .dissolvedSilicaSoluteMassKilograms =
-                removal.liberatedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter * clampedArea,
-            .dissolvedHaliteSaltMassKilograms = (removal.removedEvaporiteMassPerAreaKilogramsPerSquareMeter +
-                                                 removal.liberatedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter) *
-                                                clampedArea,
-        });
-        planetColumns::refreshColumnDerivedAggregatesFromStratigraphy(columns, cellIndex);
-    };
-
-    if (isSubmerged) {
-        if (currentThickness > 0.0) {
-            dissolveEvaporiteToThickness(
-                currentThickness * std::exp(-std::min(durationSeconds / evaporiteDissolutionTimescaleSeconds, 80.0)));
-        }
-        return 0.0;
-    }
-
-    const double surfaceTemperature = columns.surfaceTemperatureKelvin[cellIndex];
-    const double surfaceAccessibleLiquidFraction = planetColumns::computeSurfaceAccessibleCrustMeltFraction(
-        surfaceTemperature, columns.surfaceLiquidFraction[cellIndex], columns.lithosphereThicknessMeters[cellIndex]);
-    if (!isSubBoiling || surfaceAccessibleLiquidFraction > magmaticLithologyResetLiquidFractionLowerThreshold) {
-        return 0.0;
-    }
-
-    const double unfrozenFactor = math::evaluateSmoothStep(
-        fluvialFrozenRunoffLowerTemperatureKelvin, fluvialFrozenRunoffUpperTemperatureKelvin, surfaceTemperature);
-    const double aridityIndex =
-        std::clamp(std::max(0.0, potentialEvaporationMetersPerSecond) /
-                       std::max(grossPrecipitationMetersPerSecond,
-                                columnHydrosphere::budykoAridityDenominatorFloorMetersPerSecond),
-                   0.0, columnHydrosphere::maximumBudykoAridityIndex);
-
-    if (isEndorheicSink && potentialEvaporationMetersPerSecond > grossPrecipitationMetersPerSecond &&
-        surfaceTemperature > evaporiteBrineFreezingTemperatureKelvin && catchmentDischargeCubicMetersPerSecond > 0.0) {
-        const double netEvaporativeDeficitMetersPerSecond =
-            std::max(0.0, potentialEvaporationMetersPerSecond - grossPrecipitationMetersPerSecond);
-        const double evaporativeFluxCapacity = clampedArea * netEvaporativeDeficitMetersPerSecond;
-        const double evaporatedRunoffFlux = std::min(catchmentDischargeCubicMetersPerSecond, evaporativeFluxCapacity);
-        const double soluteMassKilograms =
-            evaporatedRunoffFlux * evaporiteRunoffSoluteConcentrationKilogramsPerCubicMeter * durationSeconds;
-        // Retain maximumEvaporiteThicknessMeters strictly as a playa basin-fill deposition ceiling (never clamping
-        // stacked stratigraphic evaporite storage).
-        const double maximumAddedThickness =
-            std::max(0.0, planetColumns::maximumEvaporiteThicknessMeters - currentThickness);
-        const double maximumAddedMassKilograms =
-            maximumAddedThickness * clampedArea * columnStratigraphy::evaporiteGrainDensityKilogramsPerCubicMeter;
-        return std::min(soluteMassKilograms, maximumAddedMassKilograms);
-    }
-
-    if (currentThickness > 0.0 && aridityIndex < evaporiteHumidDissolutionUpperAridityIndex && unfrozenFactor > 0.0) {
-        const double humidDissolutionWeight =
-            (1.0 - math::evaluateSmoothStep(evaporiteHumidDissolutionLowerAridityIndex,
-                                            evaporiteHumidDissolutionUpperAridityIndex, aridityIndex)) *
-            unfrozenFactor;
-        dissolveEvaporiteToThickness(currentThickness * std::exp(-std::min((humidDissolutionWeight * durationSeconds) /
-                                                                               evaporiteDissolutionTimescaleSeconds,
-                                                                           80.0)));
-    }
-    return 0.0;
+    const double netEvaporativeDeficitMetersPerSecond =
+        std::max(0.0, potentialEvaporationMetersPerSecond - grossPrecipitationMetersPerSecond);
+    const double evaporativeFluxCapacity = clampedArea * netEvaporativeDeficitMetersPerSecond;
+    const double evaporatedRunoffFlux = std::min(catchmentDischargeCubicMetersPerSecond, evaporativeFluxCapacity);
+    const double soluteMassKilograms =
+        evaporatedRunoffFlux * evaporiteRunoffSoluteConcentrationKilogramsPerCubicMeter * durationSeconds;
+    const double maximumAddedThickness =
+        std::max(0.0, planetColumns::maximumEvaporiteThicknessMeters - currentThickness);
+    const double maximumAddedMassKilograms =
+        maximumAddedThickness * clampedArea * columnStratigraphy::evaporiteGrainDensityKilogramsPerCubicMeter;
+    return std::min(soluteMassKilograms, maximumAddedMassKilograms);
 }
 
 // Pass 2 of closed evaporite evolution: deterministically sums basin precipitation demands across chunks, limits

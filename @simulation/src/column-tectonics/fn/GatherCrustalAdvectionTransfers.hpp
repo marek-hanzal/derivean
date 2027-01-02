@@ -1,4 +1,4 @@
-// Cohesive finite-volume crustal advection transfer accumulator (346 lines): couples Pass-1 tectonic rock/surface
+// Cohesive finite-volume crustal advection transfer accumulator (357 lines): couples Pass-1 tectonic rock/surface
 // advection and trench offscraping/core-iron subduction with Pass-2 Bird (1991) lower-crustal Poiseuille flow and
 // intensive relaxed-crust material-derivative advection in one owner so edge conservation signs stay provably matched.
 #pragma once
@@ -18,7 +18,7 @@ namespace derivean::simulation::columnTectonics::detail {
 inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
     const world::voronoiSphere::VoronoiSphereGrid& grid, std::uint32_t columnIndex,
     const CrustalAdvectionWorkspace& workspace, const CrustalAdvectionSubstepFlags& substepFlags,
-    std::uint8_t globalActiveLithologyMask) noexcept {
+    std::uint8_t globalActiveLithologyMask, CellStratigraphyBatchState* stratigraphyBatchOut = nullptr) noexcept {
     const auto* preparedCommitPointer = workspace.preparedCommitEdges.data();
     const auto* rawTransfersPointer = workspace.edgeRawTransfers.data();
     const auto* edgeSubductionPointer = workspace.edgeSubductionSinks.data();
@@ -153,26 +153,34 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                 if (hasAnySurfaceIron) {
                     totals.surfaceIronDeltaKilograms += movedSurfaceIron;
                 }
-                if (movedCrustMass > 0.0 && totals.incomingStratigraphyContributionCount <
-                                                CellAdvectionTransferTotals::maximumIncomingStratigraphyContributions) {
-                    const double donorBasalt = neighborSnapshot.basaltMassKilograms;
-                    const double donorFelsic = neighborSnapshot.felsicMassKilograms;
-                    const double donorIron = neighborSnapshot.surfaceIronMassKilograms;
-                    const double donorSilicate = donorBasalt + donorFelsic;
-                    const double selfArea = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
-                    const double donorArea = std::max(grid.cellAreasSquareMeters[neighborIndex], 1.0);
-                    totals.incomingStratigraphyContributions[totals.incomingStratigraphyContributionCount++] =
-                        columnStratigraphy::IncomingAdvectedStackContribution{
-                            .donorColumnIndex = neighborIndex,
-                            .areaRatioDonorToReceiver = donorArea / selfArea,
-                            .basaltFractionOfDonor = donorBasalt > 0.0 ? (movedBasalt / donorBasalt) : 0.0,
-                            .felsicFractionOfDonor = donorFelsic > 0.0 ? (movedFelsic / donorFelsic) : 0.0,
-                            .ironFractionOfDonor = donorIron > 0.0 ? (movedSurfaceIron / donorIron) : 0.0,
-                            .volatileAndCarbonateFractionOfDonor =
-                                donorSilicate > 0.0 ? (movedSilicateMass / donorSilicate) : 0.0,
-                            .accreteOntoTopAsOffscrapedVeneer = false,
-                            .donorConstituentMask = neighborSnapshot.activeStratigraphyConstituentMask,
-                    };
+                if (movedCrustMass > 0.0) {
+                    if (stratigraphyBatchOut != nullptr) {
+                        stratigraphyBatchOut->accumulatedIncomingBasaltKilograms[slot] += movedBasalt;
+                        stratigraphyBatchOut->accumulatedIncomingFelsicKilograms[slot] += movedFelsic;
+                        if (hasAnySurfaceIron) {
+                            stratigraphyBatchOut->accumulatedIncomingIronKilograms[slot] += movedSurfaceIron;
+                        }
+                    } else if (totals.incomingStratigraphyContributionCount <
+                               CellAdvectionTransferTotals::maximumIncomingStratigraphyContributions) {
+                        const double donorBasalt = neighborSnapshot.basaltMassKilograms;
+                        const double donorFelsic = neighborSnapshot.felsicMassKilograms;
+                        const double donorIron = neighborSnapshot.surfaceIronMassKilograms;
+                        const double donorSilicate = donorBasalt + donorFelsic;
+                        const double selfArea = std::max(grid.cellAreasSquareMeters[columnIndex], 1.0);
+                        const double donorArea = std::max(grid.cellAreasSquareMeters[neighborIndex], 1.0);
+                        totals.incomingStratigraphyContributions[totals.incomingStratigraphyContributionCount++] =
+                            columnStratigraphy::IncomingAdvectedStackContribution{
+                                .donorColumnIndex = neighborIndex,
+                                .areaRatioDonorToReceiver = donorArea / selfArea,
+                                .basaltFractionOfDonor = donorBasalt > 0.0 ? (movedBasalt / donorBasalt) : 0.0,
+                                .felsicFractionOfDonor = donorFelsic > 0.0 ? (movedFelsic / donorFelsic) : 0.0,
+                                .ironFractionOfDonor = donorIron > 0.0 ? (movedSurfaceIron / donorIron) : 0.0,
+                                .volatileAndCarbonateFractionOfDonor =
+                                    donorSilicate > 0.0 ? (movedSilicateMass / donorSilicate) : 0.0,
+                                .accreteOntoTopAsOffscrapedVeneer = false,
+                                .donorConstituentMask = neighborSnapshot.activeStratigraphyConstituentMask,
+                        };
+                    }
                 }
                 totals.mantleDeltaKilograms -= movedCrustMass;
                 totals.keelVolumeDeltaCubicMeters += movedKeelVolume;
@@ -266,8 +274,11 @@ inline CellAdvectionTransferTotals gatherCellCrustalAdvectionTransfersInline(
                             totals.ageMassDeltaKilogramSeconds +=
                                 offscrapedVeneerFelsic * neighborSnapshot.crustAgeSeconds;
                             selfIncomingCrustMass += offscrapedVeneerFelsic;
-                            if (totals.incomingStratigraphyContributionCount <
-                                CellAdvectionTransferTotals::maximumIncomingStratigraphyContributions) {
+                            if (stratigraphyBatchOut != nullptr) {
+                                stratigraphyBatchOut->accumulatedIncomingOffscrapedFelsicKilograms[slot] +=
+                                    offscrapedVeneerFelsic;
+                            } else if (totals.incomingStratigraphyContributionCount <
+                                       CellAdvectionTransferTotals::maximumIncomingStratigraphyContributions) {
                                 const double donorFelsic = neighborSnapshot.felsicMassKilograms;
                                 const double donorSilicate =
                                     neighborSnapshot.basaltMassKilograms + neighborSnapshot.felsicMassKilograms;

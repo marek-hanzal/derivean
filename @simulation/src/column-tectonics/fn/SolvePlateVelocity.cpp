@@ -1,4 +1,4 @@
-// Cohesive coupled visco-plastic Picard + Anderson AA(4) thin-viscous-sheet plate velocity solver loop (258 lines).
+// Cohesive coupled visco-plastic Picard + Anderson AA(4) thin-viscous-sheet plate velocity solver loop (265 lines).
 #include "column-tectonics/fn/SolvePlateVelocity.hpp"
 
 #include "column-fracture/fn/MatrixFreeMembraneSolver.hpp"
@@ -75,11 +75,11 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         std::max(maximumPlateVelocitySolverIterations,
                  static_cast<std::uint32_t>(std::ceil(2.0 * std::sqrt(static_cast<double>(cellCount)))));
     // Eisenstat & Walker (1996, SIAM J. Sci. Comput. 17:16-32) & Walker & Ni (2011) inexact linear forcing tolerance:
-    // caps pre-AA passes at 3.5e-2 and AA(4) passes at <= 1.5e-2 so Krylov truncation noise never corrupts Anderson
-    // secant differences or blocks early-exit eligibility before the final strict 2e-4 linear solve.
-    constexpr double minimumIntermediatePicardTolerance = 3.5e-3;
-    constexpr double maximumPreAndersonPicardTolerance = 3.5e-2;
-    constexpr double maximumAndersonPicardTolerance = 1.5e-2;
+    // caps pre-AA passes at 4.0e-2 and AA(4) passes at <= 2.0e-2 so Krylov truncation noise stays controlled for
+    // Anderson secant differences while avoiding wasted intermediate FPCG sweeps before the final strict 2e-4 solve.
+    constexpr double minimumIntermediatePicardTolerance = 5.0e-3;
+    constexpr double maximumPreAndersonPicardTolerance = 4.0e-2;
+    constexpr double maximumAndersonPicardTolerance = 2.0e-2;
     const std::uint32_t andersonStartIteration = !enableLiveSlabRefresh ? 0U : (useWarmSlabSeed ? 1U : 2U);
     const bool usePreSlabRefreshUnderRelaxation = enableLiveSlabRefresh && !useWarmSlabSeed;
     const std::size_t topologyRuptureThreshold = detail::computeTopologyRuptureRebuildThreshold(edgeCount);
@@ -200,8 +200,10 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
                 grid, workspace.refreshedSlabPullForces, workspace.refreshedSlabDragStiffness, true,
                 slabRelaxationWeight, adaptiveCellChunkSize, cellChunkCount, workspace, linearSolverWorkQueue);
             slabRefreshModifiedDrag = slabUpdate.significantDragChange;
-            slabPullConverged = (!slabUpdate.significantDragChange && slabUpdate.relativeSlabForceChange <= 1.5e-2);
-            if (slabUpdate.significantDragChange || slabUpdate.relativeSlabForceChange > 2.5e-2) {
+            slabPullConverged = !slabUpdate.significantDragChange &&
+                                (slabUpdate.relativeSlabForceChange <= 2.5e-2 ||
+                                 (relativeVelocityChange < 3.0e-3 && slabUpdate.relativeSlabForceChange <= 5.0e-2));
+            if (slabUpdate.significantDragChange || slabUpdate.relativeSlabForceChange > 0.15) {
                 workspace.andersonHistoryCount = 0U;
                 workspace.andersonNextSlot = 0U;
                 workspace.andersonHasPrevious = false;
@@ -217,7 +219,7 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         // Skip remaining intermediate passes only when linear solve, slab-pull forcing, velocity step, AND boundary
         // edge log-viscosities have all converged (jumping straight to the final 2e-4 pass).
         const bool linearPassTightEnough =
-            (solveTolerance <= 1.5e-2) &&
+            (solveTolerance <= maximumAndersonPicardTolerance) &&
             (report.relativeResidual <= std::max(minimumIntermediatePicardTolerance, 1.05 * solveTolerance));
         if (slabPullConverged && picardIteration >= andersonStartIteration && linearPassTightEnough &&
             relativeVelocityChange < 5.0e-3) {
@@ -225,14 +227,19 @@ void solveThinViscousSheetPlateVelocityInto(const planetColumns::PlanetColumns& 
         } else {
             consecutiveConvergedVelocityPasses = 0U;
         }
+        const std::size_t chatteringViscosityEdgeAllowance = std::max<std::size_t>(2U, edgeCount / 1000U);
         const bool nonlinearConverged =
             slabPullConverged && !edgeUpdate.stabilizationWeightsChanged && linearPassTightEnough &&
-            ((edgeUpdate.globalMaximumLogChange < 0.04 && relativeVelocityChange < 5.0e-3) ||
+            ((edgeUpdate.globalMaximumLogChange < 0.05 && relativeVelocityChange < 5.0e-3) ||
              (consecutiveConvergedVelocityPasses >= 2U &&
-              (edgeUpdate.globalMaximumLogChange < 0.12 ||
-               (edgeUpdate.rootMeanSquareLogChange < 0.03 && edgeUpdate.globalMaximumLogChange < 0.60))) ||
-             (consecutiveConvergedVelocityPasses >= 3U && relativeVelocityChange < 3.0e-3 &&
-              edgeUpdate.rootMeanSquareLogChange < 0.045 && edgeUpdate.globalMaximumLogChange < 1.5));
+              (edgeUpdate.globalMaximumLogChange < 0.15 ||
+               (edgeUpdate.rootMeanSquareLogChange < 0.035 &&
+                (edgeUpdate.globalMaximumLogChange < 0.60 ||
+                 edgeUpdate.unconvergedEdgeCount <= chatteringViscosityEdgeAllowance)))) ||
+             (consecutiveConvergedVelocityPasses >= 3U && relativeVelocityChange < 4.0e-3 &&
+              edgeUpdate.rootMeanSquareLogChange < 0.05 &&
+              (edgeUpdate.globalMaximumLogChange < 1.5 ||
+               edgeUpdate.unconvergedEdgeCount <= 2U * chatteringViscosityEdgeAllowance)));
         if (nonlinearConverged && picardIteration + 2U < iterationCount) {
             picardIteration = iterationCount - 2U;
         }

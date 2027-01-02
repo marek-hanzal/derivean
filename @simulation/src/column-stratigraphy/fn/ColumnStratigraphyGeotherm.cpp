@@ -18,7 +18,7 @@ HorizonThermalProfileSample evaluateColumnHorizonThermalProfileWithUnits(
     double surfaceGravityMetersPerSecondSquared,
     std::array<StratigraphicHorizonUnit, maximumStratigraphicUnitsPerColumn>& unitsOut,
     std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn>& initialPropertiesOut,
-    double mantleTemperatureKelvin, double lithosphereThicknessMeters) noexcept {
+    double mantleTemperatureKelvin, double lithosphereThicknessMeters, bool includeProvenanceFields) noexcept {
     HorizonThermalProfileSample sample{};
     if (columnIndex >= state.activeUnitCount.size()) {
         return sample;
@@ -34,7 +34,36 @@ HorizonThermalProfileSample evaluateColumnHorizonThermalProfileWithUnits(
     const double referenceTemperature = std::max(crustTemperatureKelvin, 300.0);
     std::array<double, maximumStratigraphicUnitsPerColumn> unitMass{};
     for (std::uint32_t unitIndex = 0U; unitIndex < activeCount; ++unitIndex) {
-        const StratigraphicHorizonUnit unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
+        StratigraphicHorizonUnit unit{};
+        if (includeProvenanceFields) {
+            unit = readStratigraphicHorizonUnit(state, columnIndex, unitIndex);
+        } else {
+            const auto& layer = state.layers[unitIndex];
+            unit.maficSilicateMassPerAreaKilogramsPerSquareMeter =
+                layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter =
+                layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.coarseClasticMassPerAreaKilogramsPerSquareMeter =
+                layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.fineClasticMassPerAreaKilogramsPerSquareMeter =
+                layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter =
+                layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.evaporiteMassPerAreaKilogramsPerSquareMeter =
+                layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.surfaceIronMassPerAreaKilogramsPerSquareMeter =
+                layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.poreFluidMassPerAreaKilogramsPerSquareMeter =
+                layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter =
+                layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter =
+                layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter =
+                layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex];
+            unit.porosityFraction = layer.porosityFraction[columnIndex];
+            unit.cementationFraction = layer.cementationFraction[columnIndex];
+        }
         const HorizonPhysicalProperties properties = evaluateHorizonPhysicalProperties(unit, referenceTemperature);
         unitsOut[unitIndex] = unit;
         initialPropertiesOut[unitIndex] = properties;

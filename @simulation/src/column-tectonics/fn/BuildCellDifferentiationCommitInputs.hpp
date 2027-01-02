@@ -44,7 +44,10 @@ namespace derivean::simulation::columnTectonics::detail {
             commitInputs.delaminatedSurfaceIronMassKilograms = workspace.cellDelaminatedSurfaceIronMass[selfCell];
             commitInputs.delaminatedLithosphereMeters = workspace.cellDelaminatedLithosphereMeters[selfCell];
         }
-        commitInputs.segregatedCoreIronEnergyJoules = workspace.cellSegregatedCoreIronEnergy[selfCell];
+        if ((baseFlag & (CrustalDifferentiationWorkspace::activitySubductionBit |
+                         CrustalDifferentiationWorkspace::activityDelaminationBit)) != 0U) {
+            commitInputs.segregatedCoreIronEnergyJoules = workspace.cellSegregatedCoreIronEnergy[selfCell];
+        }
     }
 
     if (incomingArcMass > 0.0) {
@@ -103,7 +106,7 @@ namespace derivean::simulation::columnTectonics::detail {
                     std::max(0.0, workspace.cellSelfArcCeilingMeters[selfCell] - selfTotalCrust) * felsicDensity * area;
                 const double remainingLocalCapacity =
                     std::max(0.0, localCapacity - commitInputs.incomingArcFelsicMassKilograms -
-                                      workspace.cellArcheanTtgMass[selfCell]);
+                                      commitInputs.archeanCratonMassKilograms);
                 const bool hasLocalAnatecticRoot = columns.felsicThicknessMeters[selfCell] > 12'000.0;
                 localFelsic = hasLocalAnatecticRoot ? std::min(remainingLocalArc, remainingLocalCapacity) : 0.0;
                 const double localOverflow = std::max(0.0, remainingLocalArc - localFelsic);

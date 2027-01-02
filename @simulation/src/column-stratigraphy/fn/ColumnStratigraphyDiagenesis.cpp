@@ -1,3 +1,5 @@
+// Cohesive single-column stratigraphic burial compaction, reactive-solute cementation, greenschist recrystallization,
+// and upward pore-fluid dewatering kernel (275 lines).
 #include "column-stratigraphy/fn/ColumnStratigraphyThermalAndDiagenesis.hpp"
 
 #include "chronology/constant/JulianTime.hpp"
@@ -63,7 +65,7 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
     const HorizonThermalProfileSample profile = evaluateColumnHorizonThermalProfileWithUnits(
         state, columnIndex, surfaceTemperatureKelvin, crustTemperatureKelvin, surfaceLiquidFraction,
         basalHeatFluxWattsPerSquareMeter, surfaceGravityMetersPerSecondSquared, gatheredUnits, initialProperties,
-        mantleTemperatureKelvin, lithosphereThicknessMeters);
+        mantleTemperatureKelvin, lithosphereThicknessMeters, false);
     const std::uint32_t activeCount = profile.activeUnitCount;
     if (activeCount == 0U) {
         return output;
@@ -144,7 +146,10 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
 
         // 3. Greenschist-facies metamorphic recrystallization: shrinks clastic sub-partitions back to crystalline rock
         //    without changing total (mafic + felsic) silicate mass, closing residual porosity.
-        const bool recrystallized = horizonTemperature > metamorphicRecrystallizationOnsetTemperatureKelvin;
+        const bool recrystallized = horizonTemperature > metamorphicRecrystallizationOnsetTemperatureKelvin &&
+                                    (unit.coarseClasticMassPerAreaKilogramsPerSquareMeter > 0.0 ||
+                                     unit.fineClasticMassPerAreaKilogramsPerSquareMeter > 0.0 ||
+                                     updatedPorosity > 0.0 || updatedCementation < 1.0);
         if (recrystallized) {
             const double thermalDrive =
                 std::clamp((horizonTemperature - metamorphicRecrystallizationOnsetTemperatureKelvin) / 150.0, 0.0, 4.0);
@@ -209,16 +214,42 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
                 (unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter != initialHaliteSolute);
         }
 
+        auto& layer = state.layers[unitIndex];
         if (precipitatedAnySolid || recrystallized) {
             clampStratigraphicHorizonUnitInPlace(unit);
-            writeStratigraphicHorizonUnit(state, columnIndex, unitIndex, unit);
+            layer.maficSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.maficSilicateMassPerAreaKilogramsPerSquareMeter;
+            layer.felsicSilicateMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.felsicSilicateMassPerAreaKilogramsPerSquareMeter;
+            layer.coarseClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.coarseClasticMassPerAreaKilogramsPerSquareMeter;
+            layer.fineClasticMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.fineClasticMassPerAreaKilogramsPerSquareMeter;
+            layer.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.carbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter;
+            layer.evaporiteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.evaporiteMassPerAreaKilogramsPerSquareMeter;
+            layer.surfaceIronMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.surfaceIronMassPerAreaKilogramsPerSquareMeter;
+            layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.poreFluidMassPerAreaKilogramsPerSquareMeter;
+            layer.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.dissolvedCarbonateSoluteMassPerAreaKilogramsPerSquareMeter;
+            layer.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
+            layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
+                unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+            layer.porosityFraction[columnIndex] = unit.porosityFraction;
+            layer.cementationFraction[columnIndex] = unit.cementationFraction;
+            output.anyHorizonMutated = true;
         } else {
-            auto& layer = state.layers[unitIndex];
             if (nextPorosityFloat != initialPorosityFloat) {
                 layer.porosityFraction[columnIndex] = nextPorosityFloat;
+                output.anyHorizonMutated = true;
             }
             if (nextCementationFloat != initialCementationFloat) {
                 layer.cementationFraction[columnIndex] = nextCementationFloat;
+                output.anyHorizonMutated = true;
             }
             if (fluidOrSoluteChanged) {
                 layer.poreFluidMassPerAreaKilogramsPerSquareMeter[columnIndex] =
@@ -229,6 +260,7 @@ SingleColumnDiagenesisOutput evolveSingleColumnStratigraphyDiagenesis(
                     unit.dissolvedSilicaAndIronSoluteMassPerAreaKilogramsPerSquareMeter;
                 layer.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter[columnIndex] =
                     unit.dissolvedHaliteSaltsSoluteMassPerAreaKilogramsPerSquareMeter;
+                output.anyHorizonMutated = true;
             }
         }
     }

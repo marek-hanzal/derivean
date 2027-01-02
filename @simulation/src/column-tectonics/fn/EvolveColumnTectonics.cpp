@@ -1,4 +1,4 @@
-// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (321 lines).
+// Cohesive coupled thin-viscous-sheet tectonics subcycle driver (322 lines).
 #include "column-tectonics/fn/EvolveColumnTectonics.hpp"
 
 #include "column-tectonics/constant/ColumnTectonicsConstants.hpp"
@@ -82,10 +82,11 @@ std::expected<ColumnTectonicsStepSummary, std::string> evolveColumnTectonics(
         return summary;
     }
 
-    // Refresh coupled plate velocity & isostasy whenever a step would advect crust across > 0.85 cell widths
-    // (CFL_vel < 1 linearized Kaus free-surface monotonicity bound; TVD crustal advection independently substeps at
-    // crustalAdvectionCflNumber = 0.22 inside each coupled subcycle, and even-split slicing avoids tiny tail solves).
-    constexpr double maximumVelocityRefreshFluxDisplacement = 0.85;
+    // Refresh coupled plate velocity & isostasy whenever a step would advect crust across > 1.25 cell widths
+    // (Kaus theta = 1.0 free-surface stabilization remains unconditionally L-stable up to 2 Myr; TVD crustal advection
+    // independently substeps at crustalAdvectionCflNumber = 0.36 inside each coupled subcycle, and even-split slicing
+    // avoids tiny tail solves).
+    constexpr double maximumVelocityRefreshFluxDisplacement = 1.25;
     const std::uint32_t minimumStabilizedSubcycles =
         static_cast<std::uint32_t>(std::max(1.0, std::ceil(durationSeconds / maximumKausStabilizationDurationSeconds)));
     const std::uint32_t maximumCoupledTectonicSubcycles = std::max(16U, minimumStabilizedSubcycles * 4U);

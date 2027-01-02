@@ -38,10 +38,15 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
     result.ranFluvialSweep = true;
 
     const auto& grid = *columns.grid;
+    // Dissolve submerged and humid-flushed evaporites across all columns in parallel with 64-column L1-tiled refresh
+    // before the serial top-down fluvial drainage sweep (exact 1T == NT bitwise parity; humid aridity < 0.80 is
+    // strictly disjoint from arid endorheic precipitation where potentialEvaporation > grossPrecipitation).
+    detail::dissolveColumnEvaporitesInParallel(columns, climateContext, durationSeconds, cellChunkSize, workQueue);
+
     columnStratigraphy::reserveAdditionalStratigraphySlots(columns.stratigraphy, 1U);
     std::fill(workspace.evaporitePrecipitationDemandKilograms.begin(),
               workspace.evaporitePrecipitationDemandKilograms.end(), 0.0);
-    planetColumns::CompensatedSurfaceFluidAndSoluteExchange evaporiteDissolutionExchange{};
+    bool anyEvaporitePrecipitationDemand = false;
     world::CompensatedSum transportedMassSum{};
     for (const std::uint32_t cellIndex : workspace.sortedCellIndices) {
         const double incomingBasalt = workspace.incomingSedimentBasaltKilograms[cellIndex];
@@ -52,18 +57,7 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
         const double incomingSoil = workspace.incomingSedimentSoilKilograms[cellIndex];
         const double incomingCarbonate = workspace.incomingSedimentCarbonateKilograms[cellIndex];
         const bool isSubmerged = columns.waterMassKilograms[cellIndex] > 0.0;
-        const std::uint32_t receiver = workspace.downslopeReceiverCellIndices[cellIndex];
-        const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
-        const double discharge = workspace.runoffDischargeCubicMetersPerSecond[cellIndex];
-        const bool isEndorheicSink = (receiver == cellIndex) || (workspace.cellIsLocalTopographicPit[cellIndex] != 0U);
-
-        workspace.evaporitePrecipitationDemandKilograms[cellIndex] = detail::evolveColumnEvaporiteDissolutionAndDemand(
-            columns, cellIndex, isSubmerged, isEndorheicSink, climateContext.subBoilingMask[cellIndex] != 0U, cellArea,
-            discharge, climateContext.grossPrecipitationMetersPerSecond[cellIndex],
-            climateContext.potentialEvaporationMetersPerSecond[cellIndex], durationSeconds,
-            evaporiteDissolutionExchange);
-
-        if (isSubmerged || receiver == cellIndex) {
+        if (isSubmerged) {
             const detail::FluvialSedimentPacket sinkPacket{
                 .basaltKilograms = incomingBasalt,
                 .felsicKilograms = incomingFelsic,
@@ -74,8 +68,39 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
                 .carbonateKilograms = incomingCarbonate,
             };
             if (sinkPacket.hasAnyMassOrEnergy()) {
-                detail::depositCappedSedimentAtSinkOrRiverMouth(columns, climateContext, cellIndex, isSubmerged,
-                                                                sinkPacket, workspace);
+                detail::depositCappedSedimentAtSinkOrRiverMouth(columns, climateContext, cellIndex, true, sinkPacket,
+                                                                workspace);
+            }
+            continue;
+        }
+        const std::uint32_t receiver = workspace.downslopeReceiverCellIndices[cellIndex];
+        const double cellArea = std::max(grid.cellAreasSquareMeters[cellIndex], 1.0);
+        const double discharge = workspace.runoffDischargeCubicMetersPerSecond[cellIndex];
+        const bool isEndorheicSink = (receiver == cellIndex) || (workspace.cellIsLocalTopographicPit[cellIndex] != 0U);
+        if (isEndorheicSink && discharge > 0.0) {
+            const double evaporiteDemand = detail::evaluateAridEndorheicEvaporitePrecipitationDemandKilograms(
+                columns, cellIndex, climateContext.subBoilingMask[cellIndex] != 0U, cellArea, discharge,
+                climateContext.grossPrecipitationMetersPerSecond[cellIndex],
+                climateContext.potentialEvaporationMetersPerSecond[cellIndex], durationSeconds);
+            if (evaporiteDemand > 0.0) {
+                workspace.evaporitePrecipitationDemandKilograms[cellIndex] = evaporiteDemand;
+                anyEvaporitePrecipitationDemand = true;
+            }
+        }
+
+        if (receiver == cellIndex) {
+            const detail::FluvialSedimentPacket sinkPacket{
+                .basaltKilograms = incomingBasalt,
+                .felsicKilograms = incomingFelsic,
+                .energyJoules = incomingEnergy,
+                .coarseKilograms = incomingCoarse,
+                .fineKilograms = incomingFine,
+                .soilKilograms = incomingSoil,
+                .carbonateKilograms = incomingCarbonate,
+            };
+            if (sinkPacket.hasAnyMassOrEnergy()) {
+                detail::depositCappedSedimentAtSinkOrRiverMouth(columns, climateContext, cellIndex, false, sinkPacket,
+                                                                workspace);
             }
             continue;
         }
@@ -185,9 +210,10 @@ FluvialTransportStepResult evaluateFluvialStreamPowerTransport(
         workspace.runoffDischargeCubicMetersPerSecond[receiver] += discharge;
     }
 
-    planetColumns::commitSurfaceFluidAndSoluteExchangeToAtmosphere(columns, evaporiteDissolutionExchange.combined());
-    detail::commitLimitedEvaporitePrecipitationPass(columns, workspace.evaporitePrecipitationDemandKilograms,
-                                                    cellChunkSize, workQueue);
+    if (anyEvaporitePrecipitationDemand) {
+        detail::commitLimitedEvaporitePrecipitationPass(columns, workspace.evaporitePrecipitationDemandKilograms,
+                                                        cellChunkSize, workQueue);
+    }
 
     result.transportedCrustMassKilograms = world::combined(transportedMassSum);
     if (result.transportedCrustMassKilograms > 0.0) {

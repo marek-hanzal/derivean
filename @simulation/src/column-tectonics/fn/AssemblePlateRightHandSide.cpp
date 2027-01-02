@@ -23,6 +23,13 @@ SlabRightHandSideUpdate assembleRightHandSideWithSlabPull(const world::voronoiSp
     const std::uint32_t cellCount = grid.totalCellCount;
     const double clampedRelaxation = std::clamp(slabRelaxationWeight, 0.0, 1.0);
     workspace.committedSlabPullForces.resize(cellCount);
+    workspace.previousSlabPullResidual.resize(cellCount);
+    workspace.previousSlabRelaxationWeight.resize(cellCount);
+    if (!detectSignificantChange) {
+        workspace.hasPreviousSlabPullResidual = false;
+    }
+    const bool useAitkenSlabDamping =
+        detectSignificantChange && (clampedRelaxation < 1.0) && workspace.hasPreviousSlabPullResidual;
     workspace.chunkSlabForceDifferenceSquared.resize(cellChunkCount);
     workspace.chunkSlabForceNormSquared.resize(cellChunkCount);
     planetColumns::dispatchDeterministicChunks(
@@ -44,25 +51,49 @@ SlabRightHandSideUpdate assembleRightHandSideWithSlabPull(const world::voronoiSp
                     }
                 }
                 const core::Vector3Double previousSlabForce = workspace.committedSlabPullForces[cellIndex];
+                const core::Vector3Double slabDifference =
+                    detectSignificantChange ? core::subtractVectors(targetSlabForce, previousSlabForce)
+                                            : core::Vector3Double{};
+                double effectiveRelaxation = detectSignificantChange ? clampedRelaxation : 1.0;
+                if (useAitkenSlabDamping) {
+                    // Per-cell 1D Aitken/secant damping suppresses localized 2-cycle trench-margin force chatter
+                    // without slowing monotone convergence on steady subduction zones.
+                    const core::Vector3Double previousResidual = workspace.previousSlabPullResidual[cellIndex];
+                    if (core::computeDotProduct(slabDifference, previousResidual) < 0.0) {
+                        const core::Vector3Double deltaResidual =
+                            core::subtractVectors(slabDifference, previousResidual);
+                        const double deltaResidualNormSquared = core::computeDotProduct(deltaResidual, deltaResidual);
+                        const double previousWeight = workspace.previousSlabRelaxationWeight[cellIndex];
+                        const double secantNumerator =
+                            -previousWeight * core::computeDotProduct(previousResidual, deltaResidual);
+                        const double secantWeight =
+                            (deltaResidualNormSquared > 1.0e-30) ? (secantNumerator / deltaResidualNormSquared) : 0.35;
+                        effectiveRelaxation = std::clamp(secantWeight, 0.20, std::min(0.50, clampedRelaxation));
+                    }
+                }
                 const core::Vector3Double appliedSlabForce =
-                    (detectSignificantChange && clampedRelaxation < 1.0)
-                        ? core::addVectors(core::scaleVector(previousSlabForce, 1.0 - clampedRelaxation),
-                                           core::scaleVector(targetSlabForce, clampedRelaxation))
+                    (detectSignificantChange && effectiveRelaxation < 1.0)
+                        ? core::addVectors(core::scaleVector(previousSlabForce, 1.0 - effectiveRelaxation),
+                                           core::scaleVector(targetSlabForce, effectiveRelaxation))
                         : targetSlabForce;
                 if (detectSignificantChange) {
-                    const auto slabDifference = core::subtractVectors(targetSlabForce, previousSlabForce);
                     world::accumulate(localDifferenceSquared, core::computeDotProduct(slabDifference, slabDifference));
                     world::accumulate(localNormSquared,
                                       std::max(core::computeDotProduct(targetSlabForce, targetSlabForce),
                                                core::computeDotProduct(previousSlabForce, previousSlabForce)));
+                    workspace.previousSlabPullResidual[cellIndex] = slabDifference;
+                    workspace.previousSlabRelaxationWeight[cellIndex] = effectiveRelaxation;
+                } else {
+                    workspace.previousSlabPullResidual[cellIndex] = core::Vector3Double{};
+                    workspace.previousSlabRelaxationWeight[cellIndex] = 1.0;
                 }
                 workspace.committedSlabPullForces[cellIndex] = appliedSlabForce;
 
                 const double previousTotalDrag = workspace.cellTotalDragStiffness[cellIndex];
                 const double targetTotalDrag = workspace.cellDragStiffness[cellIndex] + targetSlabDrag;
                 const double nextTotalDrag =
-                    (detectSignificantChange && clampedRelaxation < 1.0)
-                        ? ((1.0 - clampedRelaxation) * previousTotalDrag + clampedRelaxation * targetTotalDrag)
+                    (detectSignificantChange && effectiveRelaxation < 1.0)
+                        ? ((1.0 - effectiveRelaxation) * previousTotalDrag + effectiveRelaxation * targetTotalDrag)
                         : targetTotalDrag;
                 if (detectSignificantChange) {
                     if (nextTotalDrag > 2.0 * previousTotalDrag || previousTotalDrag > 2.0 * nextTotalDrag) {
@@ -89,6 +120,7 @@ SlabRightHandSideUpdate assembleRightHandSideWithSlabPull(const world::voronoiSp
     if (!detectSignificantChange) {
         return {};
     }
+    workspace.hasPreviousSlabPullResidual = true;
     std::size_t totalDragChangedCells = 0U;
     for (std::size_t chunkIndex = 0U; chunkIndex < cellChunkCount; ++chunkIndex) {
         totalDragChangedCells += workspace.chunkDragChangedCellCount[chunkIndex];

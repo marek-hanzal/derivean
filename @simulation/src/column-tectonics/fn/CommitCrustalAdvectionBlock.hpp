@@ -41,7 +41,8 @@ inline void finalizeCrustalAdvectionCommitTileScalars(
     CrustalAdvectionWorkspace& workspace,
     const columnStratigraphy::detail::StratigraphicLayerAdvectionWritePointers* destinationLayers,
     std::uint32_t destinationLayerCount, ColumnSurfaceResurfacingOutput* surfaceResurfacingOut,
-    world::CompensatedSum& localSubductedVegetationCarbon) noexcept {
+    world::CompensatedSum& localSubductedVegetationCarbon, bool accumulateDifferentiationInputs,
+    bool flushStratigraphyOnThisSubstep = true) noexcept {
     const auto* snapshotsPointer = workspace.cellSnapshots.data();
     const bool hasSoil = (globalActiveLithologyMask & lithologySoilBit) != 0U;
     const bool hasVegetation = (globalActiveLithologyMask & lithologyVegetationBit) != 0U;
@@ -73,10 +74,14 @@ inline void finalizeCrustalAdvectionCommitTileScalars(
             if (hasSoil) {
                 columns.soilRegolithMassKilograms[columnIndex] =
                     std::max(0.0, columns.soilRegolithMassKilograms[columnIndex] + totals.soilRegolithDeltaKilograms);
-                const double maximumSoilMassKilograms = std::max(
-                    0.0, (columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex]) -
-                             (columns.coarseSiliciclasticMassKilograms[columnIndex] +
-                              columns.fineSiliciclasticMassKilograms[columnIndex]));
+                const double maximumSoilMassKilograms =
+                    flushStratigraphyOnThisSubstep
+                        ? std::max(0.0, (columns.basaltMassKilograms[columnIndex] +
+                                         columns.felsicMassKilograms[columnIndex]) -
+                                            (columns.coarseSiliciclasticMassKilograms[columnIndex] +
+                                             columns.fineSiliciclasticMassKilograms[columnIndex]))
+                        : std::max(0.0,
+                                   columns.basaltMassKilograms[columnIndex] + columns.felsicMassKilograms[columnIndex]);
                 columns.soilRegolithMassKilograms[columnIndex] =
                     std::min(columns.soilRegolithMassKilograms[columnIndex], maximumSoilMassKilograms);
             }
@@ -85,10 +90,13 @@ inline void finalizeCrustalAdvectionCommitTileScalars(
                     0.0, columns.vegetationCarbonMassKilograms[columnIndex] + totals.vegetationCarbonDeltaKilograms);
             }
             if (hasBiogenicCarbonate) {
+                const double updatedBiogenic =
+                    std::max(0.0, columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] +
+                                      totals.biogenicCarbonateDeltaKilograms);
                 columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] =
-                    std::clamp(columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] +
-                                   totals.biogenicCarbonateDeltaKilograms,
-                               0.0, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
+                    flushStratigraphyOnThisSubstep
+                        ? std::min(updatedBiogenic, columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex])
+                        : updatedBiogenic;
             }
             if (hasEdifice) {
                 columns.maficVolcanicEdificeThicknessMeters[columnIndex] =
@@ -114,8 +122,10 @@ inline void finalizeCrustalAdvectionCommitTileScalars(
             const double overlayRetention = 1.0 - subductedSurfaceFraction;
             columns.soilRegolithMassKilograms[columnIndex] *= overlayRetention;
             columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] =
-                std::min(columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] * overlayRetention,
-                         columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex]);
+                flushStratigraphyOnThisSubstep
+                    ? std::min(columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] * overlayRetention,
+                               columns.crustCarbonateCarbonDioxideMassKilograms[columnIndex])
+                    : (columns.biogenicCarbonateCarbonDioxideMassKilograms[columnIndex] * overlayRetention);
             columns.maficVolcanicEdificeThicknessMeters[columnIndex] *= overlayRetention;
             columns.felsicVolcanicEdificeThicknessMeters[columnIndex] *= overlayRetention;
             columns.glacialErosionDepthMeters[columnIndex] *= overlayRetention;
@@ -176,9 +186,16 @@ inline void finalizeCrustalAdvectionCommitTileScalars(
         const double localDivergenceReferenceRate = ridgeDivergenceGateVelocityMetersPerSecond / std::sqrt(cellArea);
         const double areaDivergenceGate = math::evaluateSmoothStep(
             0.25 * localDivergenceReferenceRate, 2.0 * localDivergenceReferenceRate, positiveDivergenceRate);
-        workspace.cellExtensionalDivergenceGate[columnIndex] =
+        const double substepDivergenceGate =
             std::clamp(std::max(areaDivergenceGate, totals.maximumIncidentRiftOpeningFactor), 0.0, 1.0);
-        workspace.cellLateralDivergenceFraction[columnIndex] = positiveDivergenceFraction;
+        if (accumulateDifferentiationInputs) {
+            workspace.cellExtensionalDivergenceGate[columnIndex] =
+                std::max(workspace.cellExtensionalDivergenceGate[columnIndex], substepDivergenceGate);
+            workspace.cellLateralDivergenceFraction[columnIndex] += positiveDivergenceFraction;
+        } else {
+            workspace.cellExtensionalDivergenceGate[columnIndex] = substepDivergenceGate;
+            workspace.cellLateralDivergenceFraction[columnIndex] = positiveDivergenceFraction;
+        }
 
         double updatedDamage =
             std::clamp(selfSnapshot.brittleDamage + totals.damageAdvectionAreaSumSquareMeters * inverseArea,
@@ -193,7 +210,7 @@ inline void finalizeCrustalAdvectionCommitTileScalars(
                        std::max(-1.0, totals.minimumNeighborFabric), std::min(1.0, totals.maximumNeighborFabric));
         columns.lithosphereFabric[columnIndex] = updatedFabric;
 
-        if (updatedDamage > 0.0 || updatedFabric != 0.0) {
+        if (flushStratigraphyOnThisSubstep && (updatedDamage > 0.0 || updatedFabric != 0.0)) {
             const std::uint32_t activeCount = std::min(
                 static_cast<std::uint32_t>(columns.stratigraphy.activeUnitCount[columnIndex]), destinationLayerCount);
             columnStratigraphy::detail::imprintTectonicDamageAndFabricWithPointers(

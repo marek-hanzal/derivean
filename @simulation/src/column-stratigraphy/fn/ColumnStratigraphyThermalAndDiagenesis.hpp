@@ -21,6 +21,7 @@ struct SingleColumnDiagenesisOutput {
     double precipitatedCarbonateCarbonDioxideMassPerAreaKilogramsPerSquareMeter = 0.0;
     double precipitatedSilicaMassPerAreaKilogramsPerSquareMeter = 0.0;
     double precipitatedEvaporiteMassPerAreaKilogramsPerSquareMeter = 0.0;
+    bool anyHorizonMutated = false;
 };
 
 // Outputs of one column's local layered thermal/burial decarbonation and supercritical pore-fluid dehydration step.
@@ -42,7 +43,8 @@ struct SingleColumnDecarbonationOutput {
     double surfaceGravityMetersPerSecondSquared,
     std::array<StratigraphicHorizonUnit, maximumStratigraphicUnitsPerColumn>& unitsOut,
     std::array<HorizonPhysicalProperties, maximumStratigraphicUnitsPerColumn>& initialPropertiesOut,
-    double mantleTemperatureKelvin = 0.0, double lithosphereThicknessMeters = 0.0) noexcept;
+    double mantleTemperatureKelvin = 0.0, double lithosphereThicknessMeters = 0.0,
+    bool includeProvenanceFields = true) noexcept;
 
 // Evolves Sclater & Christie (1980) mechanical burial compaction dewatering (expelling excess pore fluid upward across
 // horizons and out the free surface), Walderhaug (1996) + Steefel & Lasaga (1994) reactive-solute cementation, and

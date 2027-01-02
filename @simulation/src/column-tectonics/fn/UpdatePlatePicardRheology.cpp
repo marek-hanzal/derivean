@@ -1,5 +1,5 @@
 // Cohesive per-iteration visco-plastic Picard edge rheology with safeguarded Anderson Acceleration AA(4) and
-// deterministic chunked Gram reductions (424 lines).
+// deterministic chunked Gram reductions (433 lines).
 #include "column-tectonics/fn/PlateVelocitySolverStages.hpp"
 
 #include "column-tectonics/fn/PlateAndersonAcceleration.hpp"
@@ -117,6 +117,7 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
                     effectiveYieldPointer, stabilizationDurationSeconds, workspace, localMaximumLogChange);
                 workspace.chunkMaximumLogViscosityChange[chunkIndex] = localMaximumLogChange;
                 workspace.chunkLogViscosityChangeSquaredSum[chunkIndex] = 0.0;
+                workspace.chunkUnconvergedEdgeCount[chunkIndex] = 0U;
                 workspace.chunkMaximumTensileStress[chunkIndex] = localMaximumTensileStress;
                 workspace.chunkShiftedEdgeCount[chunkIndex] = 0U;
                 workspace.chunkTopologyShiftedEdgeCount[chunkIndex] = 0U;
@@ -135,6 +136,7 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
 
             double localMaximumLogChange = 0.0;
             world::CompensatedSum localResidualLogSquaredSum{};
+            std::uint32_t localUnconvergedEdgeCount = 0U;
             std::uint32_t localShiftedEdgeCount = 0U;
             std::uint32_t localTopologyShiftedEdgeCount = 0U;
             std::uint32_t localTopologyRupturedEdgeCount = 0U;
@@ -175,8 +177,13 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
                     const double currentLogViscosity = edgeState.logEffectiveViscosity;
                     const double residualLog = targetLogViscosity - currentLogViscosity;
                     if (residualLog != 0.0) {
-                        localMaximumLogChange = std::max(localMaximumLogChange, std::abs(residualLog));
+                        const double absoluteResidualLog = std::abs(residualLog);
+                        localMaximumLogChange = std::max(localMaximumLogChange, absoluteResidualLog);
                         world::accumulate(localResidualLogSquaredSum, residualLog * residualLog);
+                        constexpr double unconvergedEdgeLogResidualThreshold = 0.15;
+                        if (absoluteResidualLog > unconvergedEdgeLogResidualThreshold) {
+                            ++localUnconvergedEdgeCount;
+                        }
                     }
 
                     const StabilizationWeightUpdateResult stabilizationUpdate = updateEdgeStabilizationWeights(
@@ -263,6 +270,7 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
 
             workspace.chunkMaximumLogViscosityChange[chunkIndex] = localMaximumLogChange;
             workspace.chunkLogViscosityChangeSquaredSum[chunkIndex] = world::combined(localResidualLogSquaredSum);
+            workspace.chunkUnconvergedEdgeCount[chunkIndex] = localUnconvergedEdgeCount;
             workspace.chunkMaximumTensileStress[chunkIndex] = 0.0;
             workspace.chunkStabilizationShiftedEdgeCount[chunkIndex] = localStabilizationShiftedEdgeCount;
             if (runAndersonExtrapolation) {
@@ -282,6 +290,7 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
     for (std::size_t chunkIndex = 0U; chunkIndex < edgeChunkCount; ++chunkIndex) {
         summary.globalMaximumLogChange =
             std::max(summary.globalMaximumLogChange, workspace.chunkMaximumLogViscosityChange[chunkIndex]);
+        summary.unconvergedEdgeCount += workspace.chunkUnconvergedEdgeCount[chunkIndex];
         totalStabilizationShiftedEdgeCount += workspace.chunkStabilizationShiftedEdgeCount[chunkIndex];
     }
     const double globalResidualNormSquared =
@@ -367,7 +376,7 @@ PlatePicardEdgeUpdateSummary evaluateAndUpdatePlatePicardRheology(
                                 // Keep sign-flipping chattering edges strictly damped on their 1D secant interval.
                                 stepDelta = edgeAitkenWeight * residualLog;
                             } else {
-                                const double stepBound = std::max(2.0 * std::abs(residualLog), 0.25);
+                                const double stepBound = std::max(4.0 * std::abs(residualLog), 0.50);
                                 stepDelta = std::clamp(andersonStep, -stepBound, stepBound);
                             }
                         }

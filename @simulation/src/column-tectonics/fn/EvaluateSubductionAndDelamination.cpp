@@ -204,9 +204,7 @@ void evaluateCellSubductionAndDelamination(const planetColumns::PlanetColumns& c
             delta.delaminatedLithosphereMeters = delaminatedLidMeters;
             delta.activityMask |= CrustalDifferentiationWorkspace::activityDelaminationBit;
         }
-        if (segregatedCoreIronEnergyJoules > 0.0) {
-            workspace.cellSegregatedCoreIronEnergy[cellIndex] = segregatedCoreIronEnergyJoules;
-        }
+        workspace.cellSegregatedCoreIronEnergy[cellIndex] = segregatedCoreIronEnergyJoules;
         delta.basaltRecycledMassKilograms = localRecycledToMantleMass + delaminatedBasaltMass;
         delta.slabLoadKilogramsPerSquareMeter = slabLoad;
         delta.hasSubductionOrDelamination = true;

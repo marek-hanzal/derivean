@@ -4,6 +4,7 @@
 #include "column-tectonics/schema/CellAdvectionGradients.hpp"
 #include "column-tectonics/schema/CellAdvectionScalars.hpp"
 #include "column-tectonics/schema/CellLithologyTransferSnapshot.hpp"
+#include "column-tectonics/schema/CellStratigraphyBatchState.hpp"
 #include "column-tectonics/schema/CellTransferSnapshot.hpp"
 #include "column-tectonics/schema/CrustalDifferentiationWorkspace.hpp"
 #include "column-tectonics/schema/EdgeRawTransferPacket.hpp"
@@ -31,12 +32,14 @@ struct CrustalAdvectionWorkspace {
     std::vector<EdgeSubductionSinkPacket> edgeSubductionSinks;
     std::vector<CellTransferSnapshot> cellSnapshots;
     std::vector<CellLithologyTransferSnapshot> cellLithologySnapshots;
+    std::vector<CellStratigraphyBatchState> cellStratigraphyBatchState;
     std::vector<double> cellLowerCrustExcessMeters;
     std::vector<double> cellLowerCrustDiffusivitySquareMetersPerSecond;
     std::vector<double> cellEffectiveExcessOrogenMeters;
     std::vector<double> cellEdgeSubductedBasaltMassKilograms;
     std::vector<double> cellExtensionalDivergenceGate;
     std::vector<double> cellLateralDivergenceFraction;
+    std::vector<double> chunkMaximumSubstepOutflowFraction;
     std::vector<std::uint8_t> chunkHasActiveOrogen;
     std::vector<std::uint8_t> chunkHasSurfaceIron;
     std::vector<std::uint8_t> chunkHasEdgeSubduction;

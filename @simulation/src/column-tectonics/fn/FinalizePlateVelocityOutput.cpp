@@ -155,7 +155,14 @@ double clampProjectAndMeasurePicardVelocityChange(const world::voronoiSphere::Vo
         totalVelocityDifferenceSquared += chunkDifferenceSquared[chunkIndex];
         totalVelocityNormSquared += chunkNormSquared[chunkIndex];
     }
-    return totalVelocityNormSquared > 0.0 ? std::sqrt(totalVelocityDifferenceSquared / totalVelocityNormSquared) : 0.0;
+    // Apply a physical 1e-13 m/s (~3.15 microns/yr) RMS floor to the relative velocity norm denominator so quiescent
+    // or magma-ocean states with near-zero driving force converge promptly instead of chasing floating-point noise.
+    constexpr double velocityNormFloorMetersPerSecond = 1.0e-13;
+    const double minimumVelocityNormSquared =
+        static_cast<double>(cellCount) * (velocityNormFloorMetersPerSecond * velocityNormFloorMetersPerSecond);
+    const double effectiveVelocityNormSquared = std::max(totalVelocityNormSquared, minimumVelocityNormSquared);
+    return effectiveVelocityNormSquared > 0.0 ? std::sqrt(totalVelocityDifferenceSquared / effectiveVelocityNormSquared)
+                                              : 0.0;
 }
 
 void finalizePlateVelocityOutput(const world::voronoiSphere::VoronoiSphereGrid& grid, std::size_t adaptiveCellChunkSize,

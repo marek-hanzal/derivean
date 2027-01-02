@@ -1,5 +1,5 @@
 // Cohesive Pass-1 MUSCL tectonic edge flux, one-sided edge subduction sink, and Pass-2 lower-crustal Poiseuille flux
-// assembly sharing one edge geometry pass for exact pairwise conservation (320 lines).
+// assembly sharing one edge geometry pass for exact pairwise conservation (353 lines).
 #include "column-tectonics/fn/CrustalAdvectionStages.hpp"
 
 #include "column-tectonics/fn/EvaluateEdgeSubductionSink.hpp"
@@ -116,6 +116,39 @@ void prepareCrustalAdvectionEdges(const planetColumns::PlanetColumns& columns,
                 };
             }
         });
+}
+
+double computeMaximumSubstepCellOutflowFraction(const planetColumns::PlanetColumns& columns, std::size_t cellChunkSize,
+                                                CrustalAdvectionWorkspace& workspace, core::WorkQueue* workQueue) {
+    const auto& grid = *columns.grid;
+    const std::uint32_t cellCount = columns.columnCount();
+    const auto* preparedEdgesPointer = workspace.preparedAdvectionEdges.data();
+    const double* cellAreasPointer = grid.cellAreasSquareMeters.data();
+    planetColumns::dispatchDeterministicChunks(
+        cellCount, cellChunkSize, workQueue,
+        [&](std::size_t chunkIndex, std::size_t beginIndex, std::size_t endIndex) noexcept {
+            double localMaximumFraction = 0.0;
+            for (std::size_t cellIndex = beginIndex; cellIndex < endIndex; ++cellIndex) {
+                double outgoingSweptArea = 0.0;
+                const std::uint8_t neighborCount = grid.cellPolygonVertexCounts[cellIndex];
+                const auto& incidentEdges = grid.cellIncidentEdgeIndices[cellIndex];
+                const auto& incidentSigns = grid.cellIncidentEdgeSigns[cellIndex];
+                for (std::uint8_t slot = 0U; slot < neighborCount; ++slot) {
+                    const auto& prepared = preparedEdgesPointer[incidentEdges[slot]];
+                    if (static_cast<int>(incidentSigns[slot]) * static_cast<int>(prepared.directionSign) > 0) {
+                        outgoingSweptArea += prepared.sweptAreaSquareMeters;
+                    }
+                }
+                const double outflowFraction = outgoingSweptArea / std::max(cellAreasPointer[cellIndex], 1.0);
+                localMaximumFraction = std::max(localMaximumFraction, outflowFraction);
+            }
+            workspace.chunkMaximumSubstepOutflowFraction[chunkIndex] = localMaximumFraction;
+        });
+    double maximumOutflowFraction = 0.0;
+    for (const double value : workspace.chunkMaximumSubstepOutflowFraction) {
+        maximumOutflowFraction = std::max(maximumOutflowFraction, value);
+    }
+    return maximumOutflowFraction;
 }
 
 CrustalAdvectionSubstepFlags computeCrustalAdvectionFluxesSubstep(
