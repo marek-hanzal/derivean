@@ -1,4 +1,4 @@
-// Cohesive unified data-driven surficial mantle optical projection (256 lines): evaluates 5-bit matter class
+// Cohesive unified data-driven surficial mantle optical projection (264 lines): evaluates 5-bit matter class
 // transitions, slope-aware soil/talus/cryosphere shedding, organic cliff stripping, and Lekner & Dorf (1988) capillary
 // wetness using uniform SurfaceMatterOpticalRow lookups.
 #pragma once
@@ -89,6 +89,12 @@ void applyDualSurficialOverlayMatterClassTransition(float firstOverlayWeight, ui
                               : 0.0;
 }
 
+bool isColumnSurfaceFluidFrozen(uint columnFlags, uint packedFluidChannels) {
+    const float4 fluidChannels = unpackFluidChannelsUnorm8x4(packedFluidChannels);
+    return ((columnFlags & sparseSdfColumnFlagConsolidatedSeaIce) != 0u) ||
+           (fluidChannels.y > 0.5 && fluidChannels.y >= 0.85 * max(fluidChannels.w, 1.0e-3));
+}
+
 // Lekner & Dorf (1988) physically based internal-reflection wet rock darkening (docs/credits.md).
 float3 evaluateWetSurfaceAlbedoRgb(float3 dryAlbedoRgb, float wetnessFraction) {
     const float clampedWetness = saturate(wetnessFraction);
@@ -106,7 +112,6 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
                                   float glacialIceWeight, float snowWeightIn, inout SurficialMantleResult resultInOut) {
     const float stackWeight = saturate(columnContext.gatesAndExposure.z);
     const float slopeGradient = max(columnContext.elevationAndWater.w, 0.0);
-    const float temperatureKelvin = columnContext.tectonicAndClimate.z;
     const float fluidMask = saturate(columnContext.macroCoupling.x);
     const float crevasseStrain = saturate(columnContext.macroCoupling.w);
 
@@ -217,12 +222,15 @@ void projectSurficialMantleOptics(float3 chartPointMeters, GpuColumnContextCell 
     }
 
     const uint columnFlags = (columnContext.packedMetadata >> 24u) & sparseSdfColumnFlagsBitMask;
+    const bool moltenSurfacePlate = (columnFlags & sparseSdfColumnFlagMoltenPlate) != 0u;
+    const bool consolidatedSurfaceIce = isColumnSurfaceFluidFrozen(columnFlags, columnContext.packedFluidChannels);
     const float discreteWaterFlag = ((columnFlags & sparseSdfColumnFlagHasWater) != 0u) ? 1.0 : 0.0;
     const float waterCoverageWeight =
         max(continuousWaterFlagWeight >= 0.0 ? saturate(continuousWaterFlagWeight) : discreteWaterFlag,
             smoothstep(0.01, 0.14, max(columnContext.waterDepthMeters, fluidMask * 0.20)));
     float capillaryWetness = 0.0;
-    if (waterCoverageWeight > 1.0e-3 && temperatureKelvin >= 272.5 && resultInOut.snowIceCover < 0.65) {
+    if (waterCoverageWeight > 1.0e-3 && !moltenSurfacePlate && !consolidatedSurfaceIce &&
+        resultInOut.snowIceCover < 0.65) {
         const float heightAboveWater = max(chartPointMeters.y - columnContext.elevationAndWater.z, 0.0);
         capillaryWetness = saturate(1.0 - heightAboveWater / 6.0) * smoothstep(0.0, 1.0, waterCoverageWeight);
     }

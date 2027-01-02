@@ -87,7 +87,8 @@ ArchetypeFluidIncidentLighting evaluateArchetypeFluidIncidentLighting(
         evaluateSurfaceLunarLightTintRgb(uniforms.cascadeAnchorSurfacePointAndReserved.w, atmospherePressureScale);
     if (lunarIrradianceScale > 1.0e-5 && moonDirectionLength > 1.0e-5) {
         moonDirectionUnit = uniforms.localMoonDirectionAndIrradianceScale.xyz / moonDirectionLength;
-        float directMoonVisibility = smoothstep(-0.02, 0.04, dot(radialUpUnit, moonDirectionUnit));
+        const float lunarZenithCosine = dot(radialUpUnit, moonDirectionUnit);
+        float directMoonVisibility = smoothstep(-0.02, 0.04, lunarZenithCosine);
         if (directMoonVisibility > 0.0 && directSolarVisibility * saturate(dot(radialUpUnit, sunDirectionUnit)) < 0.05) {
             directMoonVisibility *= evaluateArchetypeFluidClipmapShadow(
                 uniforms, chartPositionMeters, fluidElevationMeters, radialUpUnit, moonDirectionUnit,
@@ -99,7 +100,17 @@ ArchetypeFluidIncidentLighting evaluateArchetypeFluidIncidentLighting(
             uniforms.atmosphericOptics, lunarLightTintRgb, directMoonVisibility, lunarIrradianceScale,
             directMoonTransmittanceRgb);
         if (directMoonVisibility <= 0.0) {
-            directMoonTransmittanceRgb = float3(-1.0, -1.0, -1.0);
+            // Supply the 2D LUT sky transmittance for terrain-shadowed moonlit water so sky reflections never fall
+            // back to a redundant per-fragment atmospheric transmittance raymarch.
+            if (lunarZenithCosine > -0.02 && atmospherePressureScale > 0.0 &&
+                atmosphereLookupUniforms.aerialRangeAndLookupFlags.w > 0.5) {
+                const float surfaceAltitudeMeters = max(0.0, length(surfacePointMeters) - planetRadiusMeters);
+                directMoonTransmittanceRgb = sampleAtmosphereDirectTransmittanceLookup(
+                    atmosphereDirectTransmittanceTexture, surfaceAltitudeMeters, clamp(lunarZenithCosine, -1.0, 1.0),
+                    planetRadiusMeters, uniforms.solarIrradianceAndLightingOptions.w);
+            } else {
+                directMoonTransmittanceRgb = float3(-1.0, -1.0, -1.0);
+            }
         }
     }
 

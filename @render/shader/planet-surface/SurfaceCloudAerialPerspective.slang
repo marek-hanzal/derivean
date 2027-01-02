@@ -92,18 +92,20 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
     AtmosphericOpticalUniforms optics, EclipseGeometry localEclipseGeometry, bool enableLunarEclipse,
     float3 chartEastWorld, float3 chartUpWorld, float3 chartSouthWorld, float2 clipPositionPixels,
     out float3 airTransmittanceOut, out float3 airInscatterOut, float lunarEclipseUmbraDepth = 0.0,
-    float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0
+    float4 valleyHazeParameters = float4(0.0, 0.0, 0.0, 0.0), float precomputedNormalizedEyeHeight = -1.0,
+    float precomputedViewDistanceMeters = -1.0, float precomputedSurfaceRadiusMeters = -1.0,
+    float3 precomputedRadialUpUnit = float3(0.0, 0.0, 0.0)
 ) {
     airTransmittanceOut = float3(1.0, 1.0, 1.0);
     airInscatterOut = float3(0.0, 0.0, 0.0);
     if (atmospherePressureScale <= 0.0) {
         return;
     }
-    const float viewDistanceMeters = length(surfaceOffsetFromEyeMeters);
+    const float viewDistanceMeters =
+        precomputedViewDistanceMeters > 0.0 ? precomputedViewDistanceMeters : length(surfaceOffsetFromEyeMeters);
     if (viewDistanceMeters <= 1.0e-3) {
         return;
     }
-    const float3 localViewDirectionUnit = surfaceOffsetFromEyeMeters / viewDistanceMeters;
     const float precomputedObserverDensity =
         lookupUniforms.aerialRangeAndLookupFlags.z > 0.5 ? lookupUniforms.normalizedAfterglowAndReserved.w : -1.0;
     // The 64x36x32 aerial perspective froxel volume integrates 6-band spectral air, 3D cumulus clouds, and high-altitude
@@ -117,11 +119,12 @@ void evaluateSurfaceAtmosphericAndCloudAerialPerspectiveWithLookup(
         composeLocalValleyHeightHaze(
             surfacePointMeters, surfaceOffsetFromEyeMeters, localObserverPositionMeters, localSunDirectionUnit,
             solarLuminosityScale, planetRadiusMeters, atmospherePressureScale, optics, valleyHazeParameters,
-            airTransmittanceOut, airInscatterOut, viewDistanceMeters, -1.0, float3(0.0, 0.0, 0.0),
-            precomputedNormalizedEyeHeight, precomputedObserverDensity
+            airTransmittanceOut, airInscatterOut, viewDistanceMeters, precomputedSurfaceRadiusMeters,
+            precomputedRadialUpUnit, precomputedNormalizedEyeHeight, precomputedObserverDensity
         );
         return;
     }
+    const float3 localViewDirectionUnit = surfaceOffsetFromEyeMeters / viewDistanceMeters;
     bool mayIntersectCumulus = false;
     bool mayIntersectCirrus = false;
     checkSurfaceForegroundCloudIntersection(

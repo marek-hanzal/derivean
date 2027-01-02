@@ -99,7 +99,7 @@ inline constexpr float horizonMarginDistanceMeters = 16000.0f;
                 surfaceUniforms.eyeMetersAndRadius.w,
                 surfaceUniforms.solarIrradianceAndLightingOptions.z,
                 surfaceUniforms.cascadeAnchorSurfacePointAndReserved.w,
-                0.0f,
+                skyUniforms.observerPositionMeters.w,
             },
         .localMoonDirectionAndIrradianceScale = surfaceUniforms.localMoonDirectionAndIrradianceScale,
         .chartEastWorldAndReserved = surfaceUniforms.chartEastWorldAndReserved,

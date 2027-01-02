@@ -144,17 +144,20 @@ float evaluateStreamerProfileBell(float normalizedOffset) {
     return rcp(1.0 + 0.55 * squared + 0.24 * squared * squared);
 }
 
-float evaluateAnalyticalPhysicalCoronalDensity(float3 heliographicPosition, AnalyticalCoronalRadialState radial) {
-    const float3 heliographicUnit = heliographicPosition * radial.inverseRadius;
-
+float3 rotateHeliographicToCoronalMagneticFrame(float3 heliographicVector) {
     // 14-degree tilted magnetic dipole rotating rigidly in Carrington heliographic coordinates.
     static const float dipoleTiltCosine = 0.9702957;
     static const float dipoleTiltSine = 0.2419219;
-    const float3 magneticUnit = float3(
-        heliographicUnit.x * dipoleTiltCosine - heliographicUnit.z * dipoleTiltSine,
-        heliographicUnit.y,
-        heliographicUnit.x * dipoleTiltSine + heliographicUnit.z * dipoleTiltCosine
+    return float3(
+        heliographicVector.x * dipoleTiltCosine - heliographicVector.z * dipoleTiltSine,
+        heliographicVector.y,
+        heliographicVector.x * dipoleTiltSine + heliographicVector.z * dipoleTiltCosine
     );
+}
+
+float evaluateAnalyticalPhysicalCoronalDensityInMagneticFrame(float3 magneticPosition,
+    AnalyticalCoronalRadialState radial) {
+    const float3 magneticUnit = magneticPosition * radial.inverseRadius;
 
     const float horizontalLengthSquared = magneticUnit.x * magneticUnit.x + magneticUnit.y * magneticUnit.y;
     const float inverseHorizontal = horizontalLengthSquared > 1.0e-8 ? rsqrt(horizontalLengthSquared) : 0.0;

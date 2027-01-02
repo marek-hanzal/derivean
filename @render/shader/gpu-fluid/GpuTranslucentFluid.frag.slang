@@ -59,7 +59,8 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
 
     const float planetRadiusMeters = max(uniforms.eyeMetersAndRadius.w, 1.0);
     const float3 surfacePointMeters = input.surfaceOffsetFromEyeMeters + uniforms.localObserverAndSolarRadiusRadians.xyz;
-    const float3 radialUpUnit = normalize(surfacePointMeters);
+    const float surfaceRadiusMeters = max(length(surfacePointMeters), 1.0);
+    const float3 radialUpUnit = surfacePointMeters / surfaceRadiusMeters;
     const float3 planetCenteredPosition = surfacePointMeters / planetRadiusMeters;
     const float3 baseNormalUnit = normalize(input.worldCurvedNormal);
     const float2 chartPositionMeters = input.materialCoordinatesMeters.xz;
@@ -169,7 +170,8 @@ half4 fragmentMain(ArchetypeFluidVertexOutput input) : SV_Target {
         uniforms.regionalGeometry.y != 0u, uniforms.chartEastWorldAndReserved.xyz,
         uniforms.chartUpWorldAndReserved.xyz, uniforms.chartSouthWorldAndReserved.xyz, input.clipPosition.xy,
         airTransmittance, airInscatter, uniforms.cascadeAnchorSurfacePointAndReserved.w,
-        uniforms.surfaceWeatheringAndValleyHazeParameters, uniforms.flashlightConeAndReferenceDistance.w);
+        uniforms.surfaceWeatheringAndValleyHazeParameters, uniforms.flashlightConeAndReferenceDistance.w,
+        eyeDistanceMeters, surfaceRadiusMeters, radialUpUnit);
 
     const float3 cameraLookUnit = normalize(passUniforms.cameraLookChartAndReserved.xyz);
     const WaterRefractionResult refraction = evaluateWaterRefractionAndVolumeRadiance(

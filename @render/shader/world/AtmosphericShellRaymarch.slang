@@ -34,8 +34,9 @@ float3 evaluateAtmosphericShellSegment(
     );
 
     const float rayleighOpticalDepth550 = max(optics.rayleighOpticalDepthAndMieAsymmetry.y, 0.0);
-    const float3 initialMieAndAbsorption = max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0)) +
-        max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0));
+    const float3 physicalMie = max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0));
+    const float3 physicalAbsorption = max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0));
+    const float3 initialMieAndAbsorption = physicalMie + physicalAbsorption;
     const bool includeMieColumn =
         max(initialMieAndAbsorption.x, max(initialMieAndAbsorption.y, initialMieAndAbsorption.z)) > 1.0e-7;
     const float fogExtinctionPerMeter =
@@ -53,10 +54,33 @@ float3 evaluateAtmosphericShellSegment(
     const float sunGroundFogExtinctionPerMeter = max(optics.lowerBoundaryThermalRadianceAndFogExtinction.w, 0.0);
     const float groundFogScaleHeightMeters = max(optics.groundFogAlbedoAndScaleHeightMeters.w, 250.0);
     const float groundFogVerticalOpticalDepth = sunGroundFogExtinctionPerMeter * groundFogScaleHeightMeters;
+    const float inverseGroundFogScaleHeight = 1.0 / groundFogScaleHeightMeters;
+    const bool hasAnyGroundFog = hasLocalGroundFog || sunGroundFogExtinctionPerMeter > 1.0e-9;
+    const float3 groundFogAlbedo = max(optics.groundFogAlbedoAndScaleHeightMeters.xyz, float3(0.0));
+    const float3 lowerThermalRadiance = max(optics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0));
     const bool hasThermalUnderglow =
-        max(optics.lowerBoundaryThermalRadianceAndFogExtinction.x,
-            max(optics.lowerBoundaryThermalRadianceAndFogExtinction.y,
-                optics.lowerBoundaryThermalRadianceAndFogExtinction.z)) > 1.0e-5;
+        max(lowerThermalRadiance.x, max(lowerThermalRadiance.y, lowerThermalRadiance.z)) > 1.0e-5;
+    const float3 multiScatterTint = max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.0));
+    const bool hasSolarContribution = solarLuminosityScale > 0.0;
+    const float inversePlanetRadiusMeters = 1.0 / max(planetRadiusMeters, 1.0);
+    const float multiScatterIrradianceScale = multiScatterWeight * 0.45 * referenceSolarIrradianceOverPi;
+    const float thinFogFillIrradianceScale = (1.0 - multiScatterWeight) * 0.16 * referenceSolarIrradianceOverPi;
+
+    // Hoist loop-invariant 6-band spectral interpolations and lower-boundary spectra out of the raymarch inner loop.
+    const float3 shortMieBands = interpolateRgbToShortBands(physicalMie);
+    const float3 shortAbsorptionBands = interpolateRgbToShortBands(physicalAbsorption);
+    const float3 shortMieAndAbsorptionBands = shortMieBands + shortAbsorptionBands;
+    const float3 shortGroundFogAlbedoBands =
+        hasLocalGroundFog ? interpolateRgbToShortBands(groundFogAlbedo) : float3(0.0);
+    const float3 shortLowerThermalBands =
+        hasThermalUnderglow ? resolveLowerThermalShortBands(optics, lowerThermalRadiance) : float3(0.0);
+    const float3 longMieBands = interpolateRgbToLongBands(physicalMie);
+    const float3 longAbsorptionBands = interpolateRgbToLongBands(physicalAbsorption);
+    const float3 longMieAndAbsorptionBands = longMieBands + longAbsorptionBands;
+    const float3 longGroundFogAlbedoBands =
+        hasLocalGroundFog ? interpolateRgbToLongBands(groundFogAlbedo) : float3(0.0);
+    const float3 longLowerThermalBands =
+        hasThermalUnderglow ? resolveLowerThermalLongBands(optics, lowerThermalRadiance) : float3(0.0);
 
     const float cosineScatteringAngle = clamp(dot(viewDirectionUnit, sunDirectionUnit), -1.0, 1.0);
     const float rayleighPhase = evaluateRayleighPhase(cosineScatteringAngle);
@@ -69,7 +93,7 @@ float3 evaluateAtmosphericShellSegment(
     const float inverseScaleHeight = 1.0 / safeScaleHeightMeters;
     const float inverseMieScaleHeight = inverseScaleHeight / mieScaleHeightRatio;
     const float atmosphereRadiusMeters = planetRadiusMeters + atmosphereTopInScaleHeights * safeScaleHeightMeters;
-    const float eclipseUmbraTransportWeight = (enableLunarEclipse && solarLuminosityScale > 0.0)
+    const float eclipseUmbraTransportWeight = (enableLunarEclipse && hasSolarContribution)
         ? evaluateEclipseUmbraHorizontalTransportWeight(
               eclipseGeometry, planetRadiusMeters, safeScaleHeightMeters, solarLuminosityScale, true
           )
@@ -77,6 +101,7 @@ float3 evaluateAtmosphericShellSegment(
 
     const float lowestRayMeters = clamp(0.0, segmentStartMeters, segmentEndMeters);
     const float safeSpacingScaleMeters = max(spacingScaleMeters, 15000.0);
+    const float halfSpacingScaleMeters = 0.5 * safeSpacingScaleMeters;
     const float hyperbolicStart =
         safeAtmosphericInverseHyperbolicSine((segmentStartMeters - lowestRayMeters) / safeSpacingScaleMeters);
     const float hyperbolicEnd =
@@ -94,28 +119,23 @@ float3 evaluateAtmosphericShellSegment(
     float3 accumulatedCloudRgb = float3(0.0, 0.0, 0.0);
     bool layer0Applied = false;
     bool layer1Applied = false;
+    float leftMeters = segmentStartMeters;
 
     for (int sampleIndex = 0; sampleIndex < sampleCount; ++sampleIndex) {
-        const float leftMeters = (sampleIndex == 0)
-            ? segmentStartMeters
-            : (lowestRayMeters + 0.5 * safeSpacingScaleMeters * (positiveExponential - negativeExponential));
         positiveExponential *= stepPositiveExponential;
         negativeExponential *= stepNegativeExponential;
-        const float rightMeters = (sampleIndex == sampleCount - 1)
+        const bool isFinalSample = (sampleIndex == sampleCount - 1);
+        const float rightMeters = isFinalSample
             ? segmentEndMeters
-            : (lowestRayMeters + 0.5 * safeSpacingScaleMeters * (positiveExponential - negativeExponential));
+            : (lowestRayMeters + halfSpacingScaleMeters * (positiveExponential - negativeExponential));
 
-        const float stepMeters = max(0.0, rightMeters - leftMeters);
         const float sampleDistanceMeters = 0.5 * (leftMeters + rightMeters);
         const float sampleRadiusSquared = impactDistanceSquared + sampleDistanceMeters * sampleDistanceMeters;
         const float sampleRadiusMeters = sqrt(sampleRadiusSquared);
         const float sampleAltitudeMeters = max(0.0, sampleRadiusMeters - planetRadiusMeters);
         const float rayleighDensity = exp(-sampleAltitudeMeters * inverseScaleHeight);
         const float mieDensity = exp(-sampleAltitudeMeters * inverseMieScaleHeight);
-        const float fogDensity =
-            (hasLocalGroundFog || sunGroundFogExtinctionPerMeter > 1.0e-9)
-                ? exp(-sampleAltitudeMeters / groundFogScaleHeightMeters)
-                : 0.0;
+        const float fogDensity = hasAnyGroundFog ? exp(-sampleAltitudeMeters * inverseGroundFogScaleHeight) : 0.0;
         const float fogExtinctionSample = hasLocalGroundFog ? (fogExtinctionPerMeter * fogDensity) : 0.0;
         const float rayleighScale = rayleighDensity * inverseScaleHeight;
         const float mieScale = mieDensity * inverseMieScaleHeight;
@@ -129,10 +149,9 @@ float3 evaluateAtmosphericShellSegment(
         float multiScatterScale = 0.0;
         float thinFogFillScale = 0.0;
         float3 tintWarmthRgb = float3(1.0, 1.0, 1.0);
-        const bool hasSolarContribution = solarLuminosityScale > 0.0;
         if (hasSolarContribution) {
             const float lunarSolarVisibility = enableLunarEclipse
-                ? evaluateLunarSolarVisibilityAtRadii(samplePosition / max(planetRadiusMeters, 1.0), eclipseGeometry)
+                ? evaluateLunarSolarVisibilityAtRadii(samplePosition * inversePlanetRadiusMeters, eclipseGeometry)
                 : 1.0;
             solarColumnsAndVisibility = integrateAtmosphericSunColumns(
                 samplePosition, sampleRadiusSquared, rayleighDensity, mieDensity, sunDirectionUnit,
@@ -145,12 +164,9 @@ float3 evaluateAtmosphericShellSegment(
             const float eddingtonGradient = lerp(1.0, 0.54 + 0.86 * smoothUpward, multiScatterWeight);
             const float solarAureole =
                 aureoleStrength * smoothstep(-0.08, 0.22, sampleSolarZenith) * lunarSolarVisibility;
-            multiScatterScale = multiScatterWeight * 0.45 *
-                (diffuseSolarVisibility * eddingtonGradient + solarAureole) * referenceSolarIrradianceOverPi;
-            thinFogFillScale =
-                (1.0 - multiScatterWeight) * 0.16 * diffuseSolarVisibility * referenceSolarIrradianceOverPi;
-            tintWarmthRgb = max(optics.multiScatterTintAndSurfaceSunTransmittance.xyz, float3(0.0)) *
-                evaluateDenseTwilightWarmth(sampleSolarZenith, multiScatterWeight);
+            multiScatterScale = multiScatterIrradianceScale * (diffuseSolarVisibility * eddingtonGradient + solarAureole);
+            thinFogFillScale = thinFogFillIrradianceScale * diffuseSolarVisibility;
+            tintWarmthRgb = multiScatterTint * evaluateDenseTwilightWarmth(sampleSolarZenith, multiScatterWeight);
             if (eclipseUmbraTransportWeight > 1.0e-4 && lunarSolarVisibility < 0.999) {
                 const float4 eclipseMultiScatter = evaluateEclipseUmbraInscatterTintAndScale(
                     eclipseUmbraTransportWeight, lunarSolarVisibility, sampleSolarZenith, rayleighDensity,
@@ -162,52 +178,37 @@ float3 evaluateAtmosphericShellSegment(
         }
 
         const float thermalScale = 0.45 * lerp(1.0, 1.22 - 0.64 * smoothUpward, multiScatterWeight);
-        const bool isFinalSample = (sampleIndex == sampleCount - 1);
         const bool applyLayer0Here = layer0.active && !layer0Applied &&
             (layer0.splitRayMeters <= rightMeters || isFinalSample);
         const bool applyLayer1Here = layer1.active && !layer1Applied &&
             (layer1.splitRayMeters <= rightMeters || isFinalSample);
 
-        const float3 physicalMie = max(optics.mieOpticalDepthAndMultiScatterWeight.xyz, float3(0.0));
-        const float3 physicalAbsorption = max(optics.absorptionOpticalDepthAndSkyIrradianceBoost.xyz, float3(0.0));
-        const float3 groundFogAlbedo = max(optics.groundFogAlbedoAndScaleHeightMeters.xyz, float3(0.0));
-        const float3 lowerThermalRadiance = max(optics.lowerBoundaryThermalRadianceAndFogExtinction.xyz, float3(0.0));
-
-        const float3 shortMieBands = interpolateRgbToShortBands(physicalMie);
-        const float3 shortAbsorptionBands = interpolateRgbToShortBands(physicalAbsorption);
-        const float3 shortMieAndAbsorptionBands = shortMieBands + shortAbsorptionBands;
-        const float3 shortRayleighExtinction =
-            spectralRayleighCrossSectionShort * (rayleighOpticalDepth550 * rayleighScale);
+        const float rayleighExtinctionScale = rayleighOpticalDepth550 * rayleighScale;
+        const float3 shortRayleighExtinction = spectralRayleighCrossSectionShort * rayleighExtinctionScale;
         const float3 shortMieExtinction = shortMieBands * mieScale;
         const float3 shortExtinction = shortRayleighExtinction + shortMieAndAbsorptionBands * mieScale +
             float3(fogExtinctionSample, fogExtinctionSample, fogExtinctionSample);
         const float3 shortSource = evaluateThreeBandSampleSource(
             spectralRayleighCrossSectionShort, rayleighOpticalDepth550, shortMieBands, shortAbsorptionBands,
-            shortMieAndAbsorptionBands, interpolateRgbToShortBands(tintWarmthRgb),
-            hasLocalGroundFog ? interpolateRgbToShortBands(groundFogAlbedo) : float3(0.0),
-            hasThermalUnderglow ? resolveLowerThermalShortBands(optics, lowerThermalRadiance) : float3(0.0),
-            shortRayleighExtinction, shortMieExtinction, shortExtinction, groundFogVerticalOpticalDepth, mieAsymmetry,
-            multiScatterWeight, rayleighDensity, mieDensity, fogDensity, fogExtinctionSample, hasLocalGroundFog,
-            hasSolarContribution, solarColumnsAndVisibility, solarLuminosityScale, sampleSolarZenith, rayleighPhase,
-            miePhase, fogForwardPhase, multiScatterScale, thinFogFillScale, hasThermalUnderglow, thermalScale
+            shortMieAndAbsorptionBands, interpolateRgbToShortBands(tintWarmthRgb), shortGroundFogAlbedoBands,
+            shortLowerThermalBands, shortRayleighExtinction, shortMieExtinction, shortExtinction,
+            groundFogVerticalOpticalDepth, mieAsymmetry, multiScatterWeight, rayleighDensity, mieDensity, fogDensity,
+            fogExtinctionSample, hasLocalGroundFog, hasSolarContribution, solarColumnsAndVisibility,
+            solarLuminosityScale, sampleSolarZenith, rayleighPhase, miePhase, fogForwardPhase, multiScatterScale,
+            thinFogFillScale, hasThermalUnderglow, thermalScale
         );
-        const float3 longMieBands = interpolateRgbToLongBands(physicalMie);
-        const float3 longAbsorptionBands = interpolateRgbToLongBands(physicalAbsorption);
-        const float3 longMieAndAbsorptionBands = longMieBands + longAbsorptionBands;
-        const float3 longRayleighExtinction =
-            spectralRayleighCrossSectionLong * (rayleighOpticalDepth550 * rayleighScale);
+        const float3 longRayleighExtinction = spectralRayleighCrossSectionLong * rayleighExtinctionScale;
         const float3 longMieExtinction = longMieBands * mieScale;
         const float3 longExtinction = longRayleighExtinction + longMieAndAbsorptionBands * mieScale +
             float3(fogExtinctionSample, fogExtinctionSample, fogExtinctionSample);
         const float3 longSource = evaluateThreeBandSampleSource(
             spectralRayleighCrossSectionLong, rayleighOpticalDepth550, longMieBands, longAbsorptionBands,
-            longMieAndAbsorptionBands, interpolateRgbToLongBands(tintWarmthRgb),
-            hasLocalGroundFog ? interpolateRgbToLongBands(groundFogAlbedo) : float3(0.0),
-            hasThermalUnderglow ? resolveLowerThermalLongBands(optics, lowerThermalRadiance) : float3(0.0),
-            longRayleighExtinction, longMieExtinction, longExtinction, groundFogVerticalOpticalDepth, mieAsymmetry,
-            multiScatterWeight, rayleighDensity, mieDensity, fogDensity, fogExtinctionSample, hasLocalGroundFog,
-            hasSolarContribution, solarColumnsAndVisibility, solarLuminosityScale, sampleSolarZenith, rayleighPhase,
-            miePhase, fogForwardPhase, multiScatterScale, thinFogFillScale, hasThermalUnderglow, thermalScale
+            longMieAndAbsorptionBands, interpolateRgbToLongBands(tintWarmthRgb), longGroundFogAlbedoBands,
+            longLowerThermalBands, longRayleighExtinction, longMieExtinction, longExtinction,
+            groundFogVerticalOpticalDepth, mieAsymmetry, multiScatterWeight, rayleighDensity, mieDensity, fogDensity,
+            fogExtinctionSample, hasLocalGroundFog, hasSolarContribution, solarColumnsAndVisibility,
+            solarLuminosityScale, sampleSolarZenith, rayleighPhase, miePhase, fogForwardPhase, multiScatterScale,
+            thinFogFillScale, hasThermalUnderglow, thermalScale
         );
 
         float cursorMeters = leftMeters;
@@ -231,6 +232,7 @@ float3 evaluateAtmosphericShellSegment(
 
         layer0Applied = layer0Applied || applyLayer0Here;
         layer1Applied = layer1Applied || applyLayer1Here;
+        leftMeters = rightMeters;
 
         const float3 maximumPair = max(transmittanceShort, transmittanceLong);
         if (max(maximumPair.x, max(maximumPair.y, maximumPair.z)) < 1.0e-7) {

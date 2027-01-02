@@ -94,26 +94,29 @@ float3 evaluateWaterReflectedSkyRadiance(
         const float diffuseLunarVisibility = smoothstep(-0.14, 0.24, lunarZenithCosine);
         if (diffuseLunarVisibility > 0.0) {
             const float lunarHorizonFraction = smoothstep(-0.02, 0.06, lunarZenithCosine);
-            const float cosineReflectionToMoon = clamp(dot(reflectedDirectionUnit, moonDirectionUnit), -1.0, 1.0);
-            const float lunarRayleighPhase = evaluateRayleighPhase(cosineReflectionToMoon);
-            const float lunarCappedMiePhase = min(
-                evaluateHenyeyGreensteinPhase(cosineReflectionToMoon, unpackedOptics.mieAsymmetry),
-                1.5 * atmosphericInverseFourPi
-            );
-            const float3 directMoonTransmittance = precomputedDirectMoonTransmittance.x >= 0.0
-                ? precomputedDirectMoonTransmittance
-                : evaluateSurfaceAtmosphericDirectTransmittance(
-                      surfacePointMeters, moonDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
-                      atmospherePressureScale, 0.0085, optics
-                  );
             const float lunarOvercastWeight = smoothstep(0.35, 0.85, unpackedOptics.multiScatterWeight);
             const float lunarOvercastTransmission = 1.0 - lunarOvercastWeight;
-            const float3 lunarSingleScatterSky =
-                ((localRayleigh * lunarRayleighPhase +
-                  (localMie + unpackedOptics.groundFogAlbedo * localFogOpticalDepth) * lunarCappedMiePhase) /
-                 safeTotalExtinction) *
-                (directLunarLightTint * directMoonTransmittance *
-                 (atmosphericPi * lunarIrradianceScale * lunarHorizonFraction * lunarOvercastTransmission));
+            float3 lunarSingleScatterSky = float3(0.0, 0.0, 0.0);
+            if (lunarHorizonFraction > 0.0 && lunarOvercastTransmission > 1.0e-5) {
+                const float cosineReflectionToMoon = clamp(dot(reflectedDirectionUnit, moonDirectionUnit), -1.0, 1.0);
+                const float lunarRayleighPhase = evaluateRayleighPhase(cosineReflectionToMoon);
+                const float lunarCappedMiePhase = min(
+                    evaluateHenyeyGreensteinPhase(cosineReflectionToMoon, unpackedOptics.mieAsymmetry),
+                    1.5 * atmosphericInverseFourPi
+                );
+                const float3 directMoonTransmittance = precomputedDirectMoonTransmittance.x >= 0.0
+                    ? precomputedDirectMoonTransmittance
+                    : evaluateSurfaceAtmosphericDirectTransmittance(
+                          surfacePointMeters, moonDirectionUnit, planetRadiusMeters, densityScaleHeightMeters,
+                          atmospherePressureScale, 0.0085, optics
+                      );
+                lunarSingleScatterSky =
+                    ((localRayleigh * lunarRayleighPhase +
+                      (localMie + unpackedOptics.groundFogAlbedo * localFogOpticalDepth) * lunarCappedMiePhase) /
+                     safeTotalExtinction) *
+                    (directLunarLightTint * directMoonTransmittance *
+                     (atmosphericPi * lunarIrradianceScale * lunarHorizonFraction * lunarOvercastTransmission));
+            }
             const float3 lunarTopDownPenetration = evaluateSpectralAtmosphericTopDownPenetrationRgb(
                 unpackedOptics, surfaceRayleighDensity, surfaceMieDensity, surfaceFogDensity, max(lunarZenithCosine, 0.0)
             );

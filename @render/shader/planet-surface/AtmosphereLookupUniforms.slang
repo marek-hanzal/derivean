@@ -38,7 +38,7 @@ struct AerialPerspectiveFroxelBakeUniforms {
     float4 localCameraUpAndActiveFlag;
     float4 localObserverAndSolarRadiusRadians;
     float4 localSunDirectionAndScaleHeightMeters;
-    // x: planet radius (m), y: atmospheric pressure scale, z: lunar eclipse umbra depth, w: reserved.
+    // x: planet radius (m), y: atmospheric pressure scale, z: lunar eclipse umbra depth, w: minimum surface occluder radius (m).
     float4 planetRadiusAndPressureParameters;
     // xyz: local Moon direction in chart space, w: dark-adapted lunar irradiance scale.
     float4 localMoonDirectionAndIrradianceScale;

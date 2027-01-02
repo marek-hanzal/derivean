@@ -41,7 +41,8 @@ struct alignas(16) AerialPerspectiveFroxelBakeUniforms {
     glm::vec4 localObserverAndSolarRadiusRadians{0.0f, 6'371'000.0f, 0.0f, 0.00465f};
     // xyz: unit solar direction in local chart coordinates, w: atmospheric density scale height (m).
     glm::vec4 localSunDirectionAndScaleHeightMeters{0.0f, 1.0f, 0.0f, 8400.0f};
-    // x: planet radius (m), y: surface atmospheric pressure scale, z: lunar eclipse umbra depth, w: reserved.
+    // x: planet radius (m), y: surface atmospheric pressure scale, z: lunar eclipse umbra depth,
+    // w: minimum surface occluder radius (m) (<= 0 falls back to planetRadius - 250 m).
     glm::vec4 planetRadiusAndPressureParameters{6'371'000.0f, 0.0f, 0.0f, 0.0f};
     // xyz: local Moon direction in chart space, w: dark-adapted lunar irradiance scale.
     glm::vec4 localMoonDirectionAndIrradianceScale{0.0f, 1.0f, 0.0f, 0.0f};

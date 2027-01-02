@@ -1,4 +1,4 @@
-// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (305 lines; single
+// Cohesive Analytical Visibility Buffer Channel 1 compute resolve for Adaptive GPU Terrain patches (306 lines; single
 // compute pass unifying 8-byte quantized vertex dequantization, CLAY fast path, two-scale clipmap+Meso normals,
 // corner stratigraphy blend, sheer-cliff Horizon 0 stripping, #747 thermal cycle, and VolumeStack mantle projection).
 #include "gpu-meshlets/GpuTerrainMeshletShared.slang"
@@ -178,8 +178,9 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
                 ? normalize(lerp(sharedMacroNormalUnit, hitChartNormalUnit, mesoBlendWeight))
                 : sharedMacroNormalUnit;
         }
-        const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - hitOutwardUnit * hitOutwardUnit.x);
-        const float3 southTangentUnit = normalize(cross(eastTangentUnit, hitOutwardUnit));
+        float3 eastTangentUnit;
+        float3 southTangentUnit;
+        buildSafeChartCurvedTangentBasis(hitOutwardUnit, eastTangentUnit, southTangentUnit);
         const float3 worldCurvedNormalUnit = normalize(
             hitChartNormalUnit.x * eastTangentUnit + hitChartNormalUnit.y * hitOutwardUnit +
             hitChartNormalUnit.z * southTangentUnit);

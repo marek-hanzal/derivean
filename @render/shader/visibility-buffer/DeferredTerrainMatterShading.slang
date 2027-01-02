@@ -1,4 +1,4 @@
-// Cohesive deferred solid-matter terrain PBR shading helper (480 lines): 1-fetch-per-atlas Sparse Virtual Terrain
+// Cohesive deferred solid-matter terrain PBR shading helper (482 lines): 1-fetch-per-atlas Sparse Virtual Terrain
 // Texturing (Barrett 2008; van Waveren 2009) stacked with compile-time specialized 32x32 TBDR SIMD-classified
 // horizontal-plane, single/dual-material, dry/wet, and streaming-triplanar low-VGPR fast-tile paths, plus shared
 // cached/analytical terrain shading reused by @catalog/shader/CatalogTurntableShade.frag.slang.
@@ -148,8 +148,9 @@ VolumetricMatterShadingResult evaluateFastDaylightTileCachedTerrainShading(
     const SurfaceMatterOpticalRow secondaryOpticalRow = primaryOpticalRow;
 #endif
 
-    const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-    const float3 southTangentUnit = cross(eastTangentUnit, radialUpUnit);
+    float3 eastTangentUnit;
+    float3 southTangentUnit;
+    buildSafeChartCurvedTangentBasis(radialUpUnit, eastTangentUnit, southTangentUnit);
     const float3 surfaceNormalChartUnit = float3(
         dot(surfaceNormalUnit, eastTangentUnit), dot(surfaceNormalUnit, radialUpUnit),
         dot(surfaceNormalUnit, southTangentUnit));
@@ -308,8 +309,9 @@ VolumetricMatterShadingResult evaluateCachedOrProceduralTerrainMatterShading(
         proceduralPbrCacheUniforms.cacheStatusAndCounts.x != 0u &&
         proceduralPbrCacheUniforms.matterClassSlotAndScale[clampedPrimaryClass].x >= 0.0;
     if (cachedSlotReady) {
-        const float3 eastTangentUnit = normalize(float3(1.0, 0.0, 0.0) - radialUpUnit * radialUpUnit.x);
-        const float3 southTangentUnit = cross(eastTangentUnit, radialUpUnit);
+        float3 eastTangentUnit;
+        float3 southTangentUnit;
+        buildSafeChartCurvedTangentBasis(radialUpUnit, eastTangentUnit, southTangentUnit);
         const float3 surfaceNormalChartUnit = float3(
             dot(effectiveSurfaceNormalUnit, eastTangentUnit), dot(effectiveSurfaceNormalUnit, radialUpUnit),
             dot(effectiveSurfaceNormalUnit, southTangentUnit));

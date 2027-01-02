@@ -1,4 +1,4 @@
-// Cohesive volumetric plume and faceted dual-contoured rock boulder GPU contract tests (584 lines): verifies
+// Cohesive volumetric plume and faceted dual-contoured rock boulder GPU contract tests (599 lines): verifies
 // zero-leakage idle invariance, incandescent impact plasma, sunlit rockfall dust, inside-box right-handed fissure
 // plume rendering, cold dry fissure zero-radiance emission, depth occlusion, GPU budget, and 8-archetype faceted
 // dual-contoured boulder shading & 1800 K hot ejecta emission.
@@ -44,6 +44,7 @@ constexpr double plumeTestPlanetRadiusMeters = 6'371'000.0;
     std::span<const engine::surfaceBolides::DynamicSurfaceVoxelInstance> dynamicVoxels = {}) {
     render::world::PlanetSurfaceDrawOptions options{};
     options.exposureAdaptationDeltaSeconds = 0.0f;
+    options.blueNoiseDitherFrameIndexOverride = 0U;
     options.volumetricPlumes = plumes;
     options.dynamicVoxels = dynamicVoxels;
     SDL_GPUTexture* depthTarget = graphicsDevice.prepareDepthTarget(320U, 200U);
@@ -201,6 +202,12 @@ struct BoulderShadingSpreadStatistics {
                                 {0.42f, 0.39f, 0.35f}, boulderArchetypeSeeds[boulderIndex],
                                 0.45f * static_cast<float>(boulderIndex), 0.31f * static_cast<float>(boulderIndex)));
     }
+    // Reset SVT page residency after the low-altitude inside-box pose so renderer and rollbackRenderer populate the
+    // exact same explorer-altitude BC7 SVT pages before comparing daylightBoulderFrame vs. recoveredFrame bit-for-bit.
+    renderer.virtualTerrainTexturingRenderer().invalidateAllPages();
+    if (!renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, flatRelief, sunlitSky, {})) {
+        return false;
+    }
     const auto daylightBoulderFrame = renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer,
                                                               flatRelief, sunlitSky, {}, daylightBoulders);
     if (!daylightBoulderFrame) {
@@ -224,6 +231,9 @@ struct BoulderShadingSpreadStatistics {
         measureDifferingBoulderPixels(nightBaseline, *nightHotBoulderFrame);
 
     // Depth occlusion check: a hot glowing boulder behind the +28 m rock wall must stay occluded.
+    if (!renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, wallRelief, nightSky, {})) {
+        return false;
+    }
     const auto occludedBoulder =
         makeTestRockBoulder(explorer, 42.0, 8.0, 0.0, 4.0f, 1'800.0f, {0.35f, 0.32f, 0.30f}, 3U, 0.2f, 0.4f);
     const auto wallOccludedBoulderFrame = renderSurfaceWithPlumes(
@@ -237,6 +247,9 @@ struct BoulderShadingSpreadStatistics {
 
     // Flat materialSeed safety check: normal-float (0x3F800001, 0x41234567) and quiet-NaN (0x7FC01234, 0x7FC01231)
     // seeds must render cleanly without NaN collapse, preserve smooth intra-facet grain, and vary per-seed tone.
+    if (!renderSurfaceWithPlumes(graphicsDevice, renderer, skyTextures, explorer, flatRelief, sunlitSky, {})) {
+        return false;
+    }
     constexpr std::array<std::uint32_t, 4U> trickyMaterialSeeds{0x3F800001U, 0x41234567U, 0x7FC01234U, 0x7FC01231U};
     std::array<PresentedFrame::Surface, 4U> trickySeedFrames{
         PresentedFrame::Surface{nullptr, SDL_DestroySurface},
@@ -287,6 +300,7 @@ struct BoulderShadingSpreadStatistics {
             if (scratchColor != nullptr && scratchDepth != nullptr) {
                 render::world::PlanetSurfaceDrawOptions rollbackOptions{};
                 rollbackOptions.exposureAdaptationDeltaSeconds = 0.0f;
+                rollbackOptions.blueNoiseDitherFrameIndexOverride = 0U;
                 rollbackOptions.dynamicVoxels = daylightBoulders;
                 SDL_GPUCommandBuffer* cancelledCommands = SDL_AcquireGPUCommandBuffer(graphicsDevice.deviceHandle());
                 const bool cancelledDrawn =
@@ -300,12 +314,19 @@ struct BoulderShadingSpreadStatistics {
                 rollbackRenderer.finishSubmission(false);
                 SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), scratchColor);
 
+                // Warm BC7 SVT + VBAO/RadianceCascades empty-scene history without touching
+                // DynamicSurfaceVoxelRenderer, then draw daylightBoulders so the boulder atlas uploads fresh after
+                // rollback with bit-exact parity.
+                const auto rollbackWarmupEmpty = renderSurfaceWithPlumes(graphicsDevice, rollbackRenderer, skyTextures,
+                                                                         explorer, flatRelief, sunlitSky, {});
                 const auto recoveredFrame =
-                    renderSurfaceWithPlumes(graphicsDevice, rollbackRenderer, skyTextures, explorer, flatRelief,
-                                            sunlitSky, {}, daylightBoulders);
+                    rollbackWarmupEmpty ? renderSurfaceWithPlumes(graphicsDevice, rollbackRenderer, skyTextures,
+                                                                  explorer, flatRelief, sunlitSky, {}, daylightBoulders)
+                                        : PresentedFrame::Surface{nullptr, SDL_DestroySurface};
                 const std::size_t recoveredBaselineDifference =
                     recoveredFrame ? countDifferingPixels(*daylightBoulderFrame, *recoveredFrame) : 999'999U;
-                rollbackRecovered = cancelledDrawn && recoveredFrame && recoveredBaselineDifference == 0U;
+                rollbackRecovered =
+                    cancelledDrawn && rollbackWarmupEmpty && recoveredFrame && recoveredBaselineDifference == 0U;
             } else if (scratchColor != nullptr) {
                 SDL_ReleaseGPUTexture(graphicsDevice.deviceHandle(), scratchColor);
             }
@@ -432,14 +453,15 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
                                        sunlit ? sunlitSky : nightSky, plumes);
     };
 
-    // 1. Idle zero-leakage invariance: empty list & expired plume must be bit-exact with baseline.
+    // 1. Idle zero-leakage invariance: empty list & expired plume must be bit-exact with baseline after BC7 SVT warmup.
+    const auto flatWarmup = render(flatRelief, true, {});
     const auto idleBaseline = render(flatRelief, true, {});
     const auto idleRepeat = render(flatRelief, true, {});
     const VolumetricPlumeInstance expiredPlume =
         makeTestPlume(explorer, 38.0, VolumetricPlumeKind::ImpactPlasmaAndCurtain, 9.5f, 4.0f, 12.0f, 26.0f, 2600.0f,
                       {0.26f, 0.24f, 0.22f});
     const auto expiredFrame = render(flatRelief, true, std::span{&expiredPlume, 1U});
-    if (!idleBaseline || !idleRepeat || !expiredFrame) {
+    if (!flatWarmup || !idleBaseline || !idleRepeat || !expiredFrame) {
         return false;
     }
     const std::size_t idleRepeatDiff = countDifferingPixels(*idleBaseline, *idleRepeat);
@@ -466,9 +488,10 @@ bool verifyVolumetricPlumeGpu(render::device::GraphicsDevice& graphicsDevice) {
     const VolumetricPlumeInstance occludedPlume =
         makeTestPlume(explorer, 46.0, VolumetricPlumeKind::ImpactPlasmaAndCurtain, 0.22f, 4.2f, 10.0f, 18.0f, 2800.0f,
                       {0.28f, 0.25f, 0.22f});
+    const auto wallWarmup = render(wallRelief, false, {});
     const auto wallIdle = render(wallRelief, false, {});
     const auto wallOccluded = render(wallRelief, false, std::span{&occludedPlume, 1U});
-    if (!wallIdle || !wallOccluded) {
+    if (!wallWarmup || !wallIdle || !wallOccluded) {
         return false;
     }
     const auto wallIdleCore = measureSurfacePatchColor(*wallIdle, 130, 85, 60, 60);
