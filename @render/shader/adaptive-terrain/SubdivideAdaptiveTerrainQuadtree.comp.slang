@@ -143,17 +143,18 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float3 projectedCenter = projectPlanetChartPointToAnchorMeters(
         planetRadiusMeters, centerMeters, midElevationMeters, unusedOutwardUnit);
     const float3 centerEyeRelative = projectedCenter - subdivideUniforms.eyeProjectedAndPlanetRadius.xyz;
-    // Conservative bounding sphere accounts for planetary curvature sagitta (edge^2 / 8R), relief span, and skirts.
+    // Conservative bounding sphere accounts for planetary curvature sagitta (edge^2 / 8R), steep alpine relief span,
+    // and skirts so steep cliff edges near the camera never get falsely frustum-culled while looking up or sideways.
     const float curvatureSagittaMeters = (edgeMeters * edgeMeters) / max(8.0 * planetRadiusMeters, 1.0);
     const float skirtMarginMeters = clamp(edgeMeters * 0.08, 0.25, 180.0);
-    const float reliefPaddingMeters = max(elevationRangeMeters * 0.60, min(edgeMeters * 0.12, 240.0));
+    const float reliefPaddingMeters = max(elevationRangeMeters * 0.75, min(edgeMeters * 0.28, 420.0));
     const float sphereRadiusMeters =
-        halfEdgeMeters * 1.42 + reliefPaddingMeters + curvatureSagittaMeters + skirtMarginMeters + 16.0;
+        halfEdgeMeters * 1.45 + reliefPaddingMeters + curvatureSagittaMeters + skirtMarginMeters + 48.0;
 
     const float2 horizontalDeltaObserver = centerMeters - subdivideUniforms.observerChartAndAltitude.xy;
     const float horizontalDistanceMeters = length(horizontalDeltaObserver);
     const bool containsObserver =
-        abs(horizontalDeltaObserver.x) <= halfEdgeMeters * 1.5 && abs(horizontalDeltaObserver.y) <= halfEdgeMeters * 1.5;
+        horizontalDistanceMeters <= (halfEdgeMeters * 1.5 + 32.0);
     const bool keepForShadowCaster =
         horizontalDistanceMeters < (subdivideUniforms.projectionAndErrorThresholds.z + halfEdgeMeters * 1.42);
     const bool insideCameraFrustum =
@@ -175,28 +176,19 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID) {
     const float curvatureRatio = midpointDeviationMeters / max(edgeMeters, 4.0);
     const float reliefPriorityFactor = clamp(0.65 + 0.55 * slopeRatio + 1.25 * curvatureRatio, 0.65, 1.80);
 
-    // Distance-stratified 360-degree off-screen shadow caster LOD out to 11 km (100% camera-rotation invariant!):
-    // matches Cascade 0..3 texel resolutions so turning the camera in place NEVER pops or shifts mountain shadows!
-    uint offscreenShadowMaxLevel = 0u;
-    if (keepForShadowCaster) {
-        if (horizontalDistanceMeters < 320.0 + halfEdgeMeters * 1.42) {
-            offscreenShadowMaxLevel = 10u;
-        } else if (horizontalDistanceMeters < 2400.0 + halfEdgeMeters * 1.42) {
-            offscreenShadowMaxLevel = 9u;
-        } else if (horizontalDistanceMeters < 6000.0 + halfEdgeMeters * 1.42) {
-            offscreenShadowMaxLevel = 8u;
-        } else {
-            offscreenShadowMaxLevel = 7u;
-        }
-    }
-
     const bool wantsSplit =
         insideCameraFrustum
             ? ((currentLevel < maximumLevel) &&
                (containsObserver || (projectedEdgePixels * reliefPriorityFactor > targetPatchPixels)))
-            : (keepForShadowCaster && currentLevel < offscreenShadowMaxLevel && currentLevel < maximumLevel);
+            : (keepForShadowCaster && currentLevel < 7u && currentLevel < maximumLevel);
 
-    if (wantsSplit && nextLevelCapacity >= 4u) {
+    // Mathematical zero-hole invariant: never split if active leaves + queued nodes approach maximum leaf capacity;
+    // gracefully emit the intact parent patch instead of ever dropping a leaf or punching a hole into void!
+    const uint reservedLeafSlots =
+        quadtreeCounters[1u] + activeInputCount + quadtreeCounters[5u + currentLevel + 1u];
+    const bool hasLeafBudgetForSplit = (reservedLeafSlots + 64u < adaptiveTerrainMaximumLeafPatches);
+
+    if (wantsSplit && hasLeafBudgetForSplit && nextLevelCapacity >= 4u) {
         uint childBaseSlot = 0u;
         InterlockedAdd(quadtreeCounters[5u + currentLevel + 1u], 4u, childBaseSlot);
         if (childBaseSlot + 4u <= min(nextLevelCapacity, adaptiveTerrainMaximumQueueNodes)) {

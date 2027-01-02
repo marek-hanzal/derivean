@@ -74,19 +74,23 @@ void computeMain(uint3 threadIdentifier : SV_DispatchThreadID, uint3 groupThread
         fluidSupportBlend = smoothstep(0.05, 0.55, fluidPresenceWeight) * walkableSlopeGate;
     }
 
+    const bool bandACarvingActive = (gridUniforms.clipmapDimensionsAndCounts.w & 1u) != 0u;
     const float canonicalFilterWidthMeters = 0.25;
     [loop]
     for (uint yIndex = 0u; yIndex < dimensionY; ++yIndex) {
         uint lowHalfWord = 0u;
         if (columnInBounds) {
             const float elevationMeters = bubbleUniforms.originChartAndSpacingMeters.y + float(yIndex) * spacingMeters;
-            const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
             const float baseEuclideanSignedDistanceMeters =
                 evaluateColumnCliffEuclideanSignedDistanceMeters(elevationMeters, cliffDistanceStencil);
-            float signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
-                gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
-                canonicalFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile, true,
-                baseEuclideanSignedDistanceMeters, cliffDistanceStencil.smoothedSlopeGateProfile);
+            float signedDistanceMeters = baseEuclideanSignedDistanceMeters;
+            if (bandACarvingActive) {
+                const float3 chartPointMeters = float3(eastMeters, elevationMeters, southMeters);
+                signedDistanceMeters = evaluateVolumeStackSignedDistanceMeters(
+                    gridUniforms, chartPointMeters, columnContext, recipe, stratigraphyRecords, stratigraphyIndex,
+                    canonicalFilterWidthMeters, 1.0, terrainGradientXZ, terraceStepProfile, true,
+                    baseEuclideanSignedDistanceMeters, cliffDistanceStencil.smoothedSlopeGateProfile);
+            }
             if (fluidSupportBlend > 1.0e-4) {
                 const float rockDepthFade = smoothstep(-0.75, 0.0, signedDistanceMeters);
                 const float boundedFluidSupportDistanceMeters = max(
